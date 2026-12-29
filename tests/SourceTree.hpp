@@ -61,7 +61,9 @@ namespace meq::test
 	{
 		static std::set<std::string> const inputs = {
 			"PPrimeFile", "GGPrimeFile", "SafetyFactorFile", "OmegaFile",
-			"TemperatureFile", "DensityFile", "MeshFile", "File" };
+			"TemperatureFile", "DensityFile", "MeshFile", "File",
+			"FluxShapeFile", "AxialShapeFile", "PressureFile", "BracketFile",
+			"ParallelPressureFile" };
 		static std::regex const header( R"(^\s*\[+\s*([^\]\s]+)\s*\]+)" );
 		static std::regex const assignment( R"(^(\s*)([A-Za-z]+)(\s*=\s*")([^"]*)(".*)$)" );
 

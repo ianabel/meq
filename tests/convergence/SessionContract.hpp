@@ -54,7 +54,7 @@ namespace meq::test::session
 	constexpr double geometryAmplification = 30.0;
 
 	/// kappa for the mirror's open field lines read off the band
-	/// (meq::inverseBandFamily()). B is q_h's at the lines' points, not
+	/// (meq::inverseBandFamily()). B is the field's along the lines, not
 	/// differenced from the band, and reads 1e-15 across warm starts
 	/// (B_throat 2e-15, B_mid 2e-15); what the band's map still differences is
 	/// its slopes along psi, dR_mid/dx, which amplifies the band's X

@@ -45,6 +45,7 @@ __pycache__/
 .venv/
 .venv-docs/
 tools/*/venv/
+tools/*/venv-pypi/
 
 # Claude Code's own working area. It holds `worktrees/`, and each entry there is
 # a real GIT WORKTREE of THIS repository -- a directory with its own `.git` file

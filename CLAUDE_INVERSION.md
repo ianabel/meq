@@ -629,9 +629,9 @@ differ by 36× through their final steps rather than through their lengths.
 `(a)` against the exact contour converges at `k+1` on `Potential::Raw`. The
 face-crossing jump converges at `k+2`. And the element walk —
 `TransformBack`, then a breadth-first widening over face neighbours — reads
-**zero** `FindPoints` fallbacks on every trace, which matters because
-`CLAUDE.md` records `FindPoints` as `O(elements × points)` and a corrector calls
-for a location once per iteration.
+**zero** fallbacks on every trace, which matters because the fallback,
+`elementAt()`, scans the whole mesh and a corrector calls for a location once
+per iteration.
 
 ### The continuous pair: the moment interpolant, its kept map, its derivative and its readers
 
@@ -729,13 +729,14 @@ derivative (→ **[M-365](MEASUREMENTS.md#m-365)**, **[M-408](MEASUREMENTS.md#m-
 
 | reader | reads |
 |---|---|
-| the tracer and `extractFamily()`, every run's `_surfaces.nc` | `Potential::Continuous` by default: roots of `ψ̃ − c`, `q̃` for the tangent, the weight `1/(R\|q̃\|)` and the metric; `Raw` is `ψ_h` with `q_h` and `PostProcessed` is `ψ*` with `q*`; an anisotropy is refused |
+| the tracer and `extractFamily()`, every run's `_surfaces.nc` | `Potential::Continuous` by default: roots of `ψ̃ − c`, `q̃` for the tangent, the weight `1/(R\|q̃\|)` and the metric; `Raw` is `ψ_h` with `q_h` and `PostProcessed` is `ψ*` with `q*`; an anisotropy is refused, but for `Run::extractedMirrorGeometry()`, which traces by `q̃`'s direction and takes `B` from the samples |
 | the label | the solve's `ψ_ax` with a normalised source, otherwise `ψ̃` at the located axis (`meq::labelledAxis()`) |
 | the located axis | the root of the solved `q_h` by default; of `q̃_h + q_c` under `setContinuousAxis()`, off by default |
 | the q-driven tangents | `continuousInterpolant().apply()` of the base and of each tangent |
-| the inverse band's boundary data | `ψ̃ + ψ_c` and its exact gradient, evaluated in double from the dofs at the point (`inverseBandFlux()`, points located once by `PointLocator`) (→ **[M-589](MEASUREMENTS.md#m-589)**) |
-| the band's `B`, throat ratios, status and `dR/dV`'s normal part | **`q_h`**, sampled at the line's own points through the write phase's sampler with `ψ_c`'s field added back (`options.field` in `Run::Impl::bandFamily()`), not `q̃` and not the band's map, whose `ψ`-derivatives amplify the data's round-off by about `N²` (→ **[M-585](MEASUREMENTS.md#m-585)**, **[M-591](MEASUREMENTS.md#m-591)**) |
-| the band's derivatives across lines -- `dR_mid/dψ`, the nodes' `dR/dψ`, `dZ/dψ`, `V″` and the lengths' | **the band's map**, its own `ψ`-derivatives, so each is the served value's derivative: `R_mid` and `dR_mid/dψ` are the `s = 0` node's to the bit (→ **[M-605](MEASUREMENTS.md#m-605)**, **[M-611](MEASUREMENTS.md#m-611)**); `dB_j/dψ` is `∇|q̃|` along that motion |
+| the inverse band's boundary data | `ψ̃ + ψ_c` and its exact gradient, evaluated in double from the dofs at the point (`inverseBandFlux()`, points located once by `PointLocator`) (→ **[M-589](MEASUREMENTS.md#m-589)**); under `[conductors] UpDownSymmetric` the even part of it, of `F` and of the ends about `z = 0` (`meq::upDownSymmetricProblem()`), and the band is solved on its upper half, `Z = 0` and `R_σ = 0` at `σ = 0`, its answer kept over the whole of `σ` with the lower half the upper's image to the bit (→ **[M-788](MEASUREMENTS.md#m-788)**) |
+| the band's `B`, throat ratios, status and `dR/dV`'s normal part | **a Chebyshev fit along the line to `\|q̃\|`**, `ψ_c`'s field added back, read at 128 Gauss points a line (`FitRule`, `InverseBandFamily.cpp`; `options.field` in `Run::Impl::bandFamily()`), at one degree for the family, derived from the first state's noise and frozen with the session's decisions; even off a band solved on its upper half; on each half of the line, meeting at the midplane, under a closure's tables (`BandFamilyOptions::midplaneCorner`, → **[M-804](MEASUREMENTS.md#m-804)**). `q̃` point by point is C⁰ and makes wells no deeper than the mesh's error, which GFFP's bounce average refuses (→ **[M-787](MEASUREMENTS.md#m-787)**). Not the band's map, whose `ψ`-derivatives amplify the data's round-off by about `N²` (→ **[M-585](MEASUREMENTS.md#m-585)**, **[M-591](MEASUREMENTS.md#m-591)**) |
+| the band's derivatives across lines -- `dR_mid/dψ`, the nodes' `dR/dψ`, `dZ/dψ` and the lengths' | **the band's map**, its own `ψ`-derivatives, so each is the served value's derivative: `R_mid` and `dR_mid/dψ` are the `s = 0` node's to the bit (→ **[M-605](MEASUREMENTS.md#m-605)**, **[M-611](MEASUREMENTS.md#m-611)**); `dB_j/dψ` is the fit's to `∇|q̃|` along that motion |
+| the band's `V″` | **the band's equation**, whose flux divergence has `(RD)_ψ` in it: `F`, `1 − Δ` and its slopes at the band's nodes, and `X`'s first `ψ`-derivatives. The map's own `X_ψψ` is undetermined on the two label lines, whose rows hold the flux and the arc length and not the equation. `Δ` on a label is the plasma's limit there, not the zero it is outside, and in the `B` its line reads (→ **[M-826](MEASUREMENTS.md#m-826)**) |
 | the `.nc` grid | `ψ*` and its continued gradient, not the pair |
 
 ### IN-1: a spectral rule fed a second-order Jacobian is a second-order scheme
@@ -1167,20 +1168,16 @@ element walk hit instead of missing.
 **The element walk's depth, `setWalkDepth()`, defaults to 12.** At a depth of
 four rings of *face* neighbours — about four triangles in a straight line and
 fewer diagonally, while consecutive ray nodes are one to two cells apart —
-`sampleAt` is 26% walk, 0.9% evaluation and 73% `Mesh::FindPoints`, the
-last-resort fallback, taken on 184 of 576 points. Twelve is worth **2.0× on
+`sampleAt` is 26% walk, 0.9% evaluation and 73% the last-resort search of the
+whole mesh, taken on 184 of 576 points. Twelve is worth **2.0× on
 `fitByAngle`, 2.1× on `surfaceAverages`, 1.8× on `gaugeFreeFit`**, and about
 **1.57× on the whole chain**, with the answers **bit-identical at every depth**:
 the walk decides how a point is *found*, not where it is, so the harness asserts
 `0.000e+00` across the sweep.
 
-**And it is not only a speed question**: a `FindPoints` call is what keeps a
-tracer from being shared between threads (*What is next*).
+### Threading: one tracer, many threads
 
-### Threading: available, and blocked by one non-reentrant function
-
-Given a mesh, a solve and a tracer per thread, the parallelism is there and is
-exact:
+The parallelism over surfaces and over rays is there and is exact:
 
 **Every count reproduces serial at `0.000e+00`** — contour points, ray radii,
 quadrature weights and `V′` — which is available exactly because independent
@@ -1190,10 +1187,10 @@ properly: **the tracer's steps are sequential and the rays are not.** The tracer
 *establishing* a surface, assuming no star-shapedness; the rays are the
 parallel route for *populating* it once `min|u × t|` is healthy.
 
-**What is not available is sharing one tracer**, for the `FindPoints` reason
-in `CLAUDE_MFEM.md`, *Traps in MFEM's API*: the seeds do not reach it, and
-the data-dependent walk failures in `fitByAngle()` and `faceJump()` still do
-(*What is next*).
+**One tracer is shared.** Its last resort, `elementAt()`, is
+`Mesh::FindPoints`' own search on the calling thread's scratch, which that one
+is not (`CLAUDE_MFEM.md`, *Traps in MFEM's API*). `extractMirrorGeometry()`
+traces its lines so, to the bits of one thread.
 
 **OpenMP OVER INDEPENDENT WORK, NEVER THREADED BLAS.** 70% of the chain is
 `ContourTracer::sampleAt`, which calls no BLAS at all, and the chain has no
@@ -1244,8 +1241,8 @@ difference, as a unit test.
 
 ### Eigen in `SurfaceFit`
 
-`SurfaceFit.cpp` uses `Eigen::JacobiSVD` at both call sites. `find_package(Eigen3 3.3
-REQUIRED NO_MODULE)`, **REQUIRED rather than optional-with-fallback**, because a
+`SurfaceFit.cpp` uses `Eigen::JacobiSVD` at both call sites. `find_package(Eigen3
+REQUIRED NO_MODULE)` with no version, then 3.3 or newer checked by hand — Eigen 3.4's version file refuses a range reaching past 3.x and Eigen 5's refuses a bare `3.3`, and both are built against — **REQUIRED rather than optional-with-fallback**, because a
 second numerical path is a maintenance burden; `PRIVATE` to `meq_core` with the include confined to the `.cpp`, so
 `SurfaceFit` stays MFEM-free *and* Eigen-free to its consumers.
 
@@ -1487,20 +1484,18 @@ grid rather than on MEQ's.
 * **`setWalkDepth()` defaults to 12, for a reason that is not the timing.** Four
   rings suits `trace()`, which steps a fraction of an element, and not the
   *rays* of a parametrisation, which are placed by angle and land one to two
-  cells apart: depth 4 takes the `FindPoints` fallback on 183 of 576 rays and
+  cells apart: depth 4 searches the whole mesh on 183 of 576 rays and
   depth 12 on none. **`traceFromAxis()` takes `CriticalPoint::element` as its
-  seed hint**, so the library's extraction path seeds without
-  `Mesh::FindPoints` end to end: `SurfaceAverage.cpp` and `FluxExtraction.cpp`
-  reach the tracer only through `traceFromAxis()`, and the two remaining seeds,
-  in `trace()` and `traceOpen()`, are called from tests alone and can carry no
-  hint — their signatures take a bare point.
+  seed hint**, so `SurfaceAverage.cpp` and `FluxExtraction.cpp`, which reach the
+  tracer only through it, seed without a search; `trace()` and `traceOpen()`
+  take a bare point and search once each.
 
   **NO GUARD IS WRITTEN AND THAT IS DELIBERATE.** `locate()` already checks the
   hint twice — `tryElement()` refuses an index outside `[ 0, GetNE() )`, and an
   element is accepted only after inverting **its own** map and finding the point
   `Inside` — so an axis located against a different mesh, or a
   default-constructed one carrying `-1`, costs a failed walk and falls through to
-  the `FindPoints` that would have run anyway. The degradation is in the cost and
+  the search that would have run anyway. The degradation is in the cost and
   never in the answer, and a hint that is merely *near* is the ordinary case:
   `CriticalPoint::overshoot` records that a root beside a face sits slightly
   outside the element that rooted it, and the first ring absorbs it.
@@ -1510,15 +1505,15 @@ grid rather than on MEQ's.
   both the six- and seven-argument overloads — so the public seam reports no
   fallback however it located the point, and
   `theTracerClosesAndTheElementWalkDoesNotFallBack` cannot see a seed's
-  full-mesh scan. Measuring one needs a breakpoint on `mfem::Mesh::FindPoints`.
-  **An instrument that cannot see the thing it is named for is worse than no
-  instrument.**
+  full-mesh scan. Measuring one needs a breakpoint on
+  `ContourTracer::elementAt()`. **An instrument that cannot see the thing it is
+  named for is worse than no instrument.**
 
-  **OPEN: `ContourTracer` IS NOT SHAREABLE.** `fitByAngle()` and `faceJump()` still
-  reach the counted last resort on real fixtures — 1 in `SurfaceAverageConvergence`,
-  17 in `FluxGridConvergence`, 10 in `OpenSurfaces` — and those are data-dependent
-  walk failures, not seeds. A shared tracer needs them provably unreachable or the
-  fallback made reentrant.
+  **ONE TRACER SERVES MANY THREADS.** `fitByAngle()` and `faceJump()` reach the
+  counted last resort on real fixtures — 1 in `SurfaceAverageConvergence`, 17 in
+  `FluxGridConvergence`, 10 in `OpenSurfaces` — and it is `elementAt()`, reentrant.
+  `extractMirrorGeometry()` shares one over its lines; a `( Ψ, θ )` family's
+  surfaces are still traced one after another.
 * **`fitByAngle()` does NOT throw where the corrector would accept.** It keeps
   its best iterate, accepts it, and counts it in `stalledRays`; the only throw
   left on that path is a ray on which *every* evaluation left the field, which

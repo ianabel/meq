@@ -52,8 +52,7 @@ namespace meq
 		{
 			InverseBandSolution const &band;
 			std::size_t np, ns;
-			/// rpp, zpp: the second psi-derivatives, for the line's own
-			/// derivatives across lines (dV'/dpsi and the map's dB/dpsi).
+			/// rpp, zpp: the second psi-derivatives, for the map's dB/dpsi.
 			std::vector<double> rp, zp, rs, zs, rpp, zpp;
 
 			explicit BandData( InverseBandSolution const &solution )
@@ -196,6 +195,176 @@ namespace meq
 			return sigma;
 		}
 
+		/*
+		 * V'' = dV'/dpsi ON THE BAND'S OWN PSI LINES, FROM THE EQUATION. V' = 2 pi int
+		 * | P |/R . R dsigma with P = R D, so V'' = sign 2 pi int sgn( D ) P_psi dsigma,
+		 * and the equation has P_psi in it: with q = | X_sigma |^2, m = X_sigma . X_psi,
+		 * T = 1 - Delta and B = sqrt( q )/| P |,
+		 *
+		 *   ( T q/P )_psi = ( T m/P )_sigma - F D/R,
+		 *
+		 * whose left side is ( T_psi + T_R R_psi + T_Z Z_psi + T_B B q_psi/( 2 q ) ) q/P
+		 * + T q_psi/P - ( T + T_B B ) q P_psi/P^2, q_psi = 2 X_sigma . X_psi-sigma. Every
+		 * term but P_psi's has one psi-derivative of X at most. The polynomial's own
+		 * X_psi-psi is no substitute on the label lines: the equation is imposed at
+		 * the interior nodes, a label's rows hold its flux and arc length alone, and
+		 * its second derivative there is what the interior's polynomial leaves
+		 * (MEASUREMENTS.md M-826). A line between the nodes interpolates V'' in psi.
+		 */
+		struct LineCurvature
+		{
+			/// V'' at each psi node.
+			std::vector<double> value;
+			/// ITS DERIVATIVE, node-major over the band's nodes, line i's V'' in
+			/// line i's own X, X_psi and dF (at fixed psi, R and Z), and in the edge
+			/// levels: filled where asked, and of a source, not a law.
+			std::vector<double> byR, byZ, byRp, byZp, byF, byInner, byOuter;
+
+			LineCurvature( BandData const &data, InverseBandProblem const &problem, double sign, bool derivative )
+			{
+				InverseBandSolution const &band = data.band;
+				std::size_t const np = data.np, ns = data.ns, n = np*ns;
+				std::vector<double> const &radius = band.radius, &height = band.z;
+				BandAxis const &axis = band.sigmaAxis;
+				std::vector<double> psi( n ), sigma( n ), field( n );
+				for ( std::size_t node = 0; node < n; ++node )
+				{
+					psi[ node ] = band.psiAxis.nodes[ node/ns ];
+					sigma[ node ] = axis.nodes[ node%ns ];
+					double const d = data.rp[ node ]*data.zs[ node ] - data.rs[ node ]*data.zp[ node ];
+					field[ node ] = std::hypot( data.rs[ node ], data.zs[ node ] )/( radius[ node ]*std::abs( d ) );
+				}
+				BandLawValues law;
+				std::vector<double> forcing, forcingByR, forcingByZ, forcingByPsi;
+				if ( problem.law )
+				{
+					if ( derivative )
+						throw std::invalid_argument( "meq::InverseBandFamilyTangent: the problem's 1 - Delta and F are a "
+						                             "law's, and the lines have no tangent beside one" );
+					problem.law( psi, sigma, radius, height, field, law );
+					forcing = law.source;
+				}
+				else if ( problem.source )
+					problem.source( psi, sigma, radius, height, forcing, forcingByR, forcingByZ );
+				else
+					throw std::invalid_argument( "meq::inverseBandFamily: the band's problem has neither a source nor a law, "
+					                             "and dV'/dpsi is read from its equation" );
+				if ( derivative )
+				{
+					if ( !problem.sourcePsiSlope )
+						throw std::invalid_argument( "meq::InverseBandFamilyTangent: the edge levels move every line's psi, and "
+						                             "the problem has no sourcePsiSlope to say how F moves with it" );
+					problem.sourcePsiSlope( psi, sigma, radius, height, forcingByPsi );
+					for ( std::vector<double> *one : { &byR, &byZ, &byRp, &byZp, &byF } )
+						one->assign( n, 0.0 );
+					byInner.assign( np, 0.0 );
+					byOuter.assign( np, 0.0 );
+				}
+				value.assign( np, 0.0 );
+				std::vector<double> const weights = bandAxisWeights( axis );
+				double const first = band.psiAxis.nodes.front(), width = band.psiAxis.nodes.back() - first;
+				// Each psi line its own entries: threaded, bit for bit at any
+				// count; host work, as the band is.
+				#pragma omp parallel for schedule( static )
+				for ( std::size_t i = 0; i < np; ++i )
+				{
+					std::size_t const at = i*ns;
+					std::vector<double> rps( ns, 0.0 ), zps( ns, 0.0 ), area( ns ), q( ns ), m( ns ), b( ns ), tension( ns, 1.0 );
+					for ( std::size_t j = 0; j < ns; ++j )
+					{
+						std::size_t const node = at + j;
+						for ( std::size_t l = 0; l < ns; ++l )
+						{
+							rps[ j ] += axis.derivative[ j*ns + l ]*data.rp[ at + l ];
+							zps[ j ] += axis.derivative[ j*ns + l ]*data.zp[ at + l ];
+						}
+						area[ j ] = radius[ node ]*( data.rp[ node ]*data.zs[ node ] - data.rs[ node ]*data.zp[ node ] );
+						q[ j ] = data.rs[ node ]*data.rs[ node ] + data.zs[ node ]*data.zs[ node ];
+						m[ j ] = data.rs[ node ]*data.rp[ node ] + data.zs[ node ]*data.zp[ node ];
+						if ( problem.law )
+							tension[ j ] = law.tension[ node ];
+						b[ j ] = tension[ j ]*m[ j ]/area[ j ];
+					}
+					// The cotangents of m/P, q_psi, P (area), q and D at each node, for
+					// the derivative.
+					std::vector<double> bBar( ns, 0.0 ), qpBar( ns ), fluxBar( ns ), qBar( ns ), dBar( ns );
+					double sum = 0.0;
+					for ( std::size_t j = 0; j < ns; ++j )
+					{
+						std::size_t const node = at + j;
+						double along = 0.0;
+						for ( std::size_t l = 0; l < ns; ++l )
+							along += axis.derivative[ j*ns + l ]*b[ l ];
+						double const r = band.radius[ node ], d = area[ j ]/r;
+						double const qp = 2.0*( data.rs[ node ]*rps[ j ] + data.zs[ node ]*zps[ j ] );
+						double const wanted = along - forcing[ node ]*d/r;
+						double known = tension[ j ]*qp/area[ j ], stiffness = tension[ j ];
+						if ( problem.law )
+						{
+							double const lean = law.tensionByField[ node ]*field[ node ];
+							known += ( law.tensionByPsi[ node ] + law.tensionByRadius[ node ]*data.rp[ node ]
+							           + law.tensionByZ[ node ]*data.zp[ node ] + lean*qp/( 2.0*q[ j ] ) )*q[ j ]/area[ j ];
+							stiffness += lean;
+						}
+						double const slope = ( known - wanted )*area[ j ]*area[ j ]/( q[ j ]*stiffness );
+						double const c = sign*2.0*pi*weights[ j ]*( d < 0.0 ? -1.0 : 1.0 );
+						sum += c*slope;
+						if ( !derivative )
+							continue;
+						// Isotropic: slope = q_psi P/q - wanted P^2/q.
+						double const wantedBar = -c*area[ j ]*area[ j ]/q[ j ];
+						for ( std::size_t l = 0; l < ns; ++l )
+							bBar[ l ] += wantedBar*axis.derivative[ j*ns + l ];
+						qpBar[ j ] = c*area[ j ]/q[ j ];
+						fluxBar[ j ] = c*( qp - 2.0*wanted*area[ j ] )/q[ j ];
+						qBar[ j ] = -c*slope/q[ j ];
+						dBar[ j ] = -wantedBar*forcing[ node ]/r;
+						byF[ node ] = -wantedBar*d/r;
+						byR[ node ] = wantedBar*forcing[ node ]*d/( r*r );
+					}
+					value[ i ] = sum;
+					if ( !derivative )
+						continue;
+					std::vector<double> rsBar( ns ), zsBar( ns );
+					double const outer = ( band.psiAxis.nodes[ i ] - first )/width;
+					double scale = 0.0, level = 0.0;
+					for ( std::size_t j = 0; j < ns; ++j )
+					{
+						std::size_t const node = at + j;
+						double const mBar = bBar[ j ]/area[ j ];
+						fluxBar[ j ] -= bBar[ j ]*m[ j ]/( area[ j ]*area[ j ] );
+						byR[ node ] += fluxBar[ j ]*area[ j ]/radius[ node ] + byF[ node ]*forcingByR[ node ];
+						byZ[ node ] += byF[ node ]*forcingByZ[ node ];
+						dBar[ j ] += fluxBar[ j ]*radius[ node ];
+						byRp[ node ] += dBar[ j ]*data.zs[ node ] + mBar*data.rs[ node ];
+						byZp[ node ] += -dBar[ j ]*data.rs[ node ] + mBar*data.zs[ node ];
+						rsBar[ j ] = -dBar[ j ]*data.zp[ node ] + mBar*data.rp[ node ] + 2.0*qBar[ j ]*data.rs[ node ]
+						             + 2.0*qpBar[ j ]*rps[ j ];
+						zsBar[ j ] = dBar[ j ]*data.rp[ node ] + mBar*data.zp[ node ] + 2.0*qBar[ j ]*data.zs[ node ]
+						             + 2.0*qpBar[ j ]*zps[ j ];
+						level += byF[ node ]*forcingByPsi[ node ];
+					}
+					for ( std::size_t l = 0; l < ns; ++l )
+						for ( std::size_t j = 0; j < ns; ++j )
+						{
+							double const w = axis.derivative[ j*ns + l ];
+							byR[ at + l ] += w*rsBar[ j ];
+							byZ[ at + l ] += w*zsBar[ j ];
+							byRp[ at + l ] += 2.0*w*qpBar[ j ]*data.rs[ at + j ];
+							byZp[ at + l ] += 2.0*w*qpBar[ j ]*data.zs[ at + j ];
+						}
+					// The levels: each line's psi rides them, and X_psi scales as
+					// 1/( psi_b - psi_a ).
+					for ( std::size_t node = at; node < at + ns; ++node )
+						scale += ( byRp[ node ]*data.rp[ node ] + byZp[ node ]*data.zp[ node ] )/width;
+					byInner[ i ] = level*( 1.0 - outer ) + scale;
+					byOuter[ i ] = level*outer - scale;
+				}
+			}
+			/// V'' on the line at @a psi.
+			double at( BandAxis const &psiAxis, double psi ) const { return acrossLines( psiAxis, value, psi ); }
+		};
+
 		/// Everything a line's columns need, and R_mid's psi-derivative.
 		struct Reading
 		{
@@ -204,10 +373,10 @@ namespace meq
 			double sigmaMidplanePrime = 0.0;   ///< d sigma_0/d psi
 			double rMidplane = 0.0, rMidplanePrime = 0.0;
 			double vPrime = 0.0, length = 0.0, rawVolume = 0.0;
-			/// dV'/dpsi and dL/dpsi: V''s and L's integrands differentiated in
-			/// psi under the same rule, so each is the psi-derivative of the
-			/// value served, the band's polynomial in psi read exactly.
-			double vPrimePrime = 0.0, lengthPrime = 0.0;
+			/// dL/dpsi: L's integrand differentiated in psi under the same rule,
+			/// so the psi-derivative of the value served, the band's polynomial
+			/// in psi read exactly.
+			double lengthPrime = 0.0;
 		};
 
 		Reading read( BandData const &data, double psi, double psiN, double sign, BandEnds const &ends )
@@ -223,21 +392,17 @@ namespace meq
 			out.rMidplanePrime = line.at( line.rp, s0 ) + line.at( line.rs, s0 )*out.sigmaMidplanePrime;
 
 			std::vector<double> const weights = bandAxisWeights( *line.sigmaAxis );
-			double inverseField = 0.0, length = 0.0, volume = 0.0, inverseFieldPrime = 0.0, lengthPrime = 0.0;
+			double inverseField = 0.0, length = 0.0, volume = 0.0, lengthPrime = 0.0;
 			for ( std::size_t j = 0; j < weights.size(); ++j )
 			{
 				double const d = line.rp[ j ]*line.zs[ j ] - line.rs[ j ]*line.zp[ j ];
-				double const dPsi = line.rpp[ j ]*line.zs[ j ] + line.rp[ j ]*line.zps[ j ]
-				                    - line.rps[ j ]*line.zp[ j ] - line.rs[ j ]*line.zpp[ j ];
 				double const speed = std::hypot( line.rs[ j ], line.zs[ j ] );
 				inverseField += weights[ j ]*line.r[ j ]*std::abs( d );
-				inverseFieldPrime += weights[ j ]*( line.rp[ j ]*std::abs( d ) + line.r[ j ]*( d < 0.0 ? -dPsi : dPsi ) );
 				length += weights[ j ]*speed;
 				lengthPrime += weights[ j ]*( line.rs[ j ]*line.rps[ j ] + line.zs[ j ]*line.zps[ j ] )/speed;
 				volume += weights[ j ]*line.r[ j ]*line.r[ j ]*line.zs[ j ];
 			}
 			out.vPrime = sign*2.0*pi*inverseField;
-			out.vPrimePrime = sign*2.0*pi*inverseFieldPrime;
 			out.length = length;
 			out.lengthPrime = lengthPrime;
 			out.rawVolume = pi*( volume + endCap( ends.lowerRadius, ends.lowerZ, ends.smooth, line.r.front() )
@@ -261,11 +426,226 @@ namespace meq
 			}
 		}
 
-		/// How far inside each end, in sigma, the throat's B is read from:
-		/// three points at 1, 2 and 3 of it, extrapolated quadratically to
-		/// the end (inverseBandFamily()'s THE THROATS FROM INSIDE THE BOX).
-		double constexpr throatStep = 1.0e-4;
-		double throatPoint( int k, double end ) { return std::copysign( 1.0 - k*throatStep, end ); }
+		/*
+		 * B ALONG A LINE, FITTED TO THE FIELD'S (the user, 2026-12-23). |B| is
+		 * read at fitSamples Gauss-Chebyshev points t of sigma in ( -1, 1 ) and its Chebyshev coefficients to a degree are their cosine sums,
+		 * the least-squares fit under that weight. q~ is continuous across an
+		 * element's face and its slope is not, so |B| read node by node carries
+		 * the mesh's error at the mesh's own wavelength, which makes wells no
+		 * deeper than it is; the modes kept are the ones above it
+		 * (fitDegreeOf()). No point is on the box's end, an element face where
+		 * q_h is two-valued: a throat's B is the fit's own there, the nearest
+		 * sample 7.5e-5 of the half length inside.
+		 *
+		 * In sigma B is smooth across the midplane whatever the halves'
+		 * lengths. On a band solved on its upper half (InverseBandSolution::
+		 * upDownSymmetric) sigma is s and the fit is EVEN, its odd modes zero:
+		 * B is even about z = 0 to the bit.
+		 *
+		 * WITH A CORNER AT THE MIDPLANE (BandFamilyOptions::midplaneCorner) t is
+		 * s, which is zero there, and the points are Gauss-Chebyshev's of each
+		 * half, in u = 2 | s | - 1. The even part of B is a series in T_k( u ) and the
+		 * odd one sign( s ) times a series in T_k( u ) - T_k( -1 ), so the halves
+		 * meet at the midplane and their slopes need not. Coefficient 2 k is the
+		 * even part's k-th and 2 k - 1 the odd one's, so a degree holds the same
+		 * wavelength as the one series', and fitDegreeOf() reads both alike.
+		 */
+		std::size_t constexpr fitDegreeCap = bandFieldDegreeCap, fitSamples = 2*fitDegreeCap, fitBlock = 8;
+
+		/// T_k( t ), and where asked T_k' and T_k'', for k to @a degree, by their
+		/// recurrences: at -t each is its parity's sign times itself, to the bit.
+		void chebyshevRow( double t, std::size_t degree, std::vector<double> &value,
+		                   std::vector<double> *slope = nullptr, std::vector<double> *curvature = nullptr )
+		{
+			std::vector<double> first( degree + 1, 0.0 ), second( degree + 1, 0.0 );
+			value.assign( degree + 1, 1.0 );
+			if ( degree > 0 )
+			{
+				value[ 1 ] = t;
+				first[ 1 ] = 1.0;
+			}
+			for ( std::size_t k = 1; k < degree; ++k )
+			{
+				value[ k + 1 ] = 2.0*t*value[ k ] - value[ k - 1 ];
+				first[ k + 1 ] = 2.0*value[ k ] + 2.0*t*first[ k ] - first[ k - 1 ];
+				second[ k + 1 ] = 4.0*first[ k ] + 2.0*t*second[ k ] - second[ k - 1 ];
+			}
+			if ( slope != nullptr )
+				slope->swap( first );
+			if ( curvature != nullptr )
+				curvature->swap( second );
+		}
+
+		double sumOver( std::vector<double> const &coefficients, std::vector<double> const &row )
+		{
+			double sum = 0.0;
+			for ( std::size_t k = 0; k < coefficients.size(); ++k )
+				sum += coefficients[ k ]*row[ k ];
+			return sum;
+		}
+
+		/// A fit's value at @a t, by Clenshaw's recurrence: with the odd
+		/// coefficients zero, the same number at -t to the bit.
+		double fitAt( std::vector<double> const &coefficients, double t )
+		{
+			double next = 0.0, afterNext = 0.0;
+			for ( std::size_t k = coefficients.size() - 1; k > 0; --k )
+			{
+				double const here = coefficients[ k ] + 2.0*t*next - afterNext;
+				afterNext = next;
+				next = here;
+			}
+			return coefficients[ 0 ] + t*next - afterNext;
+		}
+
+		/// The samples' t, and what takes samples to coefficients: mode k's
+		/// weight on sample i, w_k T_k( t_i ), to the cap.
+		struct FitRule
+		{
+			bool corner;
+			std::vector<double> t, analysis;
+
+			explicit FitRule( bool even, bool cornerIn = false )
+				: corner( cornerIn ), t( fitSamples ), analysis( ( fitDegreeCap + 1 )*fitSamples )
+			{
+				if ( corner )
+				{
+					onHalves( even );
+					return;
+				}
+				double const count = static_cast<double>( fitSamples );
+				std::vector<double> row;
+				for ( std::size_t i = 0; i < fitSamples; ++i )
+				{
+					// Mirrored to the bit: sin is odd, where cos of the
+					// complement is so to an ulp.
+					t[ i ] = std::sin( pi*( static_cast<double>( 2*i + 1 ) - count )/( 2.0*count ) );
+					chebyshevRow( t[ i ], fitDegreeCap, row );
+					for ( std::size_t k = 0; k <= fitDegreeCap; ++k )
+						analysis[ k*fitSamples + i ] = even && k % 2 == 1 ? 0.0 : ( k == 0 ? 1.0 : 2.0 )/count*row[ k ];
+				}
+			}
+
+			void onHalves( bool even )
+			{
+				std::size_t const half = fitSamples/2;
+				double const count = static_cast<double>( half );
+				std::vector<double> row;
+				for ( std::size_t i = 0; i < half; ++i )
+				{
+					double const u = std::sin( pi*( static_cast<double>( 2*i + 1 ) - count )/( 2.0*count ) );
+					std::size_t const above = half + i, below = half - 1 - i;
+					t[ above ] = 0.5*( 1.0 + u );
+					t[ below ] = -t[ above ];
+					chebyshevRow( u, fitDegreeCap/2, row );
+					for ( std::size_t k = 0; k <= fitDegreeCap/2; ++k )
+					{
+						// Each parity's part is half the two samples' sum or difference.
+						double const weight = ( k == 0 ? 0.5 : 1.0 )/count*row[ k ];
+						analysis[ 2*k*fitSamples + above ] = analysis[ 2*k*fitSamples + below ] = weight;
+						if ( k == 0 || even )
+							continue;
+						analysis[ ( 2*k - 1 )*fitSamples + above ] = weight;
+						analysis[ ( 2*k - 1 )*fitSamples + below ] = -weight;
+					}
+				}
+			}
+
+			/// Sample @a i's sigma on a line whose midplane is at @a s0.
+			double sigma( std::size_t i, double s0 ) const
+			{
+				return corner ? s0 + t[ i ]*( t[ i ] < 0.0 ? 1.0 + s0 : 1.0 - s0 ) : t[ i ];
+			}
+
+			/// @a coefficients' series at @a sigma of that line.
+			double at( std::vector<double> const &coefficients, double sigma, double s0 ) const
+			{
+				if ( !corner )
+					return fitAt( coefficients, sigma );
+				std::vector<double> row;
+				rowOf( ( sigma - s0 )/( sigma < s0 ? 1.0 + s0 : 1.0 - s0 ), coefficients.size() - 1, row );
+				return sumOver( coefficients, row );
+			}
+
+			/// The corner's basis at @a s, to @a degree.
+			static void rowOf( double s, std::size_t degree, std::vector<double> &out )
+			{
+				std::vector<double> row;
+				chebyshevRow( 2.0*std::abs( s ) - 1.0, ( degree + 1 )/2, row );
+				out.assign( degree + 1, 1.0 );
+				for ( std::size_t k = 1; k <= degree; ++k )
+				{
+					std::size_t const mode = ( k + 1 )/2;
+					double const odd = row[ mode ] - ( mode % 2 == 0 ? 1.0 : -1.0 );
+					out[ k ] = k % 2 == 0 ? row[ mode ] : s < 0.0 ? -odd : odd;
+				}
+			}
+
+			/// The coefficients of @a samples to @a degree.
+			std::vector<double> coefficients( std::vector<double> const &samples, std::size_t degree ) const
+			{
+				std::vector<double> c( degree + 1, 0.0 );
+				for ( std::size_t k = 0; k <= degree; ++k )
+					for ( std::size_t i = 0; i < fitSamples; ++i )
+						c[ k ] += analysis[ k*fitSamples + i ]*samples[ i ];
+				return c;
+			}
+		};
+
+		/*
+		 * THE DEGREE, ONE FOR THE FAMILY, FROM THE LINES' OWN COEFFICIENTS: they
+		 * decay until the field's noise, and there they stop. In blocks of
+		 * fitBlock degrees, each its coefficients' magnitudes summed and rms
+		 * over the lines relative to B_midplane's size, the noise is the median
+		 * of the upper half's; the fit ends one block past the last that stands
+		 * twice above it. A field with none decays to round-off and keeps what
+		 * it has. A session freezes the first state's (MirrorDecisions).
+		 */
+		std::size_t fitDegreeOf( std::vector<std::vector<double>> const &coefficients )
+		{
+			std::size_t const blocks = fitDegreeCap/fitBlock;
+			std::vector<double> size( blocks, 0.0 );
+			for ( std::size_t b = 0; b < blocks; ++b )
+			{
+				for ( std::vector<double> const &c : coefficients )
+				{
+					double sum = 0.0;
+					for ( std::size_t k = b*fitBlock + 1; k <= ( b + 1 )*fitBlock; ++k )
+						sum += std::abs( c[ k ] );
+					size[ b ] += ( sum/c[ 0 ] )*( sum/c[ 0 ] );
+				}
+				size[ b ] = std::sqrt( size[ b ]/static_cast<double>( coefficients.size() ) );
+			}
+			std::vector<double> upper( size.begin() + static_cast<std::ptrdiff_t>( blocks/2 ), size.end() );
+			std::sort( upper.begin(), upper.end() );
+			double const noise = 0.5*( upper[ upper.size()/2 - 1 ] + upper[ upper.size()/2 ] );
+			std::size_t last = 0;
+			for ( std::size_t b = 0; b < blocks; ++b )
+				if ( size[ b ] > 2.0*noise )
+					last = b;
+			return std::min( fitDegreeCap, ( last + 2 )*fitBlock );
+		}
+
+		/// Whether @a b, B in order along a line, has exactly one minimum
+		/// between its ends: a fall then a rise, with at most one rise before
+		/// them and one fall after (a throat beyond its coil's peak). NO
+		/// THRESHOLD: a second well of any depth is one (MirrorNotOneWell).
+		/// Equal neighbours, an interface's two nodes, are one point. Of -R it
+		/// is whether the line has one bulge.
+		bool hasOneWell( std::vector<double>::const_iterator b, std::vector<double>::const_iterator end )
+		{
+			int minima = 0;
+			bool falling = false;
+			for ( auto previous = b++; b != end; previous = b++ )
+			{
+				if ( *b == *previous )
+					continue;
+				bool const falls = *b < *previous;
+				minima += falling && !falls ? 1 : 0;
+				falling = falls;
+			}
+			return minima == 1;
+		}
 
 		/// Gauss-Legendre on [ 0, 1 ], eight points: dR/dV's quadrature along a
 		/// line, between consecutive nodes.
@@ -404,52 +784,45 @@ namespace meq
 		}
 
 		/*
-		 * dB/dpsi AT FIXED s FROM THE FIELD: B_j = | B |( X_j ), so dB_j = grad| B |
-		 * . dX_j, the node's motion at fixed s the map's ( MirrorFieldLine::
-		 * radiusPrime, zPrime ), and grad| B | = ( B_R grad B_R + B_Z grad B_Z )/
-		 * | B | from the field's gradient: the served B_j's own derivative. A
-		 * throat's B is three points' quadratic extrapolation from inside the
-		 * end, at fixed sigma, so its derivative is the same extrapolation of
-		 * grad| B | . X_psi at each of the three. The gradient is read once for
-		 * every line's nodes (inverseBandFamily()'s second pass), @a nodePoints
-		 * naming each node's read points, a throat's three in turn.
+		 * dB/dpsi AT FIXED s FROM THE FIELD: the fit's own derivative. A
+		 * sample's |B| moves by grad| B | . X_psi, its sigma being held, and
+		 * grad| B | = ( B_R grad B_R + B_Z grad B_Z )/| B | from the field's
+		 * gradient; the coefficients are linear in the samples; and a node at
+		 * fixed s moves through the fit by sigma_j'. With a corner the samples
+		 * hold s instead, moving by X_sigma sigma_i' too, and so do the nodes.
 		 */
-		void fieldDerivative( std::vector<std::size_t> const &nodePoints, std::vector<double> const &readBR,
-		                      std::vector<double> const &readBZ, std::vector<double> const &bRR,
-		                      std::vector<double> const &bRZ, std::vector<double> const &bZR,
-		                      std::vector<double> const &bZZ, Line const &line, MirrorFieldLine &out )
+		void fieldDerivative( FitRule const &rule, Line const &line, std::vector<double> const &readBR, std::vector<double> const &readBZ,
+		                      std::vector<double> const &bRR, std::vector<double> const &bRZ,
+		                      std::vector<double> const &bZR, std::vector<double> const &bZZ,
+		                      std::vector<double> const &fit, std::vector<double> const &nodeSigma,
+		                      std::vector<double> const &nodeSigmaPrime, double s0, double s0Prime, MirrorFieldLine &out )
 		{
-			std::size_t const nodes = out.radius.size(), points = nodePoints.size();
-			std::vector<double> gR( points ), gZ( points );
-			for ( std::size_t q = 0; q < points; ++q )
+			std::vector<double> moved( fitSamples );
+			for ( std::size_t i = 0; i < fitSamples; ++i )
 			{
-				double const bR = readBR[ nodePoints[ q ] ], bZ = readBZ[ nodePoints[ q ] ], b = std::hypot( bR, bZ );
-				gR[ q ] = ( bR*bRR[ q ] + bZ*bZR[ q ] )/b;
-				gZ[ q ] = ( bR*bRZ[ q ] + bZ*bZZ[ q ] )/b;
-				if ( !( std::isfinite( gR[ q ] ) && std::isfinite( gZ[ q ] ) ) )
+				double const bR = readBR[ i ], bZ = readBZ[ i ], b = std::hypot( bR, bZ );
+				double const gR = ( bR*bRR[ i ] + bZ*bZR[ i ] )/b, gZ = ( bR*bRZ[ i ] + bZ*bZZ[ i ] )/b;
+				if ( !( std::isfinite( gR ) && std::isfinite( gZ ) ) )
 					throw std::runtime_error( "meq::inverseBandFamily: the field's gradient is not finite on the line "
 					                          "at psi_N = " + std::to_string( out.normalisedFlux ) );
+				double const sigma = rule.sigma( i, s0 );
+				moved[ i ] = gR*line.at( line.rp, sigma ) + gZ*line.at( line.zp, sigma );
+				if ( rule.corner )
+					moved[ i ] += ( gR*line.at( line.rs, sigma ) + gZ*line.at( line.zs, sigma ) )
+					              *( 1.0 - std::abs( rule.t[ i ] ) )*s0Prime;
 			}
-			out.fieldPrime.resize( nodes );
-			std::size_t q = 0;
-			for ( std::size_t j = 0; j < nodes; ++j )
+			std::vector<double> const across = rule.coefficients( moved, fit.size() - 1 );
+			out.fieldPrime.resize( nodeSigma.size() );
+			std::vector<double> row, slope;
+			for ( std::size_t j = 0; j < nodeSigma.size(); ++j )
 			{
-				if ( j == 0 || j + 1 == nodes )
+				if ( rule.corner )
 				{
-					double const end = j == 0 ? -1.0 : 1.0, weight[ 3 ] = { 3.0, -3.0, 1.0 };
-					double sum = 0.0;
-					for ( int k = 0; k < 3; ++k, ++q )
-					{
-						double const sigma = throatPoint( k + 1, end );
-						sum += weight[ k ]*( gR[ q ]*line.at( line.rp, sigma ) + gZ[ q ]*line.at( line.zp, sigma ) );
-					}
-					out.fieldPrime[ j ] = sum;
+					out.fieldPrime[ j ] = rule.at( across, nodeSigma[ j ], s0 );
+					continue;
 				}
-				else
-				{
-					out.fieldPrime[ j ] = gR[ q ]*out.radiusPrime[ j ] + gZ[ q ]*out.zPrime[ j ];
-					++q;
-				}
+				chebyshevRow( nodeSigma[ j ], fit.size() - 1, row, &slope );
+				out.fieldPrime[ j ] = sumOver( across, row ) + sumOver( fit, slope )*nodeSigmaPrime[ j ];
 			}
 		}
 
@@ -564,9 +937,10 @@ namespace meq
 		            - endCap( ends.upperRadius, ends.upperZ, ends.smooth, radius.back() ) );
 	}
 
-	MirrorGeometry inverseBandFamily( InverseBandSolution const &band, double psiInner, double psiBoundary,
-	                                  double bandEdge, double axialEdge, double innerVolumeOffset,
-	                                  BandEnds const &ends, BandFamilyOptions const &options )
+	MirrorGeometry inverseBandFamily( InverseBandProblem const &problem, InverseBandSolution const &band,
+	                                  double psiInner, double psiBoundary, double bandEdge, double axialEdge,
+	                                  double innerVolumeOffset, BandEnds const &ends,
+	                                  BandFamilyOptions const &options )
 	{
 		if ( psiBoundary == psiInner )
 			throw std::invalid_argument( "meq::inverseBandFamily: the two labels carry one flux" );
@@ -576,6 +950,9 @@ namespace meq
 			throw std::invalid_argument( "meq::inverseBandFamily: the s nodes must be odd and at least 3" );
 		if ( options.labels.empty() && options.lines == 1 )
 			throw std::invalid_argument( "meq::inverseBandFamily: at least two lines" );
+		if ( options.fieldDegree > fitDegreeCap )
+			throw std::invalid_argument( "meq::inverseBandFamily: B's fit has degree " + std::to_string( fitDegreeCap )
+			                             + " at most, and " + std::to_string( options.fieldDegree ) + " is asked" );
 
 		double low = 0.0, high = 0.0;
 		bandRange( band, psiInner, psiBoundary, bandEdge, low, high );
@@ -622,6 +999,7 @@ namespace meq
 
 		BandData const data( band );
 		double const sign = psiBoundary > psiInner ? 1.0 : -1.0;
+		LineCurvature const curvature( data, problem, sign, false );
 		EndCurves const endsOf{ ends.smooth ? splineEnd( ends.lowerRadius, ends.lowerZ )
 		                                    : polygonEnd( ends.lowerRadius, ends.lowerZ ),
 		                        ends.smooth ? splineEnd( ends.upperRadius, ends.upperZ )
@@ -629,7 +1007,7 @@ namespace meq
 		/*
 		 * THREE PASSES, THE LINES SHARED OUT OVER THREADS IN THE FIRST AND THE
 		 * LAST, AND THE FIELD READ ONCE FOR EVERY LINE BETWEEN THEM: each
-		 * line's reading and the points B is read at; then B at all of them
+		 * line's reading and the points B is fitted to; then B at all of them
 		 * in one call, so a sampler locates every line's points in one pass
 		 * over the mesh rather than one pass a line (MEASUREMENTS.md M-609);
 		 * then each line's slots from its own points. A point's B is its
@@ -645,13 +1023,11 @@ namespace meq
 			std::vector<double> samples, nodeSigma, nodeSigmaPrime, sigmas;
 			std::size_t bandAt = 0, samplesAt = 0, quadratureAt = 0;
 			Quadrature quadrature;
-			std::vector<double> radius, z, bR, bZ;
-			/// Where the nodes are read among radius and z, a throat's three
-			/// in turn, and the field's gradient there: B_j's derivative
-			/// across lines.
-			std::vector<std::size_t> nodePoints;
-			std::vector<double> gRR, gRZ, gZR, gZZ;
+			/// The fit's points, the field and its gradient there, and the
+			/// fit's coefficients.
+			std::vector<double> radius, z, bR, bZ, b, gRR, gRZ, gZR, gZZ, fit;
 		};
+		FitRule const rule( band.upDownSymmetric, options.midplaneCorner );
 		std::size_t const count = labels.size();
 		std::vector<Pending> pending( count );
 		std::vector<std::exception_ptr> failed( count );
@@ -741,17 +1117,12 @@ namespace meq
 				/*
 				 * EVERY B THE LINE IS READ FOR, AT ONCE: the midplane, the two
 				 * throats, the nodes, the band's own sigma nodes (the status's
-				 * floor) and the dense samples (the status). From the solved
-				 * field at the line's points where one is given, off the map
-				 * otherwise.
+				 * floor) and the dense samples (the status). Off the fit to the
+				 * solved field where one is given, off the map otherwise.
 				 */
 				std::vector<double> &sigmas = p.sigmas;
 				sigmas = { s0, -1.0, 1.0 };
 				sigmas.insert( sigmas.end(), nodeSigma.begin(), nodeSigma.end() );
-				p.bandAt = sigmas.size();
-				sigmas.insert( sigmas.end(), band.sigmaAxis.nodes.begin(), band.sigmaAxis.nodes.end() );
-				p.samplesAt = sigmas.size();
-				sigmas.insert( sigmas.end(), samples.begin(), samples.end() );
 				// dR/dV's quadrature along the line, Gauss on each interval
 				// between consecutive nodes (fieldDRdV below).
 				// Split at the band's sigma interfaces, where X_sigma-sigma jumps.
@@ -762,43 +1133,17 @@ namespace meq
 					quadrature = alongTheLine( nodeSigma, band.sigmaAxis );
 					sigmas.insert( sigmas.end(), quadrature.sigma.begin(), quadrature.sigma.end() );
 				}
+				p.bandAt = sigmas.size();
+				sigmas.insert( sigmas.end(), band.sigmaAxis.nodes.begin(), band.sigmaAxis.nodes.end() );
+				p.samplesAt = sigmas.size();
+				sigmas.insert( sigmas.end(), samples.begin(), samples.end() );
 				if ( options.field )
 				{
-					/*
-					 * THE THROATS FROM INSIDE THE BOX. A line's ends lie on the
-					 * box's ends, which on a fitted mesh are element faces, and
-					 * q_h is two-valued there: the sampler takes whichever
-					 * element it locates the point in. Beyond the end, outside
-					 * the support, q_h converges at 1.3 to 2.7 against 3.5 to
-					 * 4.8 on the support's side (MEASUREMENTS.md M-589), and
-					 * the band lies on that side. So a point at sigma = -+1 is
-					 * read by quadratic extrapolation from three points inside,
-					 * at 1, 2 and 3 times throatStep of sigma: in the element on
-					 * the support's side, O( throatStep^3 ) from the end, and a
-					 * distance a single build's coordinates resolve -- a nudge
-					 * of 1e-9, under float's resolution of z, located on the
-					 * face again.
-					 */
-					std::vector<double> &radius = p.radius, &z = p.z;
-					// An end to round-off: a node's s = -+1 maps to sigma within an ulp.
-					auto atEnd = [ & ]( std::size_t m ) { return std::abs( sigmas[ m ] ) >= 1.0 - 1.0e-12; };
-					for ( std::size_t m = 0; m < sigmas.size(); ++m )
+					for ( std::size_t i = 0; i < fitSamples; ++i )
 					{
-						if ( m >= 3 && m < 3 + nodes )
-							for ( std::size_t k = 0; k < ( atEnd( m ) ? 3u : 1u ); ++k )
-								p.nodePoints.push_back( radius.size() + k );
-						if ( !atEnd( m ) )
-						{
-							radius.push_back( line.at( line.r, sigmas[ m ] ) );
-							z.push_back( line.at( line.z, sigmas[ m ] ) );
-							continue;
-						}
-						for ( int k = 1; k <= 3; ++k )
-						{
-							double const at = throatPoint( k, sigmas[ m ] );
-							radius.push_back( line.at( line.r, at ) );
-							z.push_back( line.at( line.z, at ) );
-						}
+						double const sigma = rule.sigma( i, s0 );
+						p.radius.push_back( line.at( line.r, sigma ) );
+						p.z.push_back( line.at( line.z, sigma ) );
 					}
 				}
 			}
@@ -832,35 +1177,63 @@ namespace meq
 				p.bZ.assign( fromZ, fromZ + size );
 				first += p.radius.size();
 			}
-			// ITS GRADIENT AT EVERY LINE'S NODES, in one call, in label order:
+			// ITS GRADIENT AT THE SAME POINTS, in one call, in label order:
 			// what B_j's derivative across lines reads.
 			if ( options.gradient )
 			{
-				std::vector<double> nodeRadius, nodeZ, gRR, gRZ, gZR, gZZ;
-				for ( Pending const &p : pending )
-					for ( std::size_t i : p.nodePoints )
-					{
-						nodeRadius.push_back( p.radius[ i ] );
-						nodeZ.push_back( p.z[ i ] );
-					}
-				options.gradient( nodeRadius, nodeZ, gRR, gRZ, gZR, gZZ );
+				std::vector<double> gRR, gRZ, gZR, gZZ;
+				options.gradient( radius, z, gRR, gRZ, gZR, gZZ );
 				for ( std::vector<double> const *v : { &gRR, &gRZ, &gZR, &gZZ } )
-					if ( v->size() != nodeRadius.size() )
+					if ( v->size() != radius.size() )
 						throw std::invalid_argument( "meq::inverseBandFamily: the field's gradient gave "
 						                             + std::to_string( v->size() ) + " values for "
-						                             + std::to_string( nodeRadius.size() ) + " points" );
+						                             + std::to_string( radius.size() ) + " points" );
 				std::size_t from = 0;
 				for ( Pending &p : pending )
 				{
 					auto const begin = static_cast<std::ptrdiff_t>( from );
-					auto const end = begin + static_cast<std::ptrdiff_t>( p.nodePoints.size() );
+					auto const end = begin + static_cast<std::ptrdiff_t>( fitSamples );
 					p.gRR.assign( gRR.begin() + begin, gRR.begin() + end );
 					p.gRZ.assign( gRZ.begin() + begin, gRZ.begin() + end );
 					p.gZR.assign( gZR.begin() + begin, gZR.begin() + end );
 					p.gZZ.assign( gZZ.begin() + begin, gZZ.begin() + end );
-					from += p.nodePoints.size();
+					from += fitSamples;
 				}
 			}
+
+			// THE FIT: each line's coefficients to the cap, then one degree
+			// for them all, theirs or the one asked.
+			std::vector<std::vector<double>> whole( count );
+#ifdef _OPENMP
+			#pragma omp parallel for schedule( static )
+#endif
+			for ( std::size_t index = 0; index < count; ++index )
+			{
+				try
+				{
+					Pending &p = pending[ index ];
+					for ( std::size_t i = 0; i < fitSamples; ++i )
+					{
+						p.b.push_back( std::hypot( p.bR[ i ], p.bZ[ i ] ) );
+						if ( !std::isfinite( p.b[ i ] ) )
+							throw std::runtime_error( "meq::inverseBandFamily: the field is not finite at ( "
+							                          + std::to_string( p.radius[ i ] ) + ", " + std::to_string( p.z[ i ] )
+							                          + " ), on the line at psi_N = "
+							                          + std::to_string( p.out.normalisedFlux ) );
+					}
+					whole[ index ] = rule.coefficients( p.b, fitDegreeCap );
+				}
+				catch ( ... )
+				{
+					failed[ index ] = std::current_exception();
+				}
+			}
+			rethrowFirst();
+			family.fieldDegree = options.fieldDegree != 0 ? options.fieldDegree : fitDegreeOf( whole );
+			for ( std::size_t index = 0; index < count; ++index )
+				pending[ index ].fit.assign( whole[ index ].begin(),
+				                             whole[ index ].begin()
+				                                 + static_cast<std::ptrdiff_t>( family.fieldDegree + 1 ) );
 		}
 
 #ifdef _OPENMP
@@ -871,7 +1244,6 @@ namespace meq
 			try
 			{
 				Pending &p = pending[ index ];
-				double const psiN = p.out.normalisedFlux;
 				Reading const &reading = p.reading;
 				Line const &line = reading.line;
 				double const s0 = reading.sigmaMidplane;
@@ -881,34 +1253,8 @@ namespace meq
 				std::size_t const bandAt = p.bandAt, samplesAt = p.samplesAt, quadratureAt = p.quadratureAt;
 				Quadrature const &quadrature = p.quadrature;
 				std::vector<double> fieldAt( sigmas.size() );
-				if ( options.field )
-				{
-					std::vector<double> const &radius = p.radius, &z = p.z, &bR = p.bR, &bZ = p.bZ;
-					auto atEnd = [ & ]( std::size_t m ) { return std::abs( sigmas[ m ] ) >= 1.0 - 1.0e-12; };
-					std::size_t at = 0;
-					for ( std::size_t m = 0; m < sigmas.size(); ++m )
-					{
-						auto magnitude = [ & ]( std::size_t i )
-						{
-							double const b = std::hypot( bR[ i ], bZ[ i ] );
-							if ( !std::isfinite( b ) )
-								throw std::runtime_error( "meq::inverseBandFamily: the field is not finite at ( "
-								                          + std::to_string( radius[ i ] ) + ", " + std::to_string( z[ i ] )
-								                          + " ), on the line at psi_N = " + std::to_string( psiN ) );
-							return b;
-						};
-						if ( !atEnd( m ) )
-							fieldAt[ m ] = magnitude( at++ );
-						else
-						{
-							fieldAt[ m ] = 3.0*magnitude( at ) - 3.0*magnitude( at + 1 ) + magnitude( at + 2 );
-							at += 3;
-						}
-					}
-				}
-				else
-					for ( std::size_t m = 0; m < sigmas.size(); ++m )
-						fieldAt[ m ] = line.field( sigmas[ m ] );
+				for ( std::size_t m = 0; m < sigmas.size(); ++m )
+					fieldAt[ m ] = options.field ? rule.at( p.fit, sigmas[ m ], s0 ) : line.field( sigmas[ m ] );
 
 				out.bMidplane = fieldAt[ 0 ];
 				// dR_mid/dpsi off the map, as the nodes' are: the midplane
@@ -946,7 +1292,7 @@ namespace meq
 				 * L ( 1 - sigma_0 )/2, sigma being arc length's; and B_j's at
 				 * fixed s, through the field's gradient or off the map.
 				 */
-				out.vPrimePrime = reading.vPrimePrime;
+				out.vPrimePrime = curvature.at( band.psiAxis, out.psi );
 				out.lengthLowerPrime = reading.lengthPrime*( 1.0 + s0 )/2.0
 				                       + reading.length*reading.sigmaMidplanePrime/2.0;
 				out.lengthUpperPrime = reading.lengthPrime*( 1.0 - s0 )/2.0
@@ -954,11 +1300,30 @@ namespace meq
 				if ( !options.field )
 					mapFieldDerivative( line, nodeSigma, nodeSigmaPrime, out );
 				else if ( options.gradient )
-					fieldDerivative( p.nodePoints, p.bR, p.bZ, p.gRR, p.gRZ, p.gZR, p.gZZ, line, out );
+					fieldDerivative( rule, line, p.bR, p.bZ, p.gRR, p.gRZ, p.gZR, p.gZZ, p.fit, nodeSigma,
+					                 nodeSigmaPrime, s0, reading.sigmaMidplanePrime, out );
+				// THE LOWER HALF IS THE UPPER'S IMAGE TO THE BIT: read off
+				// the band's two halves, it was that to round-off.
+				if ( band.upDownSymmetric )
+					for ( std::size_t j = 0; j < ( nodes - 1 )/2; ++j )
+					{
+						std::size_t const image = nodes - 1 - j;
+						for ( std::vector<double> *v : { &out.radius, &out.field, &out.dRdV, &out.radiusPrime,
+						                                 &out.fieldPrime } )
+							if ( !v->empty() )
+								( *v )[ j ] = ( *v )[ image ];
+						out.z[ j ] = -out.z[ image ];
+						out.zPrime[ j ] = -out.zPrime[ image ];
+					}
 
-				// THE STATUS, off B along the line; its floor the tail of B's
-				// interpolant at the band's nodes, domain by domain.
+				// THE STATUS, off B along the line; its floor the fit's worst
+				// residual, or off the map the tail of B's interpolant at the
+				// band's nodes, domain by domain.
 				double residual = 0.0;
+				if ( options.field )
+					for ( std::size_t i = 0; i < fitSamples; ++i )
+						residual = std::max( residual, std::abs( p.b[ i ] - rule.at( p.fit, rule.sigma( i, s0 ), s0 ) ) );
+				else
 				{
 					std::size_t first = 0;
 					std::vector<std::size_t> lasts = band.sigmaAxis.interfaces;
@@ -993,6 +1358,18 @@ namespace meq
 					out.status |= MirrorMinimumOffMidplane;
 				if ( out.bThroatLower < below*mostLower || out.bThroatUpper < below*mostUpper )
 					out.status |= MirrorMaximumOffThroat;
+				// One well of B and one bulge of R, along the line and on the
+				// nodes served, whatever the depth of another.
+				std::vector<double> inward, inwardNodes;
+				for ( double sigma : samples )
+					inward.push_back( -line.at( line.r, sigma ) );
+				for ( double r : out.radius )
+					inwardNodes.push_back( -r );
+				if ( !hasOneWell( fieldAt.begin() + static_cast<std::ptrdiff_t>( samplesAt ), fieldAt.end() )
+				     || !hasOneWell( out.field.begin(), out.field.end() )
+				     || !hasOneWell( inward.begin(), inward.end() )
+				     || !hasOneWell( inwardNodes.begin(), inwardNodes.end() ) )
+					out.status |= MirrorNotOneWell;
 			}
 			catch ( ... )
 			{
@@ -1057,7 +1434,7 @@ namespace meq
 	namespace
 	{
 		/// One line's base state for its slots' tangent: the line, sigma_0,
-		/// the nodes, and the points q_h is read at with q_h and its gradient
+		/// the nodes, and the points the field is read at with it and its gradient
 		/// there.
 		struct LineBase
 		{
@@ -1068,9 +1445,13 @@ namespace meq
 			/// derivatives across lines.
 			double lengthPrime = 0.0, s0Prime = 0.0, zp0 = 0.0, zps0 = 0.0, rp0 = 0.0, rps0 = 0.0;
 			std::vector<double> nodeSigma, shift, nodeRs, nodeZs;
-			/// The read points: sigma, d sigma/d sigma_0, and each node's first.
-			std::vector<double> sigma, kappa, pointRs, pointZs;
-			std::vector<std::size_t> nodePoint;
+			/// The read points, B's fit's: sigma, held as the line moves, and
+			/// each one's interpolation weights over the band's sigma nodes,
+			/// by row.
+			std::vector<double> sigma, weightsAt;
+			/// B_j AS THE FIT HAS IT: node by point, B_j's weight on each
+			/// point's |B| and B_sigma's; and B_sigma and B_sigma-sigma there.
+			std::vector<double> fromPoints, slopeFromPoints, slope, curvature;
 			std::vector<double> bR, bZ, b, gRR, gRZ, gZR, gZZ;
 			/// The field's second derivatives at the read points, where given:
 			/// B_R,RR, B_R,RZ, B_R,ZZ, B_Z,RR, B_Z,RZ, B_Z,ZZ.
@@ -1087,24 +1468,20 @@ namespace meq
 		/*
 		 * ONE LINE'S SLOTS' DIRECTION, LINEAR IN u = ( dR, dZ, dR_psi, dZ_psi
 		 * on the line at the band's sigma nodes, d( psi_b - psi_a ), dB_R and
-		 * dB_Z at the read points, dR_psi-psi, dZ_psi-psi on the line ), into
+		 * dB_Z at the read points ), into
 		 * y = ( R_mid, dR_mid/dpsi, B_mid, V', L_lower, L_upper, dV'/dpsi,
-		 * dL_lower/dpsi, dL_upper/dpsi, R_j, Z_j, B_j ). The psi-derivatives
-		 * are at fixed node index, the psi scale's motion added here: X_psi
-		 * moves by -X_psi d( psi_b - psi_a )/( psi_b - psi_a ), X_psi-psi by
-		 * twice that. InverseBandFamilyTangent's matrices are this map's
+		 * dL_lower/dpsi, dL_upper/dpsi, R_j, Z_j, B_j ), dV'/dpsi's row zero:
+		 * LineCurvature has it. The psi-derivatives are at fixed node index, the
+		 * psi scale's motion added here: X_psi moves by -X_psi d( psi_b - psi_a )/
+		 * ( psi_b - psi_a ). InverseBandFamilyTangent's matrices are this map's
 		 * columns.
 		 */
 		void lineForward( LineBase const &base, BandAxis const &axis, double const *u, double *y )
 		{
-			std::size_t const ns = axis.size(), points = base.sigma.size(), nodes = base.nodeSigma.size();
+			std::size_t const ns = axis.size(), nodes = base.nodeSigma.size();
 			std::vector<double> const dR( u, u + ns ), dZ( u + ns, u + 2*ns ), dRp( u + 2*ns, u + 3*ns ),
 			    dZp( u + 3*ns, u + 4*ns );
 			double const dWidth = u[ 4*ns ];
-			double const *const dBR = u + 4*ns + 1;
-			double const *const dBZ = dBR + points;
-			double const *const dRpp = dBZ + points;
-			double const *const dZpp = dRpp + ns;
 			auto derivative = [ & ]( std::vector<double> const &v )
 			{
 				std::vector<double> out( ns, 0.0 );
@@ -1118,19 +1495,9 @@ namespace meq
 			double const s0 = base.s0;
 			double const ds0 = -at( dZ, s0 )/base.zs0;
 
-			std::vector<double> dB( points );
-			for ( std::size_t p = 0; p < points; ++p )
-			{
-				double const dPR = at( dR, base.sigma[ p ] ) + base.pointRs[ p ]*base.kappa[ p ]*ds0;
-				double const dPZ = at( dZ, base.sigma[ p ] ) + base.pointZs[ p ]*base.kappa[ p ]*ds0;
-				double const totalR = dBR[ p ] + base.gRR[ p ]*dPR + base.gRZ[ p ]*dPZ;
-				double const totalZ = dBZ[ p ] + base.gZR[ p ]*dPR + base.gZZ[ p ]*dPZ;
-				dB[ p ] = ( base.bR[ p ]*totalR + base.bZ[ p ]*totalZ )/base.b[ p ];
-			}
-
-			// R_mid and B_mid; dR_mid/dpsi below, with the derivatives across lines.
+			// R_mid; dR_mid/dpsi below, with the derivatives across lines.
 			y[ 0 ] = at( dR, s0 ) + base.rs0*ds0;
-			y[ 2 ] = dB[ 0 ];
+			y[ 2 ] = 0.0;
 
 			// V' = sign 2 pi int R | D |, X_psi's scale 1/( psi_b - psi_a ) moving with the levels.
 			double dLength = 0.0;
@@ -1151,37 +1518,25 @@ namespace meq
 			}
 
 			/*
-			 * THE DERIVATIVES ACROSS LINES: dV'/dpsi = sign 2 pi int ( R_psi | D |
-			 * + R sign( D ) D_psi ), dL/dpsi = int ( X_sigma . X_psi-sigma )/
-			 * | X_sigma |, and each half's L' ( 1 -+ sigma_0 )/2 -+ L sigma_0'/2,
+			 * THE DERIVATIVES ACROSS LINES but dV'/dpsi's, which reads the band
+			 * across the line (LineCurvature): dL/dpsi = int ( X_sigma .
+			 * X_psi-sigma )/| X_sigma |, and each half's L' ( 1 -+ sigma_0 )/2 -+ L sigma_0'/2,
 			 * every factor moved; the psi-derivatives' totals t carry the psi
 			 * scale's motion.
 			 */
 			{
 				Line const &line = base.line;
 				double const w = dWidth/base.width;
-				std::vector<double> tRp( ns ), tZp( ns ), tRpp( ns ), tZpp( ns );
+				std::vector<double> tRp( ns ), tZp( ns );
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
 					tRp[ j ] = dRp[ j ] - line.rp[ j ]*w;
 					tZp[ j ] = dZp[ j ] - line.zp[ j ]*w;
-					tRpp[ j ] = dRpp[ j ] - 2.0*line.rpp[ j ]*w;
-					tZpp[ j ] = dZpp[ j ] - 2.0*line.zpp[ j ]*w;
 				}
 				std::vector<double> const tRps = derivative( tRp ), tZps = derivative( tZp );
-				double sum = 0.0, dLengthPrime = 0.0;
+				double dLengthPrime = 0.0;
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
-					double const d = base.d[ j ], sign = d < 0.0 ? -1.0 : 1.0;
-					double const dD = tRp[ j ]*line.zs[ j ] + line.rp[ j ]*dZs[ j ] - dRs[ j ]*line.zp[ j ]
-					                  - line.rs[ j ]*tZp[ j ];
-					double const dPsi = line.rpp[ j ]*line.zs[ j ] + line.rp[ j ]*line.zps[ j ]
-					                    - line.rps[ j ]*line.zp[ j ] - line.rs[ j ]*line.zpp[ j ];
-					double const dDPsi = tRpp[ j ]*line.zs[ j ] + line.rpp[ j ]*dZs[ j ] + tRp[ j ]*line.zps[ j ]
-					                     + line.rp[ j ]*tZps[ j ] - tRps[ j ]*line.zp[ j ] - line.rps[ j ]*tZp[ j ]
-					                     - dRs[ j ]*line.zpp[ j ] - line.rs[ j ]*tZpp[ j ];
-					sum += base.weights[ j ]*( tRp[ j ]*std::abs( d ) + line.rp[ j ]*sign*dD + dR[ j ]*sign*dPsi
-					                           + line.r[ j ]*sign*dDPsi );
 					double const speed = base.speed[ j ];
 					double const along = line.rs[ j ]*line.rps[ j ] + line.zs[ j ]*line.zps[ j ];
 					double const dAlong = dRs[ j ]*line.rps[ j ] + line.rs[ j ]*tRps[ j ] + dZs[ j ]*line.zps[ j ]
@@ -1189,7 +1544,7 @@ namespace meq
 					double const dSpeed = ( line.rs[ j ]*dRs[ j ] + line.zs[ j ]*dZs[ j ] )/speed;
 					dLengthPrime += base.weights[ j ]*( dAlong - along*dSpeed/speed )/speed;
 				}
-				y[ 6 ] = base.sign*2.0*pi*sum;
+				y[ 6 ] = 0.0;
 				double const dS0Prime = -( at( tZp, s0 ) + base.zps0*ds0 )/base.zs0
 				                        + base.zp0*( at( dZs, s0 ) + base.zss0*ds0 )/( base.zs0*base.zs0 );
 				y[ 7 ] = dLengthPrime*( 1.0 + s0 )/2.0 + base.lengthPrime*ds0/2.0 + dLength*base.s0Prime/2.0
@@ -1202,16 +1557,50 @@ namespace meq
 				         + base.rs0*dS0Prime;
 			}
 
-			// The nodes; a throat's B is its three points' extrapolation.
+			// The nodes' places; B's rows are fieldRows()'s.
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
 				double const sigma = base.nodeSigma[ j ];
 				y[ lineSlots + j ] = at( dR, sigma ) + base.nodeRs[ j ]*base.shift[ j ]*ds0;
 				y[ lineSlots + nodes + j ] = at( dZ, sigma ) + base.nodeZs[ j ]*base.shift[ j ]*ds0;
-				std::size_t const p = base.nodePoint[ j ];
-				bool const end = j == 0 || j + 1 == nodes;
-				y[ lineSlots + 2*nodes + j ] = end ? 3.0*dB[ p ] - 3.0*dB[ p + 1 ] + dB[ p + 2 ] : dB[ p ];
+				y[ lineSlots + 2*nodes + j ] = 0.0;
 			}
+		}
+
+		/*
+		 * B_mid's AND B_j's ROWS OF THE SAME MATRIX, product by product rather
+		 * than column by column: a read point's |B| moves by ( B . ( dB + grad B .
+		 * dX ) )/| B |, dX at its sigma, and B_j by the fit's weights on them and
+		 * its own slope times its dsigma_j.
+		 */
+		void fieldRows( LineBase const &base, BandAxis const &axis, std::size_t inputs, std::vector<double> &matrix )
+		{
+			std::size_t const ns = axis.size(), points = base.sigma.size(), nodes = base.nodeSigma.size();
+			std::vector<double> const midplane = bandInterpolationWeights( axis, base.s0 );
+			for ( std::size_t j = 0; j < nodes; ++j )
+			{
+				double *const row = matrix.data() + ( lineSlots + 2*nodes + j )*inputs;
+				double const onMidplane = base.slope[ j ]*base.shift[ j ];
+				for ( std::size_t p = 0; p < points; ++p )
+				{
+					double const w = base.fromPoints[ j*points + p ];
+					double const gR = ( base.bR[ p ]*base.gRR[ p ] + base.bZ[ p ]*base.gZR[ p ] )/base.b[ p ];
+					double const gZ = ( base.bR[ p ]*base.gRZ[ p ] + base.bZ[ p ]*base.gZZ[ p ] )/base.b[ p ];
+					double const *const at = base.weightsAt.data() + p*ns;
+					for ( std::size_t l = 0; l < ns; ++l )
+					{
+						row[ l ] += w*gR*at[ l ];
+						row[ ns + l ] += w*gZ*at[ l ];
+					}
+					row[ 4*ns + 1 + p ] = w*base.bR[ p ]/base.b[ p ];
+					row[ 4*ns + 1 + points + p ] = w*base.bZ[ p ]/base.b[ p ];
+				}
+				// dsigma_0 = -dZ( sigma_0 )/Z_sigma.
+				for ( std::size_t l = 0; l < ns; ++l )
+					row[ ns + l ] -= onMidplane*midplane[ l ]/base.zs0;
+			}
+			double const *const middle = matrix.data() + ( lineSlots + 2*nodes + ( nodes - 1 )/2 )*inputs;
+			std::copy( middle, middle + inputs, matrix.data() + 2*inputs );
 		}
 
 		/*
@@ -1225,19 +1614,21 @@ namespace meq
 		 *        dsigma_j ) s' sigma_0' + X_sigma s' d( sigma_0' ),
 		 *
 		 * dsigma_j = s' dsigma_0, t( X_psi ) the psi-derivative's direction with
-		 * the psi scale's motion; a throat (s' = 0) moves at fixed sigma. And
-		 * dB_j/dpsi = g . v, g = grad| B | = ( B_R grad B_R + B_Z grad B_Z )/| B |:
+		 * the psi scale's motion; a throat has s' = 0. And dB_j/dpsi is the
+		 * fit's (fieldDerivative()): f_i = g . X_psi at each read point, whose
+		 * sigma is held, and g = grad| B | = ( B_R grad B_R + B_Z grad B_Z )/
+		 * | B |, moving by
 		 *
-		 *   d( g . v ) = dg . v + g . dv,
+		 *   d( g . X_psi ) = dg . X_psi + g . t( X_psi ),
 		 *   dg = ( dB_R grad B_R + B_R d grad B_R + dB_Z grad B_Z + B_Z d grad B_Z
 		 *        - g ( B . dB )/| B | )/| B |,
 		 *
-		 * each dB the direction's plus grad B . dP, each d grad B the direction's
-		 * gradient plus the field's second derivatives times dP; a throat's is
-		 * its three points' extrapolation, each at fixed sigma.
+		 * each dB the direction's plus grad B . dX, each d grad B the direction's
+		 * gradient plus the field's second derivatives times dX; then the fit's
+		 * weights on the f_i, and its slope and curvature times the node's own
+		 * motion through it.
 		 */
-		void nodesAcross( LineBase const &base, BandAxis const &axis, double const *u, double const *y,
-		                  std::size_t nodes, BandFieldGradient const *gradient, std::size_t firstPoint,
+		void nodesAcross( LineBase const &base, BandAxis const &axis, double const *u, std::size_t nodes, BandFieldGradient const *gradient, std::size_t firstPoint,
 		                  BandLineSlots &slots )
 		{
 			std::size_t const ns = axis.size(), points = base.sigma.size();
@@ -1273,7 +1664,7 @@ namespace meq
 				gR = ( base.bR[ p ]*base.gRR[ p ] + base.bZ[ p ]*base.gZR[ p ] )/base.b[ p ];
 				gZ = ( base.bR[ p ]*base.gRZ[ p ] + base.bZ[ p ]*base.gZZ[ p ] )/base.b[ p ];
 			};
-			auto slopeDirection = [ & ]( std::size_t p, double dPR, double dPZ, double &dgR, double &dgZ )
+			auto slopeDirection = [ & ]( std::size_t p, double dPR, double dPZ, double &dgR, double &dgZ, double &db )
 			{
 				std::size_t const q = firstPoint + p;
 				double const bR = base.bR[ p ], bZ = base.bZ[ p ], b = base.b[ p ];
@@ -1285,58 +1676,60 @@ namespace meq
 				double const dZZ = gradient->bZZ[ q ] + base.h[ 4 ][ p ]*dPR + base.h[ 5 ][ p ]*dPZ;
 				double gR = 0.0, gZ = 0.0;
 				slope( p, gR, gZ );
-				double const db = ( bR*totalR + bZ*totalZ )/b;
+				db = ( bR*totalR + bZ*totalZ )/b;
 				dgR = ( totalR*base.gRR[ p ] + bR*dRR + totalZ*base.gZR[ p ] + bZ*dZR - gR*db )/b;
 				dgZ = ( totalR*base.gRZ[ p ] + bR*dRZ + totalZ*base.gZZ[ p ] + bZ*dZZ - gZ*db )/b;
 			};
 
 			slots.radiusPrime.assign( nodes, 0.0 );
-			if ( gradient != nullptr )
-				slots.fieldPrime.assign( nodes, 0.0 );
+			slots.zPrime.assign( nodes, 0.0 );
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
-				bool const end = j == 0 || j + 1 == nodes;
-				if ( end )
-				{
-					// At fixed sigma: the node's motion is X_psi there, moved by
-					// t( X_psi ); B's the three points' extrapolation.
-					double const sigma = base.nodeSigma[ j ];
-					slots.radiusPrime[ j ] = at( tRp, sigma );
-					if ( gradient == nullptr )
-						continue;
-					double const weight[ 3 ] = { 3.0, -3.0, 1.0 };
-					double sum = 0.0;
-					for ( std::size_t k = 0; k < 3; ++k )
-					{
-						std::size_t const p = base.nodePoint[ j ] + k;
-						double const sk = base.sigma[ p ];
-						double const vR = at( line.rp, sk ), vZ = at( line.zp, sk );
-						double const dvR = at( tRp, sk ), dvZ = at( tZp, sk );
-						double gR = 0.0, gZ = 0.0, dgR = 0.0, dgZ = 0.0;
-						slope( p, gR, gZ );
-						slopeDirection( p, at( dR, sk ), at( dZ, sk ), dgR, dgZ );
-						sum += weight[ k ]*( dgR*vR + dgZ*vZ + gR*dvR + gZ*dvZ );
-					}
-					slots.fieldPrime[ j ] = sum;
-					continue;
-				}
 				double const sigma = base.nodeSigma[ j ], shift = base.shift[ j ];
 				double const dSigma = shift*ds0, sigmaPrime = shift*base.s0Prime;
-				double const rs = at( line.rs, sigma ), zs = at( line.zs, sigma );
-				double const vR = at( line.rp, sigma ) + rs*sigmaPrime;
-				double const vZ = at( line.zp, sigma ) + zs*sigmaPrime;
-				double const dvR = at( tRp, sigma ) + at( line.rps, sigma )*dSigma
-				                   + ( at( dRs, sigma ) + at( line.rss, sigma )*dSigma )*sigmaPrime + rs*shift*dS0Prime;
-				double const dvZ = at( tZp, sigma ) + at( line.zps, sigma )*dSigma
-				                   + ( at( dZs, sigma ) + at( line.zss, sigma )*dSigma )*sigmaPrime + zs*shift*dS0Prime;
-				slots.radiusPrime[ j ] = dvR;
-				if ( gradient == nullptr )
-					continue;
-				std::size_t const p = base.nodePoint[ j ];
+				slots.radiusPrime[ j ] = at( tRp, sigma ) + at( line.rps, sigma )*dSigma
+				                         + ( at( dRs, sigma ) + at( line.rss, sigma )*dSigma )*sigmaPrime
+				                         + base.nodeRs[ j ]*shift*dS0Prime;
+				slots.zPrime[ j ] = at( tZp, sigma ) + at( line.zps, sigma )*dSigma
+				                    + ( at( dZs, sigma ) + at( line.zss, sigma )*dSigma )*sigmaPrime
+				                    + base.nodeZs[ j ]*shift*dS0Prime;
+			}
+			if ( gradient == nullptr )
+				return;
+
+			// f_i, its direction, and |B|_i's, at the read points.
+			std::vector<double> f( points ), df( points ), db( points );
+			for ( std::size_t p = 0; p < points; ++p )
+			{
+				double const *const w = base.weightsAt.data() + p*ns;
+				auto here = [ w, ns ]( std::vector<double> const &v )
+				{
+					double sum = 0.0;
+					for ( std::size_t l = 0; l < ns; ++l )
+						sum += w[ l ]*v[ l ];
+					return sum;
+				};
+				double const vR = here( line.rp ), vZ = here( line.zp );
 				double gR = 0.0, gZ = 0.0, dgR = 0.0, dgZ = 0.0;
 				slope( p, gR, gZ );
-				slopeDirection( p, y[ lineSlots + j ], y[ lineSlots + nodes + j ], dgR, dgZ );
-				slots.fieldPrime[ j ] = dgR*vR + dgZ*vZ + gR*dvR + gZ*dvZ;
+				slopeDirection( p, here( dR ), here( dZ ), dgR, dgZ, db[ p ] );
+				f[ p ] = gR*vR + gZ*vZ;
+				df[ p ] = dgR*vR + dgZ*vZ + gR*here( tRp ) + gZ*here( tZp );
+			}
+			slots.fieldPrime.assign( nodes, 0.0 );
+			for ( std::size_t j = 0; j < nodes; ++j )
+			{
+				double value = 0.0, slopeAcross = 0.0, dSlope = 0.0;
+				for ( std::size_t p = 0; p < points; ++p )
+				{
+					value += base.fromPoints[ j*points + p ]*df[ p ];
+					slopeAcross += base.slopeFromPoints[ j*points + p ]*f[ p ];
+					dSlope += base.slopeFromPoints[ j*points + p ]*db[ p ];
+				}
+				double const shift = base.shift[ j ], dSigma = shift*ds0;
+				slots.fieldPrime[ j ] = value + slopeAcross*dSigma
+				                        + ( dSlope + base.curvature[ j ]*dSigma )*shift*base.s0Prime
+				                        + base.slope[ j ]*shift*dS0Prime;
 			}
 		}
 
@@ -1384,8 +1777,8 @@ namespace meq
 		struct LineMap
 		{
 			/// The line's place across the band: psi-interpolation weights
-			/// over the psi nodes, and their first and second psi-derivatives'.
-			std::vector<double> across, acrossPrime, acrossPrime2;
+			/// over the psi nodes, and their psi-derivatives'.
+			std::vector<double> across, acrossPrime;
 			std::size_t firstPoint = 0, points = 0, inputs = 0;
 			std::vector<double> matrix;   ///< slots x inputs, row-major
 		};
@@ -1393,6 +1786,73 @@ namespace meq
 		/// Each line's base state: what E'' of the nodes' motion reads.
 		std::vector<LineBase> bases;
 		bool hessian = false;
+		/// dV'/dpsi's own map, on the band's psi lines, and where F is read:
+		/// the equation's nodes, then the rest.
+		std::unique_ptr<LineCurvature const> curvature;
+		std::vector<std::size_t> solvedNodes, unsolvedNodes;
+
+		/// dV'/dpsi's direction on the band's psi lines, for the band's motion
+		/// @a dX, @a dY and the data's own.
+		std::vector<double> curvatureDirection( BandDataDirection const &data, std::vector<double> const &dX,
+		                                        std::vector<double> const &dY ) const
+		{
+			LineCurvature const &c = *curvature;
+			std::vector<double> dF( np*ns );
+			for ( std::size_t k = 0; k < solvedNodes.size(); ++k )
+				dF[ solvedNodes[ k ] ] = data.source[ k ];
+			for ( std::size_t k = 0; k < unsolvedNodes.size(); ++k )
+				dF[ unsolvedNodes[ k ] ] = data.unsolvedSource[ k ];
+			std::vector<double> out( np );
+			#pragma omp parallel for schedule( static )
+			for ( std::size_t i = 0; i < np; ++i )
+			{
+				double sum = c.byInner[ i ]*data.psiInner + c.byOuter[ i ]*data.psiOuter;
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					std::size_t const node = i*ns + j;
+					double dRp = 0.0, dZp = 0.0;
+					for ( std::size_t k = 0; k < np; ++k )
+					{
+						dRp += band->psiAxis.derivative[ i*np + k ]*dX[ k*ns + j ];
+						dZp += band->psiAxis.derivative[ i*np + k ]*dY[ k*ns + j ];
+					}
+					sum += c.byR[ node ]*dX[ node ] + c.byZ[ node ]*dY[ node ] + c.byRp[ node ]*dRp + c.byZp[ node ]*dZp
+					       + c.byF[ node ]*dF[ node ];
+				}
+				out[ i ] = sum;
+			}
+			return out;
+		}
+
+		/// Its transpose: @a bar on the psi lines added to the band's motion's
+		/// cotangent, and the data's own in @a dataBar.
+		void curvatureTransposed( std::vector<double> const &bar, std::vector<double> &xBar, std::vector<double> &yBar,
+		                          BandDataDirection &dataBar ) const
+		{
+			LineCurvature const &c = *curvature;
+			dataBar.psiInner = dataBar.psiOuter = 0.0;
+			for ( std::size_t i = 0; i < np; ++i )
+			{
+				dataBar.psiInner += c.byInner[ i ]*bar[ i ];
+				dataBar.psiOuter += c.byOuter[ i ]*bar[ i ];
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					std::size_t const node = i*ns + j;
+					xBar[ node ] += c.byR[ node ]*bar[ i ];
+					yBar[ node ] += c.byZ[ node ]*bar[ i ];
+					for ( std::size_t k = 0; k < np; ++k )
+					{
+						double const w = band->psiAxis.derivative[ i*np + k ]*bar[ i ];
+						xBar[ k*ns + j ] += w*c.byRp[ node ];
+						yBar[ k*ns + j ] += w*c.byZp[ node ];
+					}
+				}
+			}
+			for ( std::size_t node : solvedNodes )
+				dataBar.source.push_back( c.byF[ node ]*bar[ node/ns ] );
+			for ( std::size_t node : unsolvedNodes )
+				dataBar.unsolvedSource.push_back( c.byF[ node ]*bar[ node/ns ] );
+		}
 	};
 
 	InverseBandFamilyTangent::InverseBandFamilyTangent( InverseBandProblem const &problem,
@@ -1403,7 +1863,7 @@ namespace meq
 		: impl( std::make_unique<Impl>() )
 	{
 		if ( !options.field || !gradient )
-			throw std::invalid_argument( "meq::InverseBandFamilyTangent: B is q_h's, so the tangent needs the field "
+			throw std::invalid_argument( "meq::InverseBandFamilyTangent: B is the field's, so the tangent needs the field "
 			                             "and its gradient" );
 		std::size_t const nodes = family.s.size();
 		if ( nodes < 3 || ( options.nodes != 0 && options.nodes != nodes ) )
@@ -1418,8 +1878,18 @@ namespace meq
 
 		BandData const data( band );
 		double const sign = family.psiBoundary > family.psiInner ? 1.0 : -1.0;
+		m.curvature = std::make_unique<LineCurvature const>( data, problem, sign, true );
+		m.solvedNodes = inverseBandSourceNodes( band );
+		m.unsolvedNodes = inverseBandUnsolvedNodes( band );
 		double const width = band.psiAxis.nodes.back() - band.psiAxis.nodes.front();
 		std::vector<double> const weights = bandAxisWeights( band.sigmaAxis );
+		if ( options.midplaneCorner )
+			throw std::invalid_argument( "meq::InverseBandFamilyTangent: the tangent of a line fitted on its halves "
+			                             "(BandFamilyOptions::midplaneCorner) is not built" );
+		FitRule const rule( band.upDownSymmetric );
+		std::size_t const degree = family.fieldDegree;
+		if ( degree == 0 || degree > fitDegreeCap )
+			throw std::invalid_argument( "meq::InverseBandFamilyTangent: the family's B is no fit to a field" );
 		std::vector<LineBase> bases;
 		for ( MirrorFieldLine const &familyLine : family.lines )
 		{
@@ -1451,33 +1921,18 @@ namespace meq
 				base.speed[ j ] = std::hypot( line.rs[ j ], line.zs[ j ] );
 			}
 			nodeSigmas( base.s0, family.s, base.nodeSigma, base.shift );
-			// The read points: the midplane, then each node's -- a throat's three.
-			base.sigma.push_back( base.s0 );
-			base.kappa.push_back( 1.0 );
+			// The read points, B's fit's.
+			base.sigma = rule.t;
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
 				base.nodeRs.push_back( line.at( line.rs, base.nodeSigma[ j ] ) );
 				base.nodeZs.push_back( line.at( line.zs, base.nodeSigma[ j ] ) );
-				base.nodePoint.push_back( base.sigma.size() );
-				if ( j == 0 || j + 1 == nodes )
-					for ( int k = 1; k <= 3; ++k )
-					{
-						base.sigma.push_back( throatPoint( k, j == 0 ? -1.0 : 1.0 ) );
-						base.kappa.push_back( 0.0 );
-					}
-				else
-				{
-					base.sigma.push_back( base.nodeSigma[ j ] );
-					base.kappa.push_back( base.shift[ j ] );
-				}
 			}
 			Impl::LineMap map;
 			map.firstPoint = m.readRadius.size();
 			map.points = base.sigma.size();
 			for ( double const sigma : base.sigma )
 			{
-				base.pointRs.push_back( line.at( line.rs, sigma ) );
-				base.pointZs.push_back( line.at( line.zs, sigma ) );
 				m.readRadius.push_back( line.at( line.r, sigma ) );
 				m.readZ.push_back( line.at( line.z, sigma ) );
 			}
@@ -1492,15 +1947,11 @@ namespace meq
 			for ( std::size_t i = 0; i < np; ++i )
 				for ( std::size_t k = 0; k < np; ++k )
 					map.acrossPrime[ k ] += map.across[ i ]*band.psiAxis.derivative[ i*np + k ];
-			map.acrossPrime2.assign( np, 0.0 );
-			for ( std::size_t i = 0; i < np; ++i )
-				for ( std::size_t k = 0; k < np; ++k )
-					map.acrossPrime2[ k ] += map.acrossPrime[ i ]*band.psiAxis.derivative[ i*np + k ];
 			m.lines.push_back( std::move( map ) );
 			bases.push_back( std::move( base ) );
 		}
 
-		// q_h and its gradient at every read point, in one call each.
+		// The field and its gradient at every read point, in one call each.
 		std::vector<double> bR, bZ, gRR, gRZ, gZR, gZZ;
 		options.field( m.readRadius, m.readZ, bR, bZ );
 		gradient( m.readRadius, m.readZ, gRR, gRZ, gZR, gZZ );
@@ -1553,12 +2004,38 @@ namespace meq
 					                          + std::to_string( m.readZ[ map.firstPoint + p ] ) + " )" );
 			}
 
-			// The map's columns.
+			for ( double const sigma : base.sigma )
+			{
+				std::vector<double> const at = bandInterpolationWeights( band.sigmaAxis, sigma );
+				base.weightsAt.insert( base.weightsAt.end(), at.begin(), at.end() );
+			}
+
+			// The fit's weights at the nodes, and its slope and curvature.
+			{
+				std::vector<double> const fit = rule.coefficients( base.b, degree );
+				std::vector<double> value, slope, curvature;
+				base.fromPoints.assign( nodes*fitSamples, 0.0 );
+				base.slopeFromPoints.assign( nodes*fitSamples, 0.0 );
+				for ( std::size_t j = 0; j < nodes; ++j )
+				{
+					chebyshevRow( base.nodeSigma[ j ], degree, value, &slope, &curvature );
+					for ( std::size_t k = 0; k <= degree; ++k )
+						for ( std::size_t i = 0; i < fitSamples; ++i )
+						{
+							base.fromPoints[ j*fitSamples + i ] += value[ k ]*rule.analysis[ k*fitSamples + i ];
+							base.slopeFromPoints[ j*fitSamples + i ] += slope[ k ]*rule.analysis[ k*fitSamples + i ];
+						}
+					base.slope.push_back( sumOver( fit, slope ) );
+					base.curvature.push_back( sumOver( fit, curvature ) );
+				}
+			}
+
+			// The map's columns, the field's own direction's in B's rows alone.
 			std::size_t const slots = slotCount( nodes );
-			map.inputs = 4*ns + 1 + 2*map.points + 2*ns;
+			map.inputs = 4*ns + 1 + 2*map.points;
 			map.matrix.assign( slots*map.inputs, 0.0 );
 			std::vector<double> u( map.inputs, 0.0 ), y( slots );
-			for ( std::size_t c = 0; c < map.inputs; ++c )
+			for ( std::size_t c = 0; c <= 4*ns; ++c )
 			{
 				u[ c ] = 1.0;
 				lineForward( base, band.sigmaAxis, u.data(), y.data() );
@@ -1566,6 +2043,7 @@ namespace meq
 				for ( std::size_t r = 0; r < slots; ++r )
 					map.matrix[ r*map.inputs + c ] = y[ r ];
 			}
+			fieldRows( base, band.sigmaAxis, map.inputs, map.matrix );
 		}
 		catch ( ... )
 		{
@@ -1596,18 +2074,24 @@ namespace meq
 		Impl const &m = *impl;
 		std::size_t const total = m.readRadius.size();
 		if ( dBR.size() != total || dBZ.size() != total )
-			throw std::invalid_argument( "meq::InverseBandFamilyTangent::apply: q_h's direction at "
+			throw std::invalid_argument( "meq::InverseBandFamilyTangent::apply: the field's direction at "
 			                             + std::to_string( dBR.size() ) + " points, where it is read at "
 			                             + std::to_string( total ) );
 		if ( gradient != nullptr )
 			for ( std::vector<double> const *v : { &gradient->bRR, &gradient->bRZ, &gradient->bZR, &gradient->bZZ } )
 				if ( v->size() != total )
-					throw std::invalid_argument( "meq::InverseBandFamilyTangent::apply: q_h's direction's gradient "
+					throw std::invalid_argument( "meq::InverseBandFamilyTangent::apply: the field's direction's gradient "
 					                             "at " + std::to_string( v->size() ) + " points, where it is read at "
 					                             + std::to_string( total ) );
+		if ( data.unsolvedSource.size() != m.unsolvedNodes.size() )
+			throw std::invalid_argument( "meq::InverseBandFamilyTangent::apply: F's direction at "
+			                             + std::to_string( data.unsolvedSource.size() ) + " of the "
+			                             + std::to_string( m.unsolvedNodes.size() ) + " nodes that hold no equation, "
+			                             "which the lines' dV'/dpsi reads" );
 		std::vector<double> dX, dY;
 		inverseBandTangent( *m.problem, *m.band, data, dX, dY );
 		std::size_t const np = m.np, ns = m.ns;
+		std::vector<double> const dCurvature = m.curvatureDirection( data, dX, dY );
 		BandAxis const &axis = m.band->sigmaAxis;
 		std::vector<BandLineSlots> out( m.lines.size() );
 		// Threaded over the lines, each writing its own slots.
@@ -1616,7 +2100,6 @@ namespace meq
 		{
 			Impl::LineMap const &map = m.lines[ l ];
 			std::vector<double> u( map.inputs, 0.0 );
-			std::size_t const second = 4*ns + 1 + 2*map.points;
 			for ( std::size_t k = 0; k < np; ++k )
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
@@ -1624,8 +2107,6 @@ namespace meq
 					u[ ns + j ] += map.across[ k ]*dY[ k*ns + j ];
 					u[ 2*ns + j ] += map.acrossPrime[ k ]*dX[ k*ns + j ];
 					u[ 3*ns + j ] += map.acrossPrime[ k ]*dY[ k*ns + j ];
-					u[ second + j ] += map.acrossPrime2[ k ]*dX[ k*ns + j ];
-					u[ second + ns + j ] += map.acrossPrime2[ k ]*dY[ k*ns + j ];
 				}
 			u[ 4*ns ] = data.psiOuter - data.psiInner;
 			for ( std::size_t p = 0; p < map.points; ++p )
@@ -1639,7 +2120,9 @@ namespace meq
 				for ( std::size_t c = 0; c < map.inputs; ++c )
 					y[ r ] += map.matrix[ r*map.inputs + c ]*u[ c ];
 			out[ l ] = vectorToSlots( y, m.nodes );
-			nodesAcross( m.bases[ l ], axis, u.data(), y.data(), m.nodes,
+			for ( std::size_t k = 0; k < np; ++k )
+				out[ l ].vPrimePrime += map.across[ k ]*dCurvature[ k ];
+			nodesAcross( m.bases[ l ], axis, u.data(), m.nodes,
 			             m.hessian && gradient != nullptr ? gradient : nullptr, map.firstPoint, out[ l ] );
 		}
 		return out;
@@ -1658,26 +2141,26 @@ namespace meq
 		bRBar.assign( m.readRadius.size(), 0.0 );
 		bZBar.assign( m.readRadius.size(), 0.0 );
 		double widthBar = 0.0;
+		std::vector<double> curvatureBar( np, 0.0 );
 		for ( std::size_t l = 0; l < m.lines.size(); ++l )
 		{
 			Impl::LineMap const &map = m.lines[ l ];
-			if ( !bar[ l ].radiusPrime.empty() || !bar[ l ].fieldPrime.empty() )
+			if ( !bar[ l ].radiusPrime.empty() || !bar[ l ].zPrime.empty() || !bar[ l ].fieldPrime.empty() )
 				throw std::logic_error( "meq::InverseBandFamilyTangent::applyTransposed: the nodes' dX/dpsi and "
 				                        "dB/dpsi have no transpose (G'^T is deferred)" );
 			std::vector<double> const y = slotsToVector( bar[ l ], m.nodes );
 			std::vector<double> u( map.inputs, 0.0 );
-			std::size_t const second = 4*ns + 1 + 2*map.points;
 			for ( std::size_t r = 0; r < y.size(); ++r )
 				for ( std::size_t c = 0; c < map.inputs; ++c )
 					u[ c ] += map.matrix[ r*map.inputs + c ]*y[ r ];
 			for ( std::size_t k = 0; k < np; ++k )
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
-					xBar[ k*ns + j ] += map.across[ k ]*u[ j ] + map.acrossPrime[ k ]*u[ 2*ns + j ]
-					                    + map.acrossPrime2[ k ]*u[ second + j ];
-					yBar[ k*ns + j ] += map.across[ k ]*u[ ns + j ] + map.acrossPrime[ k ]*u[ 3*ns + j ]
-					                    + map.acrossPrime2[ k ]*u[ second + ns + j ];
+					xBar[ k*ns + j ] += map.across[ k ]*u[ j ] + map.acrossPrime[ k ]*u[ 2*ns + j ];
+					yBar[ k*ns + j ] += map.across[ k ]*u[ ns + j ] + map.acrossPrime[ k ]*u[ 3*ns + j ];
 				}
+			for ( std::size_t k = 0; k < np; ++k )
+				curvatureBar[ k ] += map.across[ k ]*bar[ l ].vPrimePrime;
 			widthBar += u[ 4*ns ];
 			for ( std::size_t p = 0; p < map.points; ++p )
 			{
@@ -1685,8 +2168,13 @@ namespace meq
 				bZBar[ map.firstPoint + p ] = u[ 4*ns + 1 + map.points + p ];
 			}
 		}
+		BandDataDirection own;
+		m.curvatureTransposed( curvatureBar, xBar, yBar, own );
 		dataBar = inverseBandTangentTranspose( *m.problem, *m.band, xBar, yBar );
-		dataBar.psiOuter += widthBar;
-		dataBar.psiInner -= widthBar;
+		dataBar.psiOuter += widthBar + own.psiOuter;
+		dataBar.psiInner += own.psiInner - widthBar;
+		for ( std::size_t k = 0; k < own.source.size(); ++k )
+			dataBar.source[ k ] += own.source[ k ];
+		dataBar.unsolvedSource = std::move( own.unsolvedSource );
 	}
 }

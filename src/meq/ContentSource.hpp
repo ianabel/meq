@@ -116,6 +116,39 @@ namespace meq
 	inline constexpr double contentInterfaceFactor = 1.8e-3;
 	/// MFEM's last tabulated triangle rule.
 	inline constexpr int contentMomentRuleCap = 25;
+	/**
+	 * THE LOWEST ORDER A SESSION'S RESOLVES READ ON A KNOT INTERVAL
+	 * (GradShafranovSolver::MomentOrderSelection): each interval runs here
+	 * or at the order the run asks, whichever keeps what its quadrature
+	 * delivers within contentMomentShare of the target. Below 6 the rows'
+	 * Jacobian is no longer exact (9.6e-7 at 3), which GF1's coupled runs at
+	 * 3 took in the same Newton steps.
+	 */
+	inline constexpr int contentMomentFloor = 3;
+
+	/**
+	 * WHICH INTERVALS A SELECTION RAISES FROM THE FLOOR TO THE ORDER ASKED
+	 * (GradShafranovSolver::MomentOrderSelection). @a floorMoves[ j ] and
+	 * @a topMoves[ j ] are interval j's moves of the delivered profiles, one
+	 * entry each, at the floor and at the order asked; the estimate of a
+	 * choice is the largest entry of their sum over the intervals, each at
+	 * its order. From every interval at the floor, the greatest gain
+	 * ( the largest floor move less the largest top move ) is raised first
+	 * while the estimate is above @a budget. Where no choice brings it within
+	 * the budget, every interval is raised: a floor is chosen only where
+	 * the estimate shows it harmless, and an interval whose order asked
+	 * estimates no better than its floor is unresolved against the
+	 * reference, which shows nothing.
+	 * @throws std::invalid_argument unless both have the same intervals and
+	 * entries.
+	 */
+	struct MomentOrderChoice
+	{
+		std::vector<bool> raised;
+		double estimateAtFloor = 0.0, estimateSelected = 0.0;
+	};
+	MomentOrderChoice chooseMomentOrders( std::vector<std::vector<double>> const &floorMoves,
+	                                      std::vector<std::vector<double>> const &topMoves, double budget );
 
 	/// The moments' base order at @a target. @throws std::invalid_argument
 	/// unless target is in ( 0, 1 ).

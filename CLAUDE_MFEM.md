@@ -515,6 +515,7 @@ Fetching from the dev tree is reading; everything else is not.
 | **The reconstruction on an element list, and as an element-local operator** | **Built upstream at `577555da02`, both installs carry it; OPEN on MEQ's side.** `MixedSystemForm::ReconstructElements()`, and `BuildReconstructionOperator()` giving `MixedSystemReconstructionOperator`: per element `( ψ*, q* ) = R_e x + c_e`, with device `Mult()` and `MultTranspose()`. `R_e` is the frozen-coefficient linearisation, exact where the flux law does not depend on the potential, and an element's reconstruction reads its neighbours. MEQ's use is the continuous axis's derivative, taken up in EDGE-NEWTON-PLAN.md CE-4 |
 | **The simplex cut rule and the caller's element-local term** | **Built upstream, both installs carry them; OPEN on MEQ's side.** `SimplexCutIntegrationRules` (branch `simplex-cut-rules`, merge 18) fails five of CE-0's cases in double and two in single — an island beside a cut lost, an arc of more than a semicircle over its chord accepted, no a-posteriori resolution check — so `meq::CutRule` stays; `SimplexCutRule` is the adoption gate (EDGE-NEWTON-PLAN.md §4.5, → **[M-427](MEASUREMENTS.md#m-427)**); the `NPCResidual()`/`NPCGradient()` overloads taking an element list with its rows and blocks (`71e8d9f0b5`) are CE-6's device route. The batched device form of the rule (the request's item 6) is not asked for yet |
 | **`EnableHybridization()` on the host, threaded** | **Built upstream at `2d1226cfd2` (`ConstructC()`'s interior face loop and `Init()`'s loops), both installs carry it; MEQ takes it under its Threaded default (→ **[M-633](MEASUREMENTS.md#m-633)**).** The same bits at every thread count. OPEN upstream: the leg reaches 3.9 cores by its median at OMP 8, not eight; about 0.012 s of it still behaves serially (the face-to-dof table, the offset prefix loops, the free-dof prolongation, the boundary faces, the allocation, by upstream's list; not yet profiled). The request is `../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md` |
+| **The anisotropy's flux law on the device** (`HDG-FLUX-LAW-DEVICE-FROM-MEQ.md`) | **Built upstream, all three items, by `c9b561fdc1`; `install-nocuda` carries them; OPEN on MEQ's side.** `HDGElementMassOnDevice()` reading a `QuadratureFunctionCoefficient` at the integrator's rule; `CanBatchFluxLaw()`, `NPCFluxLawResidual()` and `NPCFluxLawGradient()` with a device law over `HDGFluxPoint`; `Reconstruct()`/`ReconstructFluxAndPot()` with a frozen device law, batched route only. The file stays open upstream for MEQ's port; `DEVICE-PLAN.md` §10 has what each takes and refuses |
 | **The condensation cache beside a live potential face constraint** | **Drafted and held in MEQ's tree, not sent: at 3–9 % of setup + solve it is not worth upstream's work. The user delivers it if `ComputeH`'s share grows**: `HDG-PARTIAL-CONDENSATION-CACHE-FROM-MEQ.md`. It asks for the cache's state-independent half (A⁻¹(∓Bᵀ), A⁻¹Cᵀ, and their products before E and G) to be kept while `c_nlfi_p` is set, with E and G applied every gradient. That is bit-identical by construction. Until it lands, every following-`τ` run prints `condensation cache NO` (→ **[M-631](MEASUREMENTS.md#m-631)**). The test of landed is a predicate in the installs that says which cache was taken |
 
 **THE BATCHED LOCAL RESIDUAL THAT TAKES A CALLER'S INTEGRAND IS BUILT ON BOTH
@@ -796,6 +797,17 @@ with a linear constraint". With *domain* integrators it is silent —
 HDG stabilisation on `M_p` beside a nonlinear source aborts, which is the good
 case; the silent one is the reason `buildForms()` documents both.
 
+**A block integrator's `( potential, flux )` block is left out of two of its
+readers** (`HDG-BLOCKED-LOCAL-SOLVE-FROM-MEQ.md`, open upstream).
+`MixedSystemHybridization::MultInvBlocked()`, the element solve under
+`MixedSystemNPCSolver::ArrayMult()`, takes the linear divergence where
+`MultInv()` takes the Jacobian's, so a border solved through it makes the
+bordered Newton linear; and `LocalNLOperator::AddGradBlock()` never asks for the
+block, so the condensed operator's local Newton stalls. Both are silent. MEQ's
+one such integrator is `meq::PressureIntegrator`: its borders go through
+`BorderNPCSolver`, a column at a time, and `reducedOperator()` is refused
+beside it.
+
 **`MixedSystemHybridization` freezes the element-local Newton's initial guess at
 `FormLinearSystem()` time, and `ComputeSolution()` will not take another**, so
 seeding the vector you hand `RecoverFEMSolution()` is inert. On an ordinary
@@ -903,24 +915,20 @@ this one class: **when a library adds a batched entry point with a working
 default, every decorator in the chain has to be revisited, and nothing will tell
 you.** → **[M-98](MEASUREMENTS.md#m-98)**
 
-**THE ONE THAT ACTUALLY BLOCKS THREADING IS `Mesh::FindPoints`, AND IT CANNOT BE
-FIXED LOCALLY.** It loops over every element through that same shared
-transformation *and* builds a vertex-to-element table on the way, so it is not
-reentrant — an attempt to share one `ContourTracer` across threads aborts with
-*"the axis is not in the mesh"*. Every entry point can reach it. No call is
-**unconditional**: `traceFromAxis()` seeds the walk with
-`CriticalPoint::element`, so `theTracerClosesAndTheElementWalkDoesNotFallBack`
-makes none over its six surfaces and `SurfaceAverageConvergence` one over the
-whole binary. What is left is the data-dependent
-last resort inside `fitByAngle()` and `faceJump()`, so a shared tracer still
-needs those unreachable or serialised.
+**`Mesh::FindPoints` IS NOT REENTRANT.** It loops over every element through
+that same shared transformation, so two threads in it move each other's element
+and one is told its point is not in the mesh. **`meq::ContourTracer` does not
+call it**: its last resort and its seeds are `ContourTracer::elementAt()`, the
+same search and the same answer on scratch of the calling thread's, so one
+tracer serves many threads
+(`theLinesAreOneThreadsToTheBit`). Anything else that locates a point inside a
+parallel region needs the same, or `meq::PointLocator`.
 
-**AND "THE TRACER REPORTS ZERO FALLBACKS" CANNOT SEE A SEED CALL.**
+**"THE TRACER REPORTS ZERO FALLBACKS" CANNOT SEE A SEED'S SEARCH.**
 `Contour::fallbackLocations` never counts one — `sampleAt()` hands
 `sampleField()` a local counter and discards it on both overloads — so a
-per-surface full-mesh scan can sit under a test asserting that count is zero.
-The numbers above are from a breakpoint on `mfem::Mesh::FindPoints`, which is
-the only instrument that can see them.
+per-surface scan of the whole mesh can sit under a test asserting that count is
+zero. A breakpoint on `elementAt()` is what sees it.
 
 **BUILD EVERY CACHED TABLE BEFORE THE PARALLEL REGION.**
 `Mesh::ElementToElementTable()` builds and caches on first call, so building it

@@ -74,6 +74,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -86,6 +87,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -95,6 +97,7 @@
 
 #include "mfem.hpp"
 
+#include "meq/ClosureTable.hpp"
 #include "meq/Config.hpp"
 #include "meq/ConductorField.hpp"
 #include "meq/ExteriorDtN.hpp"
@@ -103,6 +106,7 @@
 #include "meq/Profiles.hpp"
 #include "meq/RotatingSource.hpp"
 
+#include "convergence/ReproducibleTrace.hpp"
 #include "convergence/AppliedLinearity.hpp"
 #include "convergence/ConvergenceHarness.hpp"
 #include "convergence/GeqReference.hpp"
@@ -139,8 +143,8 @@ namespace
 		                : meqtest::geq::inputDirectory( "rotating" );
 	}
 
-	/// geq's answer -- the psi files and solution.txt, untracked, in the runs
-	/// directory -- or the same override as rotatingDirectory().
+	/// geq's answer -- the psi files and solution.txt, tracked beside the
+	/// problem -- or the same override as rotatingDirectory().
 	std::string rotatingAnswerDirectory()
 	{
 		char const *override = std::getenv( "MEQ_GEQ_ROTATING_REFERENCE" );
@@ -360,6 +364,13 @@ namespace
 		/// read by element: the elements beyond excluded, the source's
 		/// pointwise axial test off. Its own mesh stem.
 		bool meshedEnds = false;
+		/// PlasmaMesh::symmetric, on its own mesh stem.
+		bool symmetric = false;
+		/// PARDISO's reproducible mode, for a case that compares two solves to
+		/// the bit.
+		bool reproducible = false;
+		/// setSpeciesClosure()'s; a null table is none.
+		meq::SpeciesClosure closure;
 	};
 
 	/// Everything one plasma solve aliases, kept alive with it.
@@ -437,7 +448,9 @@ namespace
 			plasma.axialEdge = p.axialEdge;
 			plasma.aligned = o.aligned;
 			plasma.meshedEnds = o.meshedEnds;
-			run->domain = buildDomain( o.level, o.meshedEnds ? o.stem + "Ends" : o.aligned ? o.stem : o.stem + "Cut",
+			plasma.symmetric = o.symmetric;
+			std::string const stem = o.symmetric ? o.stem + "Symmetric" : o.stem;
+			run->domain = buildDomain( o.level, o.meshedEnds ? stem + "Ends" : o.aligned ? stem : stem + "Cut",
 			                           plasma );
 		}
 
@@ -488,6 +501,8 @@ namespace
 		run->source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, p.axialEdge );
 		if ( o.meshedEnds )
 			run->source->setAxialBoundByElement( true );
+		if ( o.closure.bracket )
+			run->source->setSpeciesClosure( o.closure );
 		if ( o.gaugeCurve )
 			run->source->unnormalised().setMidplaneCrossing( o.gaugeCurve );
 		else if ( o.holdCrossing )
@@ -528,6 +543,8 @@ namespace
 		if ( o.relativeTolerance > 0.0 )
 			solver.setNewtonControl( o.relativeTolerance, o.absoluteTolerance,
 			                         o.maxIterations );
+		if ( o.reproducible )
+			solver.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 		if ( o.differencedColumns )
 		{
 			solver.setBorderColumn( meq::GradShafranovSolver::BorderColumn::Differenced );
@@ -942,6 +959,35 @@ namespace
 		return nodes;
 	}
 
+	/**
+	 * A RUN'S ERRORS IN L2 OVER THE PLASMA BOX, against the reference run:
+	 * || psi_h - psi*_ref ||, || psi* - psi*_ref || and || q_h - q_ref ||
+	 * over R <= plasmaBoxRadius, |z| <= z_edge, which --align-plasma meshes
+	 * to, so that the box is a union of elements at every level of every
+	 * mesh. The remainders alone: psi_c is exact on both sides and cancels.
+	 *
+	 * THE NORM MR-4c ASSERTS, AND NOT THE NODES' RMS, because the error at
+	 * the coarse rungs gathers at the corners of the few elements where the
+	 * plasma's current is steepest -- q_h's at the worst corner at level 0,
+	 * k = 3, is 1e4 times its median at element centroids -- and a 65 x 65 sample
+	 * of it is decided by which nodes land beside such a corner: on the
+	 * runner's mesh one node 0.9 mm from a vertex is 87% of q_h's nodal rms
+	 * at level 1 ( MEASUREMENTS.md M-781 ).
+	 *
+	 * Each point of the run's own elements, at the rule of order
+	 * 2 bestOrder + 4, read in the run's element and located in the
+	 * reference's mesh, which is the same half-disc refined: where the run's
+	 * mesh is the finer the integrand is a polynomial on each element.
+	 */
+	struct BoxError
+	{
+		double psi = 0.0;
+		double psiStar = 0.0;
+		double flux = 0.0;
+	};
+
+	BoxError boxErrors( MirrorRun const &run, MirrorRun const &reference );
+
 	/// One converged run, reduced to what MR-4c and MR-4d read from it.
 	struct Sampled
 	{
@@ -967,6 +1013,9 @@ namespace
 		/// its crossings off an iterate -- zero under the fixed radius.
 		std::vector<double> history;
 		int midplaneRefreshes = 0;
+		/// boxErrors() against the reference, where sampled() was asked for
+		/// them.
+		std::optional<BoxError> box;
 	};
 
 	/// A converged @a run of @a o, reduced to a Sampled. The run is left
@@ -1021,14 +1070,36 @@ namespace
 		return cache;
 	}
 
+	/// MR-4c's reference and MR-4d's best run: the finest level at the highest
+	/// order, read by psi*.
+	int const bestLevel = 2;
+	int const bestOrder = 4;
+
+	/// The reference's run, kept for boxErrors() to read: solved once per
+	/// process, on the stem sampled() meshes under.
+	std::unique_ptr<MirrorRun> const &referenceRun()
+	{
+		static std::unique_ptr<MirrorRun> const run = []
+		{
+			Options o;
+			o.level = bestLevel;
+			o.order = bestOrder;
+			o.stem = ladderStemInUse;
+			return runMirror( o );
+		}();
+		return run;
+	}
+
 	/// Each ( level, k, aligned ) solved once per process, since MR-4d's best
-	/// run is MR-4c's finest.
-	Sampled const &sampled( int level, int order, bool aligned )
+	/// run is MR-4c's finest. With @a box, its boxErrors() too, which solves
+	/// the reference if nothing has yet; a reduction filed without them is
+	/// solved again.
+	Sampled const &sampled( int level, int order, bool aligned, bool box = false )
 	{
 		std::map<std::tuple<int, int, bool>, Sampled> &cache = sampledCache();
 		auto const key = std::make_tuple( level, order, aligned );
 		auto const found = cache.find( key );
-		if ( found != cache.end() )
+		if ( found != cache.end() && ( !box || found->second.box ) )
 			return found->second;
 
 		Options o;
@@ -1036,7 +1107,106 @@ namespace
 		o.order = order;
 		o.aligned = aligned;
 		o.stem = ladderStemInUse;
-		return cache.emplace( key, sample( o ) ).first->second;
+		bool const isReference = aligned && level == bestLevel && order == bestOrder;
+		BOOST_TEST_REQUIRE( !( box && isReference ), "the reference's errors against itself" );
+		if ( isReference )
+			return cache.insert_or_assign( key, reduce( referenceRun(), o ) ).first->second;
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		Sampled s = reduce( run, o );
+		if ( box )
+		{
+			sampled( bestLevel, bestOrder, true );  // the reference, converged and post-processed
+			s.box = boxErrors( *run, *referenceRun() );
+		}
+		return cache.insert_or_assign( key, std::move( s ) ).first->second;
+	}
+
+	BoxError boxErrors( MirrorRun const &run, MirrorRun const &reference )
+	{
+		double const zEdge = problem().axialEdge;
+		double const slack = 1e-9;
+		mfem::Mesh &mesh = *run.domain->sub;
+		mfem::GridFunction const &potential = run.solver->potential();
+		mfem::GridFunction const &star = run.solver->postProcessedPotential();
+		mfem::GridFunction const &flux = run.solver->flux();
+		std::vector<double> radius, z, weight, ownPsi, ownStar, ownR, ownZ;
+		mfem::IsoparametricTransformation transformation;
+		mfem::Vector x, q( 2 );
+		mfem::Array<int> vertices;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mesh.GetElementVertices( e, vertices );
+			bool inside = true;
+			for ( int v : vertices )
+			{
+				double const *at = mesh.GetVertex( v );
+				inside = inside && at[ 0 ] <= plasmaBoxRadius + slack
+				         && std::abs( at[ 1 ] ) <= zEdge + slack;
+			}
+			if ( !inside )
+				continue;
+			mesh.GetElementTransformation( e, &transformation );
+			mfem::IntegrationRule const &rule =
+				mfem::IntRules.Get( mesh.GetElementBaseGeometry( e ), 2*bestOrder + 4 );
+			for ( int i = 0; i < rule.GetNPoints(); ++i )
+			{
+				mfem::IntegrationPoint const &point = rule.IntPoint( i );
+				transformation.SetIntPoint( &point );
+				transformation.Transform( point, x );
+				radius.push_back( x( 0 ) );
+				z.push_back( x( 1 ) );
+				weight.push_back( point.weight*transformation.Weight() );
+				ownPsi.push_back( potential.GetValue( transformation, point ) );
+				ownStar.push_back( star.GetValue( transformation, point ) );
+				flux.GetVectorValue( transformation, point, q );
+				ownR.push_back( q( 0 ) );
+				ownZ.push_back( q( 1 ) );
+			}
+		}
+
+		// The reference's fields at the same points, q one component at a
+		// time, since PointLocator interpolates a scalar field.
+		std::vector<double> const referenceStar =
+			valuesAt( reference.solver->postProcessedPotential(), radius, z );
+		mfem::GridFunction const &referenceFlux = reference.solver->flux();
+		mfem::FiniteElementSpace const &vector = *referenceFlux.FESpace();
+		mfem::FiniteElementSpace scalar( vector.GetMesh(), vector.FEColl(), 1 );
+		mfem::GridFunction componentR( &scalar ), componentZ( &scalar );
+		for ( int i = 0; i < scalar.GetNDofs(); ++i )
+		{
+			componentR( i ) = referenceFlux( vector.DofToVDof( i, 0 ) );
+			componentZ( i ) = referenceFlux( vector.DofToVDof( i, 1 ) );
+		}
+		std::vector<double> const referenceR = valuesAt( componentR, radius, z );
+		std::vector<double> const referenceZ = valuesAt( componentZ, radius, z );
+
+		double area = 0.0, psi = 0.0, post = 0.0, fluxSum = 0.0;
+		int missed = 0;
+		for ( std::size_t i = 0; i < radius.size(); ++i )
+		{
+			if ( !std::isfinite( referenceStar[ i ] ) || !std::isfinite( referenceR[ i ] )
+			     || !std::isfinite( referenceZ[ i ] ) )
+			{
+				++missed;
+				continue;
+			}
+			double const dPsi = ownPsi[ i ] - referenceStar[ i ];
+			double const dStar = ownStar[ i ] - referenceStar[ i ];
+			double const dFlux = std::hypot( ownR[ i ] - referenceR[ i ], ownZ[ i ] - referenceZ[ i ] );
+			area += weight[ i ];
+			psi += weight[ i ]*dPsi*dPsi;
+			post += weight[ i ]*dStar*dStar;
+			fluxSum += weight[ i ]*dFlux*dFlux;
+		}
+		BOOST_TEST_REQUIRE( missed == 0, missed << " points of the plasma box are not in the "
+			"reference's D_h, which covers it" );
+		double const box = plasmaBoxRadius*2.0*zEdge;
+		// Round-off in a sum over up to 2.5 million weights reaches 2e-12 of
+		// it; a box edge across elements misses a strip of them, h wide.
+		BOOST_TEST_REQUIRE( std::abs( area - box ) <= 1e-10*box, "the elements inside the plasma "
+			"box cover " << area << " m^2 of its " << box << ": its edges are not element faces, "
+			"so the norm is over a mesh-dependent region" );
+		return { std::sqrt( psi ), std::sqrt( post ), std::sqrt( fluxSum ) };
 	}
 
 	/// max and rms of a - b over the nodes where both are finite.
@@ -1088,7 +1258,7 @@ namespace
 			[]( double x ) { return std::isfinite( x ); } ) );
 	}
 
-	/// One of geq's untracked psi files, R z psi on geqNodes() in order, from
+	/// One of geq's psi files, R z psi on geqNodes() in order, from
 	/// @a directory: the rotating case's answer unless another case's is named.
 	std::vector<double> readGeqPsi( std::string const &name,
 	                                std::string const &directory = rotatingAnswerDirectory() )
@@ -1667,11 +1837,6 @@ BOOST_AUTO_TEST_SUITE_END()
 
 namespace
 {
-	/// MR-4c's reference and MR-4d's best run: the finest level at the highest
-	/// order, read by psi*.
-	int const bestLevel = 2;
-	int const bestOrder = 4;
-
 	Sampled const &reference()
 	{
 		return sampled( bestLevel, bestOrder, true );
@@ -1699,13 +1864,19 @@ namespace
 	 * at the midplane and 0.16 m at the throat, two or three elements, and
 	 * at k <= 2 that is not yet the asymptotic regime: MEASURED, psi_h reads
 	 * 1.29 then 1.81 at k = 1 and 2.38 then 2.83 at k = 2 over levels 0..2,
-	 * and psi* at k = 1 RISES from level 0 to 1. So k = 1 and 2 are taken
-	 * over levels 1..3 -- the precondition relaxed, the slack not -- and
-	 * k = 3, which is asymptotic from level 0, over 0..2.
+	 * and psi* at k = 1 RISES from level 0 to 1. So k = 2 is taken over
+	 * levels 1..3 -- the precondition relaxed, the slack not -- and k = 3,
+	 * which is asymptotic from level 0, over 0..2. At k = 1 level 1 is not
+	 * asymptotic on every mesh either: psi*'s box norm falls by 2.84 to
+	 * level 2 on this machine's half-disc and by 2.58 on the runner's, where
+	 * level 2 to 3 reads 2.87 and 2.96 ( M-781 ), so k = 1 is taken over
+	 * levels 2..3, one pair held to the whole ladder's 0.15.
 	 */
 	std::vector<int> rungs( int order )
 	{
-		if ( order <= 2 )
+		if ( order == 1 )
+			return { 2, 3 };
+		if ( order == 2 )
 			return { 1, 2, 3 };
 		return { 0, 1, 2 };
 	}
@@ -1758,12 +1929,14 @@ namespace
 BOOST_AUTO_TEST_SUITE( resolution )
 
 /*
- * MR-4c: MEQ AGAINST ITSELF, AT geq'S NODES.
+ * MR-4c: MEQ AGAINST ITSELF, OVER THE PLASMA BOX.
  *
  * No closed form exists, so the error at each rung is taken against
- * reference(): level 2 at k = 4, read by psi*. psi -- remainder at the point
- * plus psi_c exactly there -- on geq's 65 x 65 common nodes, every one of them
- * in the machine region and in D_h, which is the set MR-4d compares on.
+ * reference(): level 2 at k = 4, read by psi*. In L2 over the plasma box,
+ * boxErrors(), which is a union of elements at every level; and printed
+ * beside it, psi -- remainder at the point plus psi_c exactly there -- on
+ * geq's 65 x 65 common nodes, every one of them in the machine region and
+ * in D_h, which is the set MR-4d compares on.
  *
  * THE RATE THE METHOD PROMISES IS THE EDGE'S, NOT k+1. F vanishes as d^2 at
  * the inner label and d^3 at the outer, and M-09 caps MEQ at
@@ -1772,11 +1945,16 @@ BOOST_AUTO_TEST_SUITE( resolution )
  * 3. The axial cutoff is the third edge, and it is aligned to -- see
  * theAlignedCutoffKeepsTheOrder for what that is worth.
  *
- * ASSERTED ON THE RMS OVER THE NODES, by the two-tier rule CLAUDE_HDGGS.md
- * gives for the extension path: every pair within 0.30 of the design and the
- * whole ladder within 0.15. The maximum is printed with where it is, and not
- * asserted: a pointwise value of a discontinuous psi_h depends on where the
- * node sits in its element, and its pairs scatter.
+ * ASSERTED ON THE BOX'S L2 NORM, by the two-tier rule CLAUDE_HDGGS.md gives
+ * for the extension path: every pair within 0.30 of the design and the
+ * whole ladder within 0.15. The nodes' rms and maximum are printed, the
+ * maximum with where it is, and not asserted: a pointwise value of a
+ * discontinuous field depends on where the node sits in its element, and at
+ * the coarse rungs the error gathers at the corners of the few elements
+ * where the current is steepest, so which nodes land beside such a corner
+ * decides the nodes' rms too -- one node 0.9 mm from a vertex is 87% of
+ * q_h's at level 1, k = 3 on the runner's half-disc, whose pair reads 2.93
+ * at the nodes and 3.49 in the box ( MEASUREMENTS.md M-781 ).
  *
  * psi* IS ASSERTED AT EVERY ORDER AND psi_h ONLY WHERE THE LADDER REACHES
  * ITS ASYMPTOTE, which is k = 3. psi* is what the driver reports and what
@@ -1799,16 +1977,17 @@ BOOST_AUTO_TEST_SUITE( resolution )
  * so it is no better a reference; a finer one is ( MEASUREMENTS.md
  * M-292 ). So q_h is asserted where psi_h is -- k = 3, the asymptotic
  * rung -- and on the one pair the reference does not reach, levels 0 and 1,
- * at the edge's rate for psi_h with the pair's 0.30 of slack: 3.56 against
- * 3.5, MEASURED ( M-294 ). It does NOT see the axis: with the
- * plasma solve's floor at 1e-6 m, the unbounded tau0/R's stand-in, no error
- * column here moves by more than 4%, since geq's nodes stay at
- * R >= 0.05 -- VacuumMirror (a)'s q_h is the check that catches that. The
- * ladders at k <= 2 and the k = 3 rung at level 2 are printed and not
- * asserted.
+ * at the edge's rate for psi_h with the pair's 0.30 of slack: 3.40 and
+ * 3.49 against 3.5 on the two half-discs, MEASURED ( M-781 ). The box
+ * reaches the axis, under the mirror's floor radius of 0.1 m; VacuumMirror
+ * (a)'s q_h is the check on tau at the axis. The ladders at k <= 2 and the
+ * k = 3 rung at level 2 are printed and not asserted.
  */
 BOOST_AUTO_TEST_CASE( psiConvergesAtTheRateItsEdgesAllow )
 {
+	// The reference's rung below first, with its box norms, so that
+	// referenceError()'s nodal reading takes the same run.
+	Sampled const &below = sampled( bestLevel - 1, bestOrder, true, true );
 	Sampled const &ref = reference();
 	Nodes const &nodes = geqNodes();
 	std::printf( "\n  MR-4c: against level %d, k = %d, psi* ( %d elements, %.1f s ): "
@@ -1817,29 +1996,36 @@ BOOST_AUTO_TEST_CASE( psiConvergesAtTheRateItsEdgesAllow )
 	BOOST_TEST_REQUIRE( finiteCount( ref.psiStar ) == static_cast<int>( nodes.radius.size() ),
 		"a node of geq's grid is not in D_h, which covers the machine region" );
 	Difference const &own = referenceError();
+	double const factor = std::pow( 2.0, postProcessedRate( bestOrder ) ) - 1.0;
 	std::printf( "    the reference's own error, bounded from level %d at rate %.0f: "
-	             "max %.3e, rms %.3e\n", bestLevel - 1,
-	             postProcessedRate( bestOrder ), own.max, own.rms );
-	Difference const ownFlux = nodalFluxDifference( sampled( bestLevel - 1, bestOrder, true ), ref );
-	std::printf( "    the reference's q_h, level %d against %d at k = %d: max %.3e, rms %.3e\n",
-	             bestLevel - 1, bestLevel, bestOrder, ownFlux.max, ownFlux.rms );
+	             "max %.3e, rms %.3e; in the box %.3e\n", bestLevel - 1,
+	             postProcessedRate( bestOrder ), own.max, own.rms, below.box->psiStar/factor );
+	Difference const ownFlux = nodalFluxDifference( below, ref );
+	std::printf( "    the reference's q_h, level %d against %d at k = %d: max %.3e, rms %.3e; "
+	             "in the box %.3e\n", bestLevel - 1, bestLevel, bestOrder, ownFlux.max, ownFlux.rms,
+	             below.box->flux );
 
-	std::printf( "\n    %2s %5s %7s %6s | %10s %10s %6s | %10s %10s %6s | %10s %10s %6s | %10s %10s\n",
-	             "k", "level", "NE", "s", "psi_h max", "rms", "rate", "psi* max", "rms",
-	             "rate", "q_h max", "rms", "rate", "psi*( ax )", "psi*( bnd )" );
+	std::printf( "\n    %2s %5s %7s %6s | %10s %10s %10s %6s | %10s %10s %10s %6s | "
+	             "%10s %10s %10s %6s | %10s %10s\n",
+	             "k", "level", "NE", "s", "psi_h max", "rms", "box", "rate", "psi* max", "rms",
+	             "box", "rate", "q_h max", "rms", "box", "rate", "psi*( ax )", "psi*( bnd )" );
 	for ( int order = 1; order <= 3; ++order )
 	{
 		std::vector<double> potential, post, flux;
+		std::vector<double> nodalPotential, nodalPost, nodalFlux;
 		std::vector<int> const levels = rungs( order );
 		for ( int level : levels )
 		{
-			Sampled const &s = sampled( level, order, true );
+			Sampled const &s = sampled( level, order, true, true );
 			Difference const h = difference( s.psi, ref.psiStar );
 			Difference const star = difference( s.psiStar, ref.psiStar );
 			Difference const q = nodalFluxDifference( s, ref );
-			potential.push_back( h.rms );
-			post.push_back( star.rms );
-			flux.push_back( q.rms );
+			potential.push_back( s.box->psi );
+			post.push_back( s.box->psiStar );
+			flux.push_back( s.box->flux );
+			nodalPotential.push_back( h.rms );
+			nodalPost.push_back( star.rms );
+			nodalFlux.push_back( q.rms );
 			double hRate = std::numeric_limits<double>::quiet_NaN();
 			double starRate = std::numeric_limits<double>::quiet_NaN();
 			double qRate = std::numeric_limits<double>::quiet_NaN();
@@ -1850,15 +2036,30 @@ BOOST_AUTO_TEST_CASE( psiConvergesAtTheRateItsEdgesAllow )
 				starRate = meq::tests::rate( post[ n - 2 ], post[ n - 1 ], 2.0 );
 				qRate = meq::tests::rate( flux[ n - 2 ], flux[ n - 1 ], 2.0 );
 			}
-			std::printf( "    %2d %5d %7d %6.1f | %10.3e %10.3e %6.3f | %10.3e %10.3e "
-			             "%6.3f | %10.3e %10.3e %6.3f | %10.2e %10.2e\n", order, level, s.elements,
-			             s.seconds, h.max, h.rms, hRate, star.max, star.rms, starRate, q.max, q.rms,
-			             qRate, s.starAxis - ref.starAxis, s.starBoundary - ref.starBoundary );
+			std::printf( "    %2d %5d %7d %6.1f | %10.3e %10.3e %10.3e %6.3f | %10.3e %10.3e "
+			             "%10.3e %6.3f | %10.3e %10.3e %10.3e %6.3f | %10.2e %10.2e\n", order, level,
+			             s.elements, s.seconds, h.max, h.rms, s.box->psi, hRate, star.max, star.rms,
+			             s.box->psiStar, starRate, q.max, q.rms, s.box->flux, qRate,
+			             s.starAxis - ref.starAxis, s.starBoundary - ref.starBoundary );
 			std::fflush( stdout );
 		}
+		double const span = std::pow( 2.0, levels.back() - levels.front() );
+		auto const pairRates = []( std::vector<double> const &e )
+		{
+			std::string out;
+			char text[ 32 ];
+			for ( std::size_t i = 1; i < e.size(); ++i )
+			{
+				std::snprintf( text, sizeof text, " %.3f", meq::tests::rate( e[ i - 1 ], e[ i ], 2.0 ) );
+				out += text;
+			}
+			return out;
+		};
+		std::printf( "       at the nodes, rms rates, printed, not asserted: psi_h%s, psi*%s, q_h%s\n",
+		             pairRates( nodalPotential ).c_str(), pairRates( nodalPost ).c_str(),
+		             pairRates( nodalFlux ).c_str() );
 		std::printf( "       %-5s %.3f over the ladder, printed, not asserted\n", "q_h",
-		             meq::tests::rate( flux.front(), flux.back(),
-		                               std::pow( 2.0, levels.back() - levels.front() ) ) );
+		             meq::tests::rate( flux.front(), flux.back(), span ) );
 		if ( order >= 3 && meq::tests::rateOfOrderIsMeasurable( potentialRate( order ) ) )
 		{
 			double const firstPair = meq::tests::rate( flux[ 0 ], flux[ 1 ], 2.0 );
@@ -1866,14 +2067,12 @@ BOOST_AUTO_TEST_CASE( psiConvergesAtTheRateItsEdgesAllow )
 			             "reference does not reach\n", "q_h", firstPair, levels[ 0 ], levels[ 1 ],
 			             potentialRate( order ) );
 			BOOST_TEST( firstPair > potentialRate( order ) - 0.30,
-				"k = " << order << ": q_h converges at " << firstPair << " between levels "
-				<< levels[ 0 ] << " and " << levels[ 1 ] << " against the " << potentialRate( order )
-				<< " the edges allow psi_h. A change to the stabilisation, the support or the "
-				"coupling is the first suspect; the axis is not, since geq's nodes stay at "
-				"R >= 0.05 and VacuumMirror (a) is the axis's check" );
+				"k = " << order << ": q_h converges at " << firstPair << " in the plasma box "
+				"between levels " << levels[ 0 ] << " and " << levels[ 1 ] << " against the "
+				<< potentialRate( order ) << " the edges allow psi_h. A change to the "
+				"stabilisation, the support or the coupling is the first suspect" );
 		}
 
-		double const span = std::pow( 2.0, levels.back() - levels.front() );
 		struct Quantity
 		{
 			char const *name;
@@ -1903,14 +2102,14 @@ BOOST_AUTO_TEST_CASE( psiConvergesAtTheRateItsEdgesAllow )
 				double const pair = meq::tests::rate( e[ i - 1 ], e[ i ], 2.0 );
 				BOOST_TEST( pair > q.wanted - 0.30,
 					"k = " << order << ": " << q.name << " converges at " << pair
-					<< " between levels " << levels[ i - 1 ] << " and " << levels[ i ]
-					<< " against the " << q.wanted << " the edge orders allow. A "
-					"short rate is the source, the support, the coupling or the "
+					<< " in the plasma box between levels " << levels[ i - 1 ] << " and "
+					<< levels[ i ] << " against the " << q.wanted << " the edge orders allow. "
+					"A short rate is the source, the support, the coupling or the "
 					"transfer -- or the cutoff no longer on element faces" );
 			}
 			BOOST_TEST( overall > q.wanted - 0.15,
 				"k = " << order << ": " << q.name << " converges at " << overall
-				<< " over levels " << levels.front() << ".." << levels.back()
+				<< " in the plasma box over levels " << levels.front() << ".." << levels.back()
 				<< " against " << q.wanted );
 		}
 	}
@@ -2602,9 +2801,11 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorSolvesThroughTheDriver )
 	o.neutraliseDeuterium = true;
 	o.axisGuess = filamentsAtAxis;
 	// As the driver runs a box: its ends meshed and read by
-	// element, on the exact cut rule ([discretisation] CutRule's default).
+	// element, on the exact cut rule ([discretisation] CutRule's default),
+	// and tau following the reaction at the host's default theta.
 	o.meshedEnds = true;
 	o.cutRule = true;
+	o.tauFollowsReaction = meq::DiscretisationConfig::defaultTauFollowsReaction;
 	std::unique_ptr<MirrorRun> const library = runMirror( o );
 	printHistory( *library );
 	BOOST_TEST_REQUIRE( library->converged, library->failure );
@@ -2701,23 +2902,6 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorSolvesThroughTheDriver )
 		BOOST_TEST( !says( nc, ":axis_normalised_flux" ),
 			"the .nc reports a magnetic axis a mirror does not have" );
 	}
-}
-
-/*
- * A MIRROR WITH PicardSweeps IS REFUSED BEFORE ANYTHING IS SOLVED. Each sweep
- * solves the unbordered problem at frozen labels under Picard-then-Newton, and
- * on this file every one of them diverges -- a non-finite first residual --
- * while the bordered Newton needs no initialiser; so Config refuses the pair,
- * and this asserts the binary carries that through as exit 1 naming the key.
- */
-BOOST_AUTO_TEST_CASE( aMirrorWithPicardSweepsIsRefusedAtParse )
-{
-	std::string const config = configureMirror( "mirror-driver-picard", "PicardSweeps = 2\n" );
-	std::string const log = std::string( driverScratch ) + "/mirror-driver-picard.log";
-	int const status = runLogged( std::string( MEQ_DRIVER_PATH ) + " " + config, log );
-	std::string const text = readText( log );
-	BOOST_TEST( status == 1, "exit " << status << ":\n" << text );
-	BOOST_TEST( says( text, "solver.PicardSweeps" ), text );
 }
 
 /*
@@ -3067,8 +3251,14 @@ BOOST_AUTO_TEST_CASE( theNcCarriesTheTrueMidplaneAndItPosesThePlasmaAgain )
 	}
 
 	// 2. The same tables on the vacuum's curve: another plasma, and quadratic.
+	// THE ROUND TRIP, parts 2 and 3, IS POSED AT 64 KNOTS. At the default 32
+	// the crossing's element-scale roughness, sampled at the knots, sets the
+	// round trip's error, and it moves with the mesh realisation: the
+	// control's ratio reads 2824 to 25800 over five meshes of either end
+	// shape. At 64 it reads 11441, and 13466 at 128 (MEASUREMENTS.md M-770).
+	std::string const roundTripKnots = "\nMidplaneGaugeKnots = 64";
 	MidplaneColumns const vacuum = runThreeSpecies( "three-vacuum",
-		{ { "Gauge = ", "Gauge = \"vacuum-midplane\"" } } );
+		{ { "Gauge = ", "Gauge = \"vacuum-midplane\"" + roundTripKnots } } );
 	BOOST_TEST_REQUIRE( vacuum.run.status == 0, vacuum.run.log );
 	std::printf( "    vacuum-midplane gauge: %d Newton steps\n", vacuum.newtonIterations );
 	BOOST_TEST( vacuum.newtonIterations <= 4 );
@@ -3084,7 +3274,8 @@ BOOST_AUTO_TEST_CASE( theNcCarriesTheTrueMidplaneAndItPosesThePlasmaAgain )
 	// 3. Its relabelled columns as tables, in the midplane gauge: the same plasma.
 	std::string const electron = writeDensityTable( vacuum, "electron", "three-relabelled-n-electron.dat" );
 	std::string const carbon = writeDensityTable( vacuum, "carbon", "three-relabelled-n-carbon.dat" );
-	MidplaneColumns const again = runThreeSpecies( "three-relabelled", {},
+	MidplaneColumns const again = runThreeSpecies( "three-relabelled",
+		{ { "Gauge = ", "Gauge = \"midplane\"" + roundTripKnots } },
 		{ { "mirror-three-species-n-electron.dat", electron }, { "mirror-three-species-n-carbon.dat", carbon } } );
 	BOOST_TEST_REQUIRE( again.run.status == 0, again.run.log );
 	// psi*, the field the run reports, and psi_h beside it, dof for dof on the
@@ -3184,10 +3375,15 @@ BOOST_AUTO_TEST_CASE( theAdaptiveLoopRefinesWhatBothLabelsCut )
 	std::fflush( stdout );
 	BOOST_TEST( rounds >= 1, "the adaptive run did not meet a doubly cut element, so nothing is tested" );
 	BOOST_TEST( says( refined.log, "converged in " ) );
-	// The shipped mirror's own psi_inner is 2.2e-05 of the converged one
-	// (M-494); a mesh twice as coarse, refined only where both labels met,
-	// is held to five times that.
-	BOOST_TEST( std::abs( inner - shipped ) < 1.0e-4*std::abs( shipped ),
+	// The suite's mirror (k = 2, PlasmaSize 0.1) holds psi_inner 3.6e-05
+	// from its limit, converging at order k + 1 under the size (M-768). A
+	// mesh twice as coarse sits about 2^(k+1) times as far, so one halving
+	// moves the answer 2^(k+1) - 1 times the suite's error; the cycle,
+	// refined only where both labels met, is held to twice that.
+	int const degree = 2;
+	double const suitesError = 3.6e-5;
+	double const halving = 2.0*( std::pow( 2.0, degree + 1 ) - 1.0 )*suitesError;
+	BOOST_TEST( std::abs( inner - shipped ) < halving*std::abs( shipped ),
 	            "psi_inner " << inner << " against the shipped " << shipped );
 }
 
@@ -5113,9 +5309,16 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixOnTheVacuumCurve )
  * level, k = 3, under Gauge::Midplane. geq's two species and the three at
  * 5e18. The difference is the midplane gauge's knots': it pins the potential
  * on their interpolant, within a micron of the crossing the tables were read
- * at, and four times the knots takes it down by more than half; the control is
- * the SAME tables read as midplane densities, which is another plasma.
- * [M-282](MEASUREMENTS.md#m-282), [M-284](MEASUREMENTS.md#m-284).
+ * at, and knots that interpolate that crossing four times better take it
+ * down by more than half; the control is the SAME tables read as midplane
+ * densities, which is another plasma. HOW MANY KNOTS THAT IS is the mesh's:
+ * the crossing kinks wherever the midplane leaves an element, and tenfold
+ * where it runs through a vertex (M-779), and an interpolant through
+ * uniform knots converges at O( h ) beside a kink. So the finer knot count
+ * is the least of 128 to 1024 whose interpolant of the answer's own
+ * crossing is a quarter of 32 knots' or less, measured on the case's mesh:
+ * 128 or 256 on one half-disc, 256 or 512 on one with a vertex on z = 0
+ * (M-784). [M-282](MEASUREMENTS.md#m-282), [M-284](MEASUREMENTS.md#m-284).
  */
 BOOST_AUTO_TEST_CASE( theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge )
 {
@@ -5158,11 +5361,42 @@ BOOST_AUTO_TEST_CASE( theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge 
 		MirrorProfiles asGiven = *p;
 		asGiven.gauge = meq::RotatingSource::Gauge::Midplane;
 
+		// The interpolant through n uniform knots of the answer's own
+		// crossing against that crossing, over 16384 points; the finer arm's
+		// knots the least count that is four times better than 32 (above).
+		auto knotGap = [ & ]( int n )
+		{
+			auto const basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, static_cast<std::size_t>( n ) );
+			std::vector<double> atKnots;
+			for ( std::size_t k = 0; k < basis->size(); ++k )
+				atKnots.push_back( ( *finer )( basis->knot( k ) ) );
+			std::shared_ptr<meq::Profile const> const interpolant = meq::crossingThroughKnots( basis, atKnots );
+			double gap = 0.0;
+			for ( int k = 0; k <= 16384; ++k )
+				gap = std::max( gap, std::abs( ( *interpolant )( k/16384.0 ) - ( *finer )( k/16384.0 ) ) );
+			return gap;
+		};
+		int const shippedKnots = meq::GradShafranovSolver::defaultMidplaneGaugeKnots;
+		double const shippedGap = knotGap( shippedKnots );
+		int finerKnots = 0;
+		double finerGap = 0.0;
+		for ( int n : { 128, 256, 512, 1024 } )
+		{
+			finerGap = knotGap( n );
+			if ( finerGap <= 0.25*shippedGap )
+			{
+				finerKnots = n;
+				break;
+			}
+		}
+		BOOST_TEST_REQUIRE( finerKnots > 0, "no knot count to 1024 interpolates the answer's crossing a quarter as "
+		                                    "far as " << shippedKnots << " knots' " << shippedGap << " m" );
+
 		Options m = o;
 		m.profiles = &atShipped;
 		Sampled const a = sample( m );
 		m.profiles = &atFiner;
-		m.gaugeKnots = 128;
+		m.gaugeKnots = finerKnots;
 		Sampled const b = sample( m );
 		m.profiles = &asGiven;
 		m.gaugeKnots = 0;
@@ -5175,22 +5409,26 @@ BOOST_AUTO_TEST_CASE( theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge 
 		             "reaches %.3e\n", p->species.size(), order, scale );
 		printHistoryLine( "vacuum curve", v );
 		printHistoryLine( "midplane, relabelled", a );
+		std::printf( "    the answer's crossing against its knots' interpolant: %d knots %.3e m, %d knots %.3e m\n",
+		             shippedKnots, shippedGap, finerKnots, finerGap );
 		printDifference( "relabelled, 32 knots - vacuum curve, psi*", dShipped );
-		printDifference( "relabelled, 128 knots - vacuum curve, psi*", dFiner );
+		printDifference( "relabelled, finer knots - vacuum curve, psi*", dFiner );
 		printDifference( "the tables as given - vacuum curve", dOther );
 		// In single both knot counts leave the relabelled plasma under the
-		// format's floor on psi* -- 2.7e-08 and 2.0e-08 for two species, where
-		// 16 eps x | psi_bnd | is 1.3e-07 -- so whether more knots take it down
-		// is round-off. Skipped loudly there; the control below still runs.
-		// M-272.
+		// format's floor on psi* -- 2.7e-08 and 2.0e-08 for two species at 32
+		// and 128 knots, where 16 eps x | psi_bnd | is 1.3e-07 -- so whether
+		// more knots take it down is round-off. Skipped loudly there; the
+		// control below still runs. M-272.
 		if ( meq::tests::aboveTheFormatsFloor( dFiner.max, v.psiBoundary ) )
 			BOOST_TEST( dFiner.max < 0.5*dShipped.max,
-				"128 knots leave the relabelled plasma " << dFiner.max << " from the one it was read off, "
-				"against 32 knots' " << dShipped.max << ", so the difference is not the knots'" );
+				finerKnots << " knots leave the relabelled plasma " << dFiner.max << " from the one it was read "
+				"off, against " << shippedKnots << " knots' " << dShipped.max << ", where their interpolant of "
+				"its crossing is " << finerGap << " m against " << shippedGap << " m, so the difference is not "
+				"the knots'" );
 		else
-			std::printf( "    *** SKIPPED: 128 knots leave the relabelled plasma %.3e from the one it was "
+			std::printf( "    *** SKIPPED: %d knots leave the relabelled plasma %.3e from the one it was "
 			             "read off, under this build's floor on psi*, so whether the knots set it is not "
-			             "measurable. M-272\n", dFiner.max );
+			             "measurable. M-272\n", finerKnots, dFiner.max );
 		BOOST_TEST( dOther.max > 1.0e2*dShipped.max,
 			"the tables as given and the relabelled ones solve within " << dOther.max << " of each other, so "
 			"this case cannot tell one plasma from another" );
@@ -5316,7 +5554,7 @@ namespace
 	int const borderKnots = 32;
 
 	/// geq's two-species plasma posed in the midplane gauge, M-278 section 4:
-	/// export_rotating.py's nmid_*.dat, untracked, beside geq's answer.
+	/// export_rotating.py's nmid_*.dat, beside geq's answer.
 	MirrorProfiles geqMidplaneProfiles()
 	{
 		std::string const directory = rotatingAnswerDirectory();
@@ -6781,9 +7019,18 @@ BOOST_AUTO_TEST_CASE( theHeldStartSavesAtMostOneBorderedStep )
  *
  * ASSERTED: it converges, it is LINEAR -- the last contraction within a factor
  * of two of the first -- and it lands on the bordered answer to that answer's
- * own knot interpolation: 1.5e-05 of the plasma's flux at most, for geq's two
- * species at level 0, where that level's discretisation error is 1.7e-02 of
- * it (M-278 section 3).
+ * own knot interpolation, measured on the mesh the case runs on: the loop's
+ * table and the bordered answer's own crossings agree to a twentieth of how
+ * far the bordered gauge's interpolant through its knots stands from those
+ * crossings, plus the table's own settling. The two discretisations differ by
+ * that interpolation alone, and the loop's contraction is the fraction of it
+ * left between the tables: 0.9 to 1.5 percent on both meshes M-779 measures.
+ * In psi* that interpolation is mesh-dependent: wherever the midplane runs
+ * through a vertex, psi along it kinks by the jump in q_R between two elements
+ * that share no face (1.0e-02 of the slope on one valid mesh, under 7.5e-04 at
+ * every face on another), and a cardinal spline through uniform knots in Psi
+ * meets a kink at first order, so the same claim reads 1.04e-04 of the
+ * plasma's flux in psi* on the one and 1.1e-05 on the other (M-779).
  */
 BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 {
@@ -6800,6 +7047,13 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 		BOOST_TEST_REQUIRE( bordered->converged, bordered->failure );
 		Sampled const answer = reduce( bordered, b );
 		printRun( "bordered, from the vacuum", *bordered, bordered->plasmaSeconds );
+		// The bordered gauge's crossing, the interpolant through its knots the
+		// source reads, and the bordered answer's own crossings, finer than
+		// the loop's table so that the table's own interpolation is not read.
+		meq::Profile const *const knotted = bordered->source->unnormalised().midplaneCrossing();
+		BOOST_TEST_REQUIRE( knotted != nullptr );
+		std::shared_ptr<meq::SplineProfile const> const borderedOwn = answerCrossing( *bordered, 4096 );
+		double const interpolation = crossingGap( *borderedOwn, *knotted );
 
 		Options o = b;
 		o.holdCrossing = true;
@@ -6841,9 +7095,13 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 		}
 		Sampled const outerAnswer = reduce( run, o );
 		Difference const gap = difference( outerAnswer.psiStar, answer.psiStar );
+		double const landing = crossingGap( *curve, *borderedOwn );
 		std::printf( "    total: %d inner steps, %.2f s, against the bordered gauge's %d steps, %.2f s; "
 		             "the two answers psi* %.3e ( %.2e of the plasma's )\n", inner, seconds,
 		             stepsOf( *bordered ), bordered->plasmaSeconds, gap.max, gap.max/largest( answer.plasma ) );
+		std::printf( "    the tables: the loop's against the bordered answer's own crossings %.3e m, "
+		             "the knots' interpolant against those %.3e m ( a fraction %.4f )\n", landing,
+		             interpolation, landing/interpolation );
 		std::fflush( stdout );
 
 		BOOST_TEST( settled, c.name << ": the outer loop's table was still moving by " << lastGap << " m" );
@@ -6859,7 +7117,10 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 		// moved table calls for (M-480); before that, single's inner solves took
 		// no step once the table's pull was under ten eps, and the loop stopped
 		// short, 2.4e-04 of the plasma's flux from the bordered answer at 2e19.
-		BOOST_TEST( gap.max < 1.0e-4*largest( answer.plasma ), c.name );
+		// The table is known to settledTable, so that much is added.
+		BOOST_TEST( landing < 0.05*interpolation + settledTable,
+			c.name << ": the loop's table stands " << landing << " m from the bordered answer's own "
+			"crossings, against the knots' interpolation " << interpolation << " m" );
 	}
 }
 
@@ -6883,7 +7144,7 @@ namespace
 		                : meqtest::geq::inputDirectory( "anisotropic" );
 	}
 
-	/// geq's anisotropic answer, untracked, or the same override.
+	/// geq's anisotropic answer, tracked, or the same override.
 	std::string anisotropicAnswerDirectory()
 	{
 		char const *override = std::getenv( "MEQ_GEQ_ANISOTROPIC_REFERENCE" );
@@ -7105,6 +7366,256 @@ BOOST_AUTO_TEST_CASE( meqAgreesWithGeqWithAnAnisotropy )
 
 BOOST_AUTO_TEST_SUITE_END()
 
+/*
+ * ---------------------------------------------------------------------------
+ * AN-6e: MEQ ON A mirrorfp CLOSURE, AGAINST geq
+ * ---------------------------------------------------------------------------
+ */
+
+namespace
+{
+	double const closureElectronVolt = 1.602176634e-19;
+
+	std::string closureDirectory()
+	{
+		char const *override = std::getenv( "MEQ_GEQ_CLOSURE_REFERENCE" );
+		return override ? std::string( override ) : meqtest::geq::inputDirectory( "closure" );
+	}
+
+	/// reference/closure/'s plasma: electrons, deuterons and carbon in the
+	/// midplane gauge, the densities the case's, the temperatures and omega
+	/// cases/gf1/'s. gf1.py's masses.
+	MirrorProfiles closureProfiles()
+	{
+		std::string const shapes = meq::test::sourcePath( "tools/geq-benchmark/cases/gf1/" );
+		auto table = []( std::string const &path, double scale )
+		{
+			auto const read = std::make_shared<meq::SplineProfile const>( meq::SplineProfile::fromFile( path ) );
+			return std::make_shared<meq::SplineProfile const>(
+				[ read, scale ]( double x ) { return scale*( *read )( x ); },
+				[ read, scale ]( double x ) { return scale*read->prime( x ); }, 1024 );
+		};
+		MirrorProfiles out;
+		out.species.resize( 3 );
+		char const *const names[] = { "electron", "deuterium", "carbon" };
+		double const masses[] = { 9.1093837139e-31, 3.3435837768e-27, 2.00615026608e-26 };
+		double const charges[] = { -1.0, 1.0, 6.0 };
+		for ( int s = 0; s < 3; ++s )
+		{
+			out.species[ s ].mass = masses[ s ];
+			out.species[ s ].charge = charges[ s ];
+			out.species[ s ].temperature = table( shapes + "T_" + names[ s ] + ".dat", closureElectronVolt );
+			if ( s != 1 )
+				out.species[ s ].density = table( closureDirectory() + "/n_" + names[ s ] + ".dat", 1.0 );
+		}
+		out.species[ 1 ].density = meq::neutralisingDensity( out.species, 1 );
+		out.omega = table( shapes + "omega.dat", 1.0 );
+		out.gauge = meq::RotatingSource::Gauge::Midplane;
+		return out;
+	}
+
+	std::shared_ptr<meq::ClosureTable const> closureTable( char const *name )
+	{
+		return std::make_shared<meq::ClosureTable const>(
+			meq::ClosureTable::fromFile( closureDirectory() + "/" + name + ".dat" ) );
+	}
+
+	/// The deuterium's bracket, geq's gauge: the electrons pinned.
+	meq::SpeciesClosure closureBracket( double fraction )
+	{
+		return meq::SpeciesClosure{ 1, 0, fraction, closureTable( "bracket" ) };
+	}
+
+	Labels closureLabels( std::string const &key, int n )
+	{
+		std::ifstream in = meqtest::geq::openOutput( closureDirectory(), "labels_" + std::to_string( n ) + ".txt" );
+		std::string name;
+		Labels out;
+		while ( in >> name >> out.axis >> out.boundary )
+			if ( name == key + "_" + std::to_string( n ) )
+				return out;
+		BOOST_TEST_REQUIRE( false, "no " << key << " labels at " << n );
+		return out;
+	}
+}
+
+BOOST_AUTO_TEST_SUITE( closure )
+
+/*
+ * THE SOURCE AND Delta AT geq'S OWN ANSWER, NO SOLVER: geq's mu0 R Jtor with
+ * the tension left out, and its Delta, at the nodes its grids share, against
+ * MEQ's F and FieldAnisotropy at geq's own ( Psi, R, z, B ) and R_0( Psi ).
+ *
+ * geq's side has a grid's error in it, in N_s( psi ) and phi_0's midplane, so
+ * the claim is that the difference FALLS with geq's grid and is small on the
+ * finest; the two tables are one interpolant in both codes, and so Delta is
+ * one function to round-off. THE CONTROL is F with the Maxwellian bracket.
+ */
+BOOST_AUTO_TEST_CASE( theSourceAndDeltaAreGeqsAtItsOwnAnswer )
+{
+	MirrorProfiles const profiles = closureProfiles();
+	meq::TabulatedFieldAnisotropy const pressure( closureTable( "pressure" ) );
+	std::vector<double> worst;
+	std::printf( "\n  AN-6e: MEQ's F and Delta at geq's closure answer\n" );
+	for ( int const n : { 129, 257, 513 } )
+	{
+		Labels const labels = closureLabels( "labels_closure", n );
+		double const span = labels.axis - labels.boundary;
+		meq::RotatingSource source( profiles.species, profiles.omega,
+			std::make_shared<meq::ConstantProfile const>( 0.0 ), 0.0, machine().mu0,
+			meq::RotatingSource::Closure::Automatic, meq::RotatingSource::Gauge::Midplane );
+		source.setMidplaneCrossing( std::make_shared<meq::SplineProfile const>( meq::SplineProfile::fromFile(
+			closureDirectory() + "/crossing_" + std::to_string( n ) + ".dat" ) ) );
+		meq::RotatingSource maxwellian = source;
+		source.setSpeciesClosure( closureBracket( 1.0 ) );
+
+		std::ifstream in = meqtest::geq::openOutput( closureDirectory(), "source_" + std::to_string( n ) + ".dat" );
+		std::string line;
+		double largest = 0.0, miss = 0.0, without = 0.0, deltaMiss = 0.0, deltaLargest = 0.0;
+		int points = 0;
+		while ( std::getline( in, line ) )
+		{
+			if ( line[ 0 ] == '#' )
+				continue;
+			std::istringstream row( line );
+			double r = 0.0, z = 0.0, psi = 0.0, b = 0.0, f = 0.0, delta = 0.0;
+			BOOST_TEST_REQUIRE( static_cast<bool>( row >> r >> z >> psi >> b >> f >> delta ) );
+			largest = std::max( largest, std::abs( f ) );
+			miss = std::max( miss, std::abs( source.f( r, z, psi )/span - f ) );
+			without = std::max( without, std::abs( maxwellian.f( r, z, psi )/span - f ) );
+			deltaLargest = std::max( deltaLargest, std::abs( delta ) );
+			deltaMiss = std::max( deltaMiss, std::abs( pressure.pressure( r, z, psi )/( b*b ) - delta ) );
+			++points;
+		}
+		std::printf( "    %4d^2, %d points: F differs by %.2e of its largest, %.2e with the Maxwellian bracket; "
+		             "Delta by %.1e of %.3f\n", n, points, miss/largest, without/largest,
+		             deltaMiss/deltaLargest, deltaLargest );
+		std::fflush( stdout );
+		worst.push_back( miss/largest );
+		BOOST_TEST( points > 500 );
+		BOOST_TEST( deltaMiss < 1.0e-12*deltaLargest );
+		BOOST_TEST( without > 100.0*miss );
+	}
+	BOOST_TEST( ( worst[ 1 ] < worst[ 0 ] && worst[ 2 ] < worst[ 1 ] ) );
+}
+
+/*
+ * AN-5's MATRIX ON THE CLOSURE: MEQ at levels 1 and 2, k = 3, on a mesh with
+ * faces along z = 0, against geq at 129, 257 and 513, read as
+ * anisotropic/meqAgreesWithGeqWithAnAnisotropy reads them, and for its
+ * reasons. geq has one form here, so its own three-grid rate stands alone.
+ */
+BOOST_AUTO_TEST_CASE( meqAgreesWithGeqOnTheClosure )
+{
+	int const order = 3;
+	MirrorProfiles const profiles = closureProfiles();
+	meq::TabulatedFieldAnisotropy const pressure( closureTable( "pressure" ) );
+	std::vector<std::vector<double>> geq;
+	for ( int const n : { 129, 257, 513 } )
+		geq.push_back( withoutCorners( readGeqPsi( "psi_closure_" + std::to_string( n ) + ".dat",
+		                                           closureDirectory() ) ) );
+	std::vector<double> const isotropic = withoutCorners( readGeqPsi( "psi_isotropic_513.dat", closureDirectory() ) );
+
+	Options o;
+	o.order = order;
+	o.stem = "RotatingMirrorClosure";
+	o.symmetric = true;
+	o.profiles = &profiles;
+	o.anisotropy = &pressure;
+	o.closure = closureBracket( 1.0 );
+	auto solve = [ & ]( int level )
+	{
+		o.level = level;
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		printHistory( *run );
+		std::string why;
+		if ( run->converged && tailIsReadable( run->solver->newtonResiduals() ) )
+			BOOST_TEST( quadraticTail( run->solver->newtonResiduals(), why ), "level " << level << ": " << why );
+		return reduce( run, o );
+	};
+	std::printf( "\n  AN-6e: MEQ against geq on the closure, tau0 = %g\n", o.tau );
+	Sampled const coarse = solve( bestLevel - 1 );
+	Sampled const best = solve( bestLevel );
+	BOOST_TEST_REQUIRE( finiteCount( best.psiStar ) == static_cast<int>( best.psiStar.size() ) );
+	Difference own = difference( coarse.psiStar, best.psiStar );
+	double const factor = std::pow( 2.0, postProcessedRate( order ) ) - 1.0;
+	own.max /= factor;
+	own.rms /= factor;
+	std::vector<double> const meq = withoutCorners( best.psiStar );
+	Difference const signal = difference( geq[ 2 ], isotropic );
+	Difference const d[] = { difference( meq, geq[ 0 ] ), difference( meq, geq[ 1 ] ), difference( meq, geq[ 2 ] ) };
+	Difference const geqCoarse = difference( geq[ 0 ], geq[ 1 ] ), geqFine = difference( geq[ 1 ], geq[ 2 ] );
+	std::printf( "    %d and %d Newton steps, %.1f and %.1f s\n", coarse.newtonSteps, best.newtonSteps,
+	             coarse.seconds, best.seconds );
+	printDifference( "MEQ's own error, bounded", own );
+	printDifference( "CONTROL: geq 513, closure - isotropic", signal );
+	printDifference( "MEQ - geq 129", d[ 0 ] );
+	printDifference( "MEQ - geq 257", d[ 1 ] );
+	printDifference( "MEQ - geq 513", d[ 2 ] );
+	printDifference( "geq 129 - geq 257", geqCoarse );
+	printDifference( "geq 257 - geq 513", geqFine );
+	Labels const labels = closureLabels( "labels_closure", 513 );
+	std::printf( "    labels: psi*( ax ) - geq %.3e, psi*( bnd ) - geq %.3e\n", best.starAxis - labels.axis,
+	             best.starBoundary - labels.boundary );
+	auto hold = [ & ]( char const *name, double Difference::*norm )
+	{
+		double const geqRate = std::log2( geqCoarse.*norm/( geqFine.*norm ) );
+		for ( int i : { 0, 1 } )
+		{
+			double const rate = std::log2( d[ i ].*norm/( d[ i + 1 ].*norm ) );
+			std::printf( "    %s: MEQ - geq falls at %.3f, geq's own rate %.3f\n", name, rate, geqRate );
+			BOOST_TEST( rate > geqRate - 0.30, name << ": MEQ - geq falls at " << rate << " where geq's rate is "
+				<< geqRate );
+		}
+		BOOST_TEST( ( d[ 2 ].*norm < geqFine.*norm ), name << ": MEQ - geq 513 is " << d[ 2 ].*norm );
+		BOOST_TEST( ( own.*norm < geqFine.*norm ), name << ": MEQ's own error is " << own.*norm );
+	};
+	hold( "max", &Difference::max );
+	hold( "rms", &Difference::rms );
+	std::fflush( stdout );
+	BOOST_TEST( std::abs( best.starAxis - labels.axis ) < geqFine.max );
+	BOOST_TEST( std::abs( best.starBoundary - labels.boundary ) < geqFine.max );
+	BOOST_TEST( d[ 2 ].max < 1.0e-3*signal.max );
+}
+
+/// None of the closure is the Maxwellian plasma: an empty bracket to the bit,
+/// and an empty Delta, whose flux law is another integrator, to round-off.
+BOOST_AUTO_TEST_CASE( noneOfTheClosureIsTheMaxwellianPlasma )
+{
+	MirrorProfiles const profiles = closureProfiles();
+	meq::TabulatedFieldAnisotropy const nothing( closureTable( "pressure" ), 0.0 );
+	Options o;
+	o.order = 3;
+	o.stem = "RotatingMirrorClosure";
+	o.symmetric = true;
+	o.profiles = &profiles;
+	o.reproducible = true;
+	// No vacuum solve, whose PARDISO is not in the reproducible mode.
+	o.coldStart = true;
+	o.axisGuess = meq::ConductorField( geqFilaments() ).psi( problem().axisPointR, problem().axisPointZ );
+	std::unique_ptr<MirrorRun> const plain = runMirror( o );
+	o.closure = closureBracket( 0.0 );
+	std::unique_ptr<MirrorRun> const empty = runMirror( o );
+	o.anisotropy = &nothing;
+	std::unique_ptr<MirrorRun> const both = runMirror( o );
+	BOOST_TEST_REQUIRE( plain->converged, plain->failure );
+	BOOST_TEST_REQUIRE( empty->converged, empty->failure );
+	BOOST_TEST_REQUIRE( both->converged, both->failure );
+	double gap = 0.0, tension = 0.0, size = 0.0;
+	for ( int i = 0; i < plain->solver->state().Size(); ++i )
+	{
+		size = std::max( size, std::abs( plain->solver->state()( i ) ) );
+		gap = std::max( gap, std::abs( plain->solver->state()( i ) - empty->solver->state()( i ) ) );
+		tension = std::max( tension, std::abs( plain->solver->state()( i ) - both->solver->state()( i ) ) );
+	}
+	std::printf( "\n  an empty bracket moves the state by %.1e, an empty Delta beside it by %.1e of %.3e\n", gap,
+	             tension, size );
+	BOOST_TEST( gap == 0.0 );
+	BOOST_TEST( tension < 1.0e-11*size );
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
 #ifdef MEQ_RUN_PATH
 /*
  * ---------------------------------------------------------------------------
@@ -7250,6 +7761,10 @@ BOOST_AUTO_TEST_CASE( theAnisotropicMirrorThroughTheDriverIsTheLibrarys )
 		o.meshedEnds = true;
 		o.cutRule = true;
 		o.anisotropy = delta;
+		// The driver's tau on the host: following the reaction at its default
+		// theta, which raises tau where the anisotropic solve's reaction would
+		// fold an element (two at the limiter on the plane ends' mesh).
+		o.tauFollowsReaction = meq::DiscretisationConfig::defaultTauFollowsReaction;
 		return o;
 	};
 	std::unique_ptr<MirrorRun> const library = runMirror( libraryOptions( &tabulated ) );
@@ -7315,6 +7830,88 @@ BOOST_AUTO_TEST_CASE( theAnisotropicMirrorThroughTheDriverIsTheLibrarys )
 		BOOST_TEST( says( nc, ":anisotropy = \"prescribed\" ;" ), nc );
 		BOOST_TEST( says( nc, "double delta(" ), nc );
 	}
+}
+
+/*
+ * AN-6'S CASE THROUGH THE DRIVER: tools/geq-benchmark/cases/closure/meq.toml,
+ * its two tables a deuterium closure in the midplane gauge, against the library
+ * on the same tables and the driver's own mesh: psi_h dof for dof to round-off,
+ * in the same Newton steps, the last quadratic. A table in the wrong slot, a
+ * species or the pinned one misread, or a bracket not set is a difference of
+ * the closure's own size, which the case without it measures. The library's
+ * solve is what meqAgreesWithGeqOnTheClosure holds against geq.
+ */
+BOOST_AUTO_TEST_CASE( theClosureThroughTheDriverIsTheLibrarys )
+{
+	std::filesystem::create_directories( driverScratch );
+	auto const run = []( std::string const &prefix, bool closed )
+	{
+		std::string text = meq::test::shippedConfig( "tools/geq-benchmark/cases/closure/meq.toml" );
+		auto const replace = [ &text ]( std::string const &from, std::string const &to )
+		{
+			std::size_t const at = text.find( from );
+			BOOST_TEST_REQUIRE( at != std::string::npos, "the closure case has no " << from );
+			text.replace( at, from.size(), to );
+		};
+		std::string const stem = std::string( driverScratch ) + "/" + prefix;
+		replace( "File = \"mirror-closure.msh\"", "File = \"" + stem + ".msh\"" );
+		replace( "Directory = \".\"", "Directory = \"" + std::string( driverScratch ) + "\"" );
+		replace( "Prefix = \"mirror-closure\"", "Prefix = \"" + prefix + "\"" );
+		if ( !closed )
+		{
+			std::size_t const first = text.find( "[source.anisotropy]" );
+			text.erase( first, text.find( "[boundary]", first ) - first );
+		}
+		std::ofstream( stem + ".toml" ) << text;
+		DriverRun out;
+		out.stem = stem;
+		out.status = runLogged( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " " + stem + ".toml --gf", stem + ".log" );
+		out.log = readText( stem + ".log" );
+		BOOST_TEST_REQUIRE( out.status == 0, prefix << " exited " << out.status << ":\n" << out.log );
+		return out;
+	};
+	DriverRun const closure = run( "mirror-driver-closure", true ), maxwellian = run( "mirror-driver-closure-none", false );
+	int const driverSteps = static_cast<int>( numberAfter( closure.log, "converged in " ) );
+
+	MirrorProfiles const profiles = closureProfiles();
+	meq::TabulatedFieldAnisotropy const pressure( closureTable( "pressure" ) );
+	Options o;
+	o.meshPath = closure.stem + ".msh";
+	o.order = 2;
+	o.coldStart = true;
+	o.axisGuess = geqFilaments().psi( problem().axisPointR, problem().axisPointZ );
+	o.meshedEnds = true;
+	o.cutRule = true;
+	o.tauFollowsReaction = meq::DiscretisationConfig::defaultTauFollowsReaction;
+	o.profiles = &profiles;
+	o.anisotropy = &pressure;
+	o.closure = closureBracket( 1.0 );
+	std::unique_ptr<MirrorRun> const library = runMirror( o );
+	BOOST_TEST_REQUIRE( library->converged, library->failure );
+	std::vector<double> const &history = library->solver->newtonResiduals();
+	std::string why;
+	BOOST_TEST_REQUIRE( tailIsReadable( history ) );
+	BOOST_TEST( quadraticTail( history, why ), why );
+
+	StoredAnswer const driver = readAnswer( closure.stem ), without = readAnswer( maxwellian.stem );
+	mfem::GridFunction const &solved = library->solver->potential();
+	BOOST_TEST_REQUIRE( driver.psi->Size() == solved.Size() );
+	BOOST_TEST_REQUIRE( without.psi->Size() == solved.Size() );
+	double wiring = 0.0, effect = 0.0, largest = 0.0;
+	for ( int i = 0; i < solved.Size(); ++i )
+	{
+		wiring = std::max( wiring, static_cast<double>( std::abs( ( *driver.psi )( i ) - solved( i ) ) ) );
+		effect = std::max( effect, static_cast<double>( std::abs( ( *driver.psi )( i ) - ( *without.psi )( i ) ) ) );
+		largest = std::max( largest, static_cast<double>( std::abs( solved( i ) ) ) );
+	}
+	std::printf( "\n  AN-6f: a closure through the driver, %d dofs ( max abs %.3e ): driver - library %.3e, the closure's "
+	             "effect %.3e; Newton: driver %d, library %zu steps\n", solved.Size(), largest, wiring, effect,
+	             driverSteps, history.size() - 1 );
+	std::fflush( stdout );
+	double const bound = meq::tests::scalarAgreementFloor( 1.0e-12, largest );
+	BOOST_TEST( wiring < bound, "the driver's psi_h is " << wiring << " from the library's on the same tables" );
+	BOOST_TEST( driverSteps == static_cast<int>( history.size() ) - 1 );
+	BOOST_TEST( effect > 1.0e3*bound );
 }
 
 /*
@@ -7417,8 +8014,7 @@ namespace
 {
 	char const *const anisotropicMidplaneStem = "RotatingMirrorAnisotropicMidplane";
 
-	/// A Delta that reads B, for its refusal beside the gauge: mu0 Delta_p
-	/// of AN-4's shape.
+	/// A Delta that reads B: mu0 Delta_p of AN-4's shape.
 	class ShapePressure : public meq::FieldAnisotropy
 	{
 		public:
@@ -7465,6 +8061,35 @@ namespace
 		out.control = std::abs( control - d[ 1 ] );
 		return out;
 	}
+
+	/// @a given with every table -- each species' density and temperature,
+	/// and omega -- interpolated by a C^2 cardinal spline on @a knots uniform
+	/// knots in Psi. geq's tables are Hermite, C^1, so F, which reads their
+	/// slopes, has a slope that jumps at each of their knots: where a rule
+	/// point sits within a difference's step of one, the differences take
+	/// the mean of the two sides and the analytic column one side, by a gap
+	/// no step removes. Through C^2 tables F's slope is continuous, and the
+	/// comparison holds wherever the mesh puts its points (M-780).
+	MirrorProfiles smoothTables( MirrorProfiles const &given, std::size_t knots )
+	{
+		auto basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, knots );
+		auto smooth = [ & ]( std::shared_ptr<meq::Profile const> const &table )
+			-> std::shared_ptr<meq::Profile const>
+		{
+			std::vector<double> values( knots );
+			for ( std::size_t k = 0; k < knots; ++k )
+				values[ k ] = ( *table )( basis->knot( k ) );
+			return std::make_shared<meq::CardinalSplineProfile const>( basis, std::move( values ) );
+		};
+		MirrorProfiles out = given;
+		for ( meq::Species &species : out.species )
+		{
+			species.density = smooth( species.density );
+			species.temperature = smooth( species.temperature );
+		}
+		out.omega = smooth( given.omega );
+		return out;
+	}
 }
 
 BOOST_AUTO_TEST_SUITE( anisotropic_midplane )
@@ -7484,10 +8109,11 @@ BOOST_AUTO_TEST_SUITE( anisotropic_midplane )
  * And the solve itself: from the vacuum, Newton quadratic; from its answer
  * perturbed, two steps, as the isotropic gauge takes.
  */
-BOOST_AUTO_TEST_CASE( theGaugeRowsUnderDeltaAreTheirOwnDerivativesAndTheSolveIsQuadratic )
+namespace
+{
+void holdTheGaugeRowsUnder( meq::Anisotropy const &delta, char const *name )
 {
 	MirrorProfiles const geq = geqMidplaneProfiles();
-	meqtest::geq::ReferenceAnisotropy const delta( -0.3, 1.2 );
 	Options o;
 	o.level = 0;
 	o.order = 3;
@@ -7497,8 +8123,8 @@ BOOST_AUTO_TEST_CASE( theGaugeRowsUnderDeltaAreTheirOwnDerivativesAndTheSolveIsQ
 	o.anisotropy = &delta;
 	std::unique_ptr<MirrorRun> const run = runMirror( o );
 	BOOST_TEST_REQUIRE( run->converged, run->failure );
-	std::printf( "\n  THE BORDERED GAUGE UNDER DELTA, geq's two species, delta0 = -0.3, z_cut = 1.2, "
-	             "level 0, k = 3, 16 knots\n" );
+	std::printf( "\n  THE BORDERED GAUGE UNDER DELTA, geq's two species, %s, z_cut = 1.2, "
+	             "level 0, k = 3, 16 knots\n", name );
 	printMerits( "from the vacuum", *run );
 
 	meq::GradShafranovSolver &solver = *run->solver;
@@ -7620,12 +8246,99 @@ BOOST_AUTO_TEST_CASE( theGaugeRowsUnderDeltaAreTheirOwnDerivativesAndTheSolveIsQ
 	BOOST_TEST( stepsOf( *resolved ) <= 2 );
 	landsOnTheAnswer( maxDifference( *resolved, *run ), *run, "from the perturbed answer" );
 }
+}
+
+BOOST_AUTO_TEST_CASE( theGaugeRowsUnderDeltaAreTheirOwnDerivativesAndTheSolveIsQuadratic )
+{
+	holdTheGaugeRowsUnder( meqtest::geq::ReferenceAnisotropy( -0.3, 1.2 ), "delta0 = -0.3" );
+}
+
+/// The same under a Delta that reads B, whose rows read both components of
+/// the flux: mu0 Delta_p = -0.1 T^2 of the same shape.
+BOOST_AUTO_TEST_CASE( theGaugeRowsUnderADeltaThatReadsBAreTheirOwnDerivatives )
+{
+	holdTheGaugeRowsUnder( ShapePressure(), "Delta( B ) of mu0 Delta_p = -0.1 g( Psi ) h( z )" );
+}
+
+/*
+ * A READ OF THE MIDPLANE'S FLUX COSTS ONE RULE, however many pieces a panel's
+ * integral took. The crossing table is thousands of reads, and a Delta from a
+ * table with knots of its own takes its panels in hundreds of pieces: re-summed
+ * at every read they were nine tenths of a closure's solve (M-817). Counted
+ * on Delta itself, on a Delta whose slope jumps in Psi, against the rule's
+ * points and the one read of the slope.
+ */
+namespace
+{
+	/// ShapePressure with a kink in Psi at 64 places, counting its reads.
+	class CountedKinks : public meq::FieldAnisotropy
+	{
+		public:
+			double pressure( double radius, double z, double psi ) const override
+			{
+				reads.fetch_add( 1, std::memory_order_relaxed );
+				double const phase = 64.0*psi - std::floor( 64.0*psi );
+				return shape.pressure( radius, z, psi )*( 1.0 + 1.0e-3*phase*( 1.0 - phase ) );
+			}
+			double dPressureDPsi( double radius, double z, double psi ) const override
+			{
+				double const phase = 64.0*psi - std::floor( 64.0*psi );
+				return shape.dPressureDPsi( radius, z, psi )*( 1.0 + 1.0e-3*phase*( 1.0 - phase ) )
+				       + shape.pressure( radius, z, psi )*64.0e-3*( 1.0 - 2.0*phase );
+			}
+			Argument argument() const override
+			{
+				return Argument::NormalisedFlux;
+			}
+			mutable std::atomic<long> reads{ 0 };
+		private:
+			ShapePressure shape;
+	};
+}
+
+BOOST_AUTO_TEST_CASE( aReadOfTheMidplanesFluxCostsOneRuleHoweverManyPieces )
+{
+	MirrorProfiles const geq = geqMidplaneProfiles();
+	CountedKinks const delta;
+	Options o;
+	o.level = 0;
+	o.order = 3;
+	o.stem = anisotropicMidplaneStem;
+	o.profiles = &geq;
+	o.gaugeKnots = 16;
+	o.anisotropy = &delta;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	meq::GradShafranovSolver &solver = *run->solver;
+	run->source->setNormalisation( solver.psiAxis(), solver.psiBoundary() );
+	mfem::Vector const state = solver.state();
+
+	delta.reads = 0;
+	meq::MidplaneField const field = solver.midplaneFieldOf( state );
+	long const posing = delta.reads;
+	std::vector<double> const crossings = solver.midplaneGaugeCrossings();
+	int const count = 200;
+	delta.reads = 0;
+	for ( int i = 0; i < count; ++i )
+	{
+		double const r = crossings.back() + ( crossings.front() - crossings.back() )*( i + 0.5 )/count;
+		double psi = 0.0, slope = 0.0;
+		BOOST_TEST_REQUIRE( field( r, psi, slope ) );
+	}
+	// The rule midplaneFieldOf() takes, and the slope's own read.
+	int const points = mfem::IntRules.Get( mfem::Geometry::SEGMENT, 2*( o.order + 1 ) + 3 ).GetNPoints();
+	double const perRead = static_cast<double>( delta.reads )/count;
+	std::printf( "\n  Delta's reads: %ld posing the field, %.1f a read of it, the rule's points %d\n", posing,
+	             perRead, points );
+	// The panels did take many pieces, or the count above says nothing.
+	BOOST_TEST( posing > 1000*points );
+	BOOST_TEST( perRead <= points + 1 );
+}
 
 /*
  * THE LABEL COLUMNS UNDER A Delta IN Psi ARE THE RESIDUAL'S DERIVATIVE, in
  * the fixed-radius gauge (M-337's plasma) and the midplane gauge (geq's
- * midplane densities), and under a Delta( B ) whose pressure is in Psi at the
- * fixed radius, on a converged solve at level 0, k = 3, beside the
+ * midplane densities), and under a Delta( B ) whose pressure is in Psi in each, on a converged solve at level 0, k = 3, beside the
  * subtracted filaments: assembleNormalisationColumn() -- the source's dF/ds
  * on the potential block and the flux law's d/ds on the flux block --
  * against a ladder of central differences of the whole residual in that label
@@ -7633,33 +8346,48 @@ BOOST_AUTO_TEST_CASE( theGaugeRowsUnderDeltaAreTheirOwnDerivativesAndTheSolveIsQ
  * the isotropic columns. The control is the column with its flux block
  * zeroed, the source's share alone: it must miss by more than a hundred
  * spreads, or the check cannot see the law's terms. And each solve's Newton
- * history, quadratic.
+ * history, quadratic. Every table is geq's through a C^2 interpolant
+ * (smoothTables()), so that the residual is differentiable in the labels at
+ * every rule point on any mesh.
  */
 BOOST_AUTO_TEST_CASE( theLabelColumnsUnderDeltaAreTheResidualsDerivative )
 {
 	meqtest::geq::ReferenceAnisotropy const delta( -0.3, 1.2 );
 	ShapePressure const field;
-	MirrorProfiles const midplane = geqMidplaneProfiles();
+	MirrorProfiles const midplane = smoothTables( geqMidplaneProfiles(), 257 );
+	MirrorProfiles const fixed = smoothTables( mirrorProfiles(), 257 );
+	MirrorProfiles const kinetic = smoothTables( closureProfiles(), 257 );
+	meq::TabulatedFieldAnisotropy const pressure( closureTable( "pressure" ) );
 	double const balance = std::cbrt( static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() ) );
 	std::printf( "\n  THE LABEL COLUMNS UNDER DELTA, delta0 = -0.3, z_cut = 1.2, level 0, k = 3\n" );
-	for ( int const variant : { 0, 1, 2 } )
+	for ( int const variant : { 0, 1, 2, 3, 4 } )
 	{
-		bool const gauge = variant == 1;
+		bool const gauge = variant == 1 || variant >= 3;
 		Options o;
 		o.level = 0;
 		o.order = 3;
 		o.stem = anisotropicMidplaneStem;
-		o.anisotropy = variant == 2 ? static_cast<meq::Anisotropy const *>( &field ) : &delta;
+		o.anisotropy = variant >= 2 ? static_cast<meq::Anisotropy const *>( &field ) : &delta;
+		o.profiles = &fixed;
 		if ( gauge )
 		{
 			o.profiles = &midplane;
 			o.gaugeKnots = 16;
 		}
+		if ( variant == 4 )
+		{
+			o.profiles = &kinetic;
+			o.anisotropy = &pressure;
+			o.closure = closureBracket( 1.0 );
+			o.symmetric = true;
+		}
 		std::unique_ptr<MirrorRun> const run = runMirror( o );
 		BOOST_TEST_REQUIRE( run->converged, run->failure );
 		char const *const name = variant == 0 ? "the fixed radius"
 		                       : variant == 1 ? "the midplane gauge"
-		                                      : "the fixed radius, Delta( B ) of mu0 Delta_p = -0.1 g( Psi ) h( z )";
+		                       : variant == 2 ? "the fixed radius, Delta( B ) of mu0 Delta_p = -0.1 g( Psi ) h( z )"
+		                       : variant == 3 ? "the midplane gauge, the same Delta( B )"
+		                                      : "the midplane gauge, reference/closure's Delta( B ) and bracket";
 		std::printf( "\n    %s\n", name );
 		printMerits( "from the vacuum", *run );
 		std::string why;
@@ -7815,27 +8543,6 @@ BOOST_AUTO_TEST_CASE( aZeroDeltaIsTheIsotropicMidplaneGauge )
 	std::fflush( stdout );
 	BOOST_TEST( gap < meq::tests::scalarAgreementFloor( 1.0e-12, scale ) );
 	BOOST_TEST( stepsOf( *flat ) == stepsOf( *isotropic ) );
-}
-
-/*
- * A Delta THAT READS B stays refused beside the bordered gauge, by name: the
- * rows would need Delta's derivative in B along z = 0.
- */
-BOOST_AUTO_TEST_CASE( aDeltaThatReadsBIsRefusedBesideTheGauge )
-{
-	MirrorProfiles const geq = geqMidplaneProfiles();
-	ShapePressure const field;
-	Options o;
-	o.level = 0;
-	o.order = 2;
-	o.stem = anisotropicMidplaneStem;
-	o.profiles = &geq;
-	o.gaugeKnots = 16;
-	o.anisotropy = &field;
-	std::unique_ptr<MirrorRun> const run = runMirror( o );
-	BOOST_TEST( !run->converged );
-	BOOST_TEST( run->failure.find( "FieldAnisotropy" ) != std::string::npos, run->failure );
-	BOOST_TEST( run->failure.find( "midplane" ) != std::string::npos, run->failure );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

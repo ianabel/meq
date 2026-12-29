@@ -32,6 +32,16 @@
  *              its end curve z = g( R ) and on its flux surface,
  *              psi_bd( X ) = psi.
  *
+ * UNDER AN ANISOTROPY (InverseBandProblem::law) each term of the divergence
+ * carries 1 - Delta inside it,
+ *
+ *   ( R/D ) [ d_psi( ( 1 - Delta )( R_s^2 + Z_s^2 )/( R D ) )
+ *             - d_sigma( ( 1 - Delta )( R_s R_psi + Z_s Z_psi )/( R D ) ) ] + F = 0,
+ *
+ * Delta and F both functions of ( psi, R, z, B ) at the map's own
+ * B = | X_sigma |/( R | D | ), so nothing is rooted and nothing is read off the
+ * solved field (ANISOTROPY-PLAN.md AN-7e).
+ *
  * THE BOUNDARY FLUX ENTERS ONLY ON THE BOUNDARY: four curves, no interior
  * reading of a solved field.
  *
@@ -41,6 +51,16 @@
  * sampler. psi is a coordinate, so F's psi-derivative never enters. A step
  * that would fold the map (D of the wrong sign at a node) is halved, and
  * nothing else damps it: from the warm start the full step is quadratic.
+ *
+ * A MACHINE ITS OWN IMAGE ABOUT Z = 0 IS SOLVED ON ITS UPPER HALF
+ * (InverseBandProblem::upDownSymmetric): sigma in [ 0, 1 ], and at sigma = 0
+ * the plane of symmetry's two conditions in place of a node's two equations,
+ *
+ *   midplane   Z = 0 and R_sigma = 0: the line crosses z = 0 at right angles,
+ *              d/dl = 0 there, on the edges as inside,
+ *
+ * the lower half being the upper's image to the bit. Half the unknowns, so an
+ * eighth of the dense LU.
  *
  * D's SIGN IS THE MAP's ORIENTATION: inner edge to outer and lower end to
  * upper, D ( psi_b - psi_a ) > 0 at every node. A warm start or an answer
@@ -80,6 +100,9 @@ namespace meq
 		std::vector<double> derivative;
 		bool periodic = false;
 		std::vector<std::size_t> interfaces;
+		/// A sigma axis that is a line's upper half (inverseBandUpperHalf()):
+		/// its first node is the plane of symmetry.
+		bool fromMidplane = false;
 
 		std::size_t size() const { return nodes.size(); }
 
@@ -119,6 +142,10 @@ namespace meq
 	/// Clenshaw-Curtis weights, scaled to its length.
 	std::vector<double> bandAxisWeights( BandAxis const &axis );
 
+	/// The weights of chebyshevInterpolate() at @a at, one per node of @a axis
+	/// and zero off the point's domain: values . weights is the interpolant.
+	std::vector<double> bandInterpolationWeights( BandAxis const &axis, double at );
+
 	/// Chebyshev coefficients, ascending in degree, of the polynomial that
 	/// takes @a values at chebyshevAxis( values.size(), -1, 1 )'s nodes.
 	std::vector<double> chebyshevCoefficients( std::vector<double> const &values );
@@ -156,6 +183,25 @@ namespace meq
 	                                               std::vector<double> const &radius,
 	                                               std::vector<double> const &z,
 	                                               std::vector<double> &dFdPsi )>;
+
+	/// 1 - Delta and F at nodes, each with its slopes in R, z and B at the
+	/// others and psi fixed; and 1 - Delta's in psi, which the lines' dV'/dpsi
+	/// reads (inverseBandFamily()) and the band's Newton does not.
+	struct BandLawValues
+	{
+		std::vector<double> tension, tensionByRadius, tensionByZ, tensionByField, tensionByPsi;
+		std::vector<double> source, sourceByRadius, sourceByZ, sourceByField;
+
+		void resize( std::size_t count );
+	};
+
+	/// The two at ( psi, sigma, R, z, B ), at nodes.
+	using BandLaw = std::function<void( std::vector<double> const &psi,
+	                                    std::vector<double> const &sigma,
+	                                    std::vector<double> const &radius,
+	                                    std::vector<double> const &z,
+	                                    std::vector<double> const &field,
+	                                    BandLawValues &values )>;
 
 	/// An end curve z = g( R ): its height and slope at R.
 	using BandEnd = std::function<void( double radius, double &z, double &slope )>;
@@ -324,6 +370,10 @@ namespace meq
 		/// refuses a level direction (and the transpose its level cotangent)
 		/// without it, so a source-free problem states its zero.
 		BandSourcePsiSlope sourcePsiSlope;
+		/// An anisotropic plasma's, in place of @a source and of its slope:
+		/// asked at every node of the grid, whose fluxes the divergence reads.
+		/// There is no tangent of the band beside it.
+		BandLaw law;
 
 		/// The ends at sigma = -1 and +1. Unused on a periodic sigma axis.
 		BandEnd lowerEnd;
@@ -336,7 +386,21 @@ namespace meq
 		/// levels, each a fixed fraction of the band, as the labels and a
 		/// table's knots in the normalised flux do.
 		std::vector<BandKink> psiKinks;
+
+		/// The machine is its own image about Z = 0 and the callbacks are even
+		/// about it: the band is solved on its upper half. Set by
+		/// upDownSymmetricProblem(), which makes them so.
+		bool upDownSymmetric = false;
 	};
+
+	/**
+	 * @a problem'S EVEN PART ABOUT Z = 0, FOR A MACHINE ITS OWN IMAGE THERE: a
+	 * solved field is that to its discretisation error alone, so the flux and F
+	 * at ( R, Z ) are each the mean of theirs at ( R, Z ) and ( R, -Z ), the
+	 * slopes in Z half their difference, and the ends' heights half their
+	 * difference. The band it gives is solved on the upper half.
+	 */
+	InverseBandProblem upDownSymmetricProblem( InverseBandProblem problem );
 
 	struct InverseBandSolution;
 
@@ -567,6 +631,12 @@ namespace meq
 		BandAxis psiAxis;
 		BandAxis sigmaAxis;
 
+		/// Solved on its upper half (InverseBandProblem::upDownSymmetric): the
+		/// nodes, over the whole of sigma, are the upper half's and its image to
+		/// the bit, sigma = 0 at Z = 0 exactly, and the kept factors are of the
+		/// upper half's system.
+		bool upDownSymmetric = false;
+
 		/// The counts' ladder, where they were derived; one rung otherwise.
 		std::vector<InverseBandRung> rungs;
 
@@ -597,7 +667,10 @@ namespace meq
 		/// The last Newton step's LU, at the iterate before the answer --
 		/// within the step tolerance of it -- and its rows' scales: J x = @a
 		/// rhs in place, J's rows and unknowns ordered as
-		/// inverseBandResidual()'s. Kept in double precision only.
+		/// inverseBandResidual()'s. Kept in double precision only. Of a band
+		/// solved on its upper half, @a rhs's even part is solved for: its rows
+		/// at a node and at the node's image are averaged, and the answer is
+		/// even, R at an image being the node's and Z minus it.
 		/// @throws std::logic_error where none was kept.
 		void solveJacobian( std::vector<double> &rhs ) const;
 		/// J^T y = @a rhs in place on the same factors.
@@ -638,7 +711,8 @@ namespace meq
 		mutable double factorSeconds = 0.0;
 		double krylovIterationSeconds = 0.0;
 		/// The kept factors applied, J_kept x = @a rhs in place, whatever
-		/// state they are at: a preconditioner's use.
+		/// state they are at: a preconditioner's use. @a rhs is the kept
+		/// system's, the upper half's where that is what was solved.
 		void applyKeptFactors( std::vector<double> &rhs ) const;
 		/// Newton-Krylov's GMRES iterations over the solve; 0 on the dense
 		/// Newton.
@@ -737,6 +811,13 @@ namespace meq
 	                                                      std::size_t threads );
 	BandAxis inverseBandSigmaAxis( InverseBandOptions const &options );
 
+	/// @a sigmaAxis's nodes from sigma = 0 up, as an axis of their own whose
+	/// first node is the plane of symmetry (BandAxis::fromMidplane): what a
+	/// band solved on its upper half is solved on.
+	/// @throws std::invalid_argument where sigma = 0 is no interface of it: a
+	///         periodic axis, or an odd number of domains.
+	BandAxis inverseBandUpperHalf( BandAxis const &sigmaAxis );
+
 	/// The residual and its Jacobian at a state, for a test to check the
 	/// one against the other. @a residual has 2 N rows, the first and
 	/// second equation of every node in turn (node-major, equation-minor
@@ -766,6 +847,10 @@ namespace meq
 		std::vector<double> flux;
 		/// d F at inverseBandSourceNodes(), at each node's own psi, R and Z.
 		std::vector<double> source;
+		/// d F at inverseBandUnsolvedNodes(), the same: the lines' dV'/dpsi
+		/// reads it (InverseBandFamilyTangent) and the band's own motion does
+		/// not.
+		std::vector<double> unsolvedSource;
 		/// d psi_a and d psi_b, the band's edge levels.
 		double psiInner = 0.0;
 		double psiOuter = 0.0;
@@ -775,6 +860,10 @@ namespace meq
 	/// whose rows read F, in BandDataDirection's order.
 	std::vector<std::size_t> inverseBandFluxNodes( InverseBandSolution const &solution );
 	std::vector<std::size_t> inverseBandSourceNodes( InverseBandSolution const &solution );
+
+	/// The rest of the nodes: the labels' lines, the ends and the sigma
+	/// interfaces, where no row holds the equation.
+	std::vector<std::size_t> inverseBandUnsolvedNodes( InverseBandSolution const &solution );
 
 	/// dX at the nodes (R then Z, node-major) for @a direction.
 	/// @throws std::logic_error without kept double-precision factors.
@@ -877,7 +966,9 @@ namespace meq
 	/**
 	 * THE SOLVE, from ( @a radius, @a z ) at the nodes of the axes the
 	 * options name: inverseBandPsiAxis() and inverseBandSigmaAxis().
-	 * @throws std::invalid_argument for an option out of range.
+	 * A symmetric problem starts from the nodes' even part.
+	 * @throws std::invalid_argument for an option out of range, or an odd
+	 *         number of sigma domains on a symmetric problem.
 	 * @throws std::runtime_error, naming it, where D ( psi_b - psi_a ) <= 0
 	 *         at a node of the start or the answer, where every halving of a
 	 *         step still folds the map, or where the iterations run out.

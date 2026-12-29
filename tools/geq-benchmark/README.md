@@ -95,6 +95,9 @@ passing comparison.
 | `export_vacuum.py`, `reference/vacuum/` | the **vacuum** machine, no plasma, for MR-3's solve. See *The vacuum mirror* below |
 | `export_rotating.py`, `reference/rotating/` | the **solved** free-boundary rotating mirror, for MR-4, and its midplane-gauge tables. See *The rotating mirror* below |
 | `export_anisotropic.py`, `reference/anisotropic/` | the same mirror with a **prescribed pressure anisotropy**, for `ANISOTROPY-PLAN.md`'s AN-4. See *The anisotropic mirror* below |
+| `export_closure.py` | GF1 with deuterium's pressures a **mirrorfp closure's**, held, through geq's `KineticClosure`, for AN-6c to AN-6e: geq's answer, `Δ`'s range, and the closure as a table. Nothing of it is tracked; it writes under `runs/geq-benchmark/closure/` |
+| `closure_case.py`, `reference/closure/` | the **closure case**, for AN-6e: that closure as two tables which geq and MEQ both read through one interpolant, geq's answer to them at 129², 257² and 513², and geq's own source and `Δ` there. See *The closure case* below |
+| `distribution_case.py` | the distribution that closure was made from, as the plasma MEQ is given whole (`Session.resolve( held= )`), for AN-6h. It reads mirrorfp's checkout and writes nothing of it here. geq cannot pose it |
 
 **THE TWO MACH NUMBERS ARE FORCED, NOT CHOSEN**, with
 `M² = m_i ω² R( z=0 )²/T_e` on the `ψ_n = 0.5` surface and `meta.txt` recording
@@ -110,8 +113,7 @@ failure; the midplane gauge (`docs/rotation.rst`) is MEQ's answer.
 Per case: `meta.txt` (species constants, `R_ref`, `mu0`, the flux range),
 `omega.dat`, `T_<name>.dat`, `n_<name>.dat` in MEQ's own three-column
 `psi f f'` profile format, `Nraw_<name>.dat`, and two point sets, which are
-geq's OUTPUT, regenerated into `runs/geq-benchmark/reference/<case>/` rather
-than tracked —
+geq's OUTPUT, tracked beside the problem they answer —
 
 | | |
 |---|---|
@@ -122,8 +124,8 @@ than tracked —
 geq converges its `phi_0` *field* to about 5.5e-05 rms in `Sum_s Z_s n_s`, which
 is ample for a Picard equilibrium solve and is not ample as a reference for a
 source that solves the same condition to 1e-14 pointwise. Measured, that
-residual alone moves **geq's own** `Jtor` by 1.324204e-03 at `M = 6`, against
-MEQ's disagreement of 1.324229e-03 — four figures, with nothing of MEQ's in the
+residual alone moves **geq's own** `Jtor` by 1.324206e-03 at `M = 6`, against
+MEQ's disagreement of 1.324231e-03 — four figures, with nothing of MEQ's in the
 first number, and the same to six figures at `M = 0.76`. Against the tightened
 reference the agreement is **4.45e-07** at `M = 6` and **6.17e-09** at `M = 0.76`,
 and both fall with the table resolution, so neither implementation has an error
@@ -140,38 +142,42 @@ state identically is solved harder.
 ## Regenerating the reference
 
 Needs `geq` and `freegs4e` beside the project directory and the benchmark venv.
-**The point sets are geq's answer and are not tracked**, so
-`GeqSourceComparison` needs this run before it can read them; the tables it is
-given are tracked.
+**Every case's problem and geq's answer to it are tracked together** in
+`reference/<case>/`, so the tests that read them run on any clone, CI's
+included, with neither code beside it. This section is how they are made.
 
-**MEQ IS COMPARED AGAINST THE LATEST geq**, and against the freegs4e it runs on,
-the tip of `feature/rotation_equilibrium`. `git fetch --dry-run` in each says
-whether the remote has moved. Do not move the sibling freegs4e checkout to get
-there, since FB-6's benchmark imports it too: put a detached worktree at the
-tip first on `PYTHONPATH`, and remove it afterwards. Every export records the
-geq and freegs4e it imported in its `meta.txt`, and the race in its provenance,
-so a reference says which geq it answers. `reference/two/` to
-`reference/rotating/` were generated at geq `73b9a72` and freegs4e `9a1ee0c`.
+**THE TRACKED REFERENCE IS THE LATEST geq**, and the freegs4e it runs on, the
+tip of `feature/rotation_equilibrium`: every case is at geq `a2d1eee` and
+freegs4e `cf2b7a3`. `git fetch --dry-run` in each says whether the remote has
+moved. To compare against a newer one, export into the runs directory (each
+script's default `--out`) and point the case's override at it; to move the
+reference, export with `--out tools/geq-benchmark/reference/<case>`, which
+writes the problem and the answer together, rerun the geq tests, and
+re-measure what moves. Every export records the geq and freegs4e it imported
+in `meta.txt` (the solved cases) or its log, and the race in its provenance,
+so a reference says which geq it answers. Both import from their checkouts:
+`PYTHONPATH=../../freegs4e:../../geq/src`, freegs4e first, since the venv's
+installed copy is there only for its package metadata.
 
 ```sh
 cd /home/ian/projects/meq/source
-PYTHONPATH=/home/ian/projects/geq/src \
+PYTHONPATH=/home/ian/projects/freegs4e:/home/ian/projects/geq/src \
 tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/export_mirror.py \
     --case two --knots 2049 --omega-axis 4.758e6
 
-PYTHONPATH=/home/ian/projects/geq/src \
+PYTHONPATH=/home/ian/projects/freegs4e:/home/ian/projects/geq/src \
 tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/export_mirror.py \
     --case three --knots 1025
 ```
 
 **EVERY EXPORT SCRIPT WRITES THE ANSWER AND THE PROBLEM TO DIFFERENT PLACES.**
 geq's answer goes to `--out`, default `runs/geq-benchmark/reference/<case>/`
-under the project directory, which is where the tests read it. The problem —
-`meta.txt` and the tables — goes to `--tables`, default the same directory, and
-each table is then reported against the tracked one in `reference/<case>/`. The
-tests read the TRACKED problem, so `THE PROBLEM MOVED` means the answer just
-written answers a different one; `--tables tools/geq-benchmark/reference/<case>`
-refreshes the tracked copy, and that is a change to commit.
+under the project directory. The problem — `meta.txt` and the tables — goes
+to `--tables`, default the same directory, and each table is then reported
+against the tracked one in `reference/<case>/`. The tests read the TRACKED
+problem and answer, so `THE PROBLEM MOVED` means the answer just written
+answers a different problem; `--out tools/geq-benchmark/reference/<case>`
+refreshes both, and that is a change to commit.
 
 `geq`'s own `CLAUDE.md` names a conda env and `/Users/...` paths; that is
 another machine's recipe. Here both packages import from the venv at
@@ -212,12 +218,12 @@ is compared with is a **coil model**, read off freegs4e rather than assumed:
 `reference/vacuum/` holds `meta.txt`, the machine as geq computed it — pack radii,
 length, centre, current, filament count, which the test **reads** rather than
 re-deriving geq's tape-and-turn arithmetic — and `points.dat`, geq's output,
-not tracked and written to `runs/geq-benchmark/reference/vacuum/`, `R z psi` on every other node of geq's 65 × 65 grid (`R ∈ [0.05, 0.63]`, `|z| ≤ 1.5`, the corners
+tracked beside it, `R z psi` on every other node of geq's 65 × 65 grid (`R ∈ [0.05, 0.63]`, `|z| ≤ 1.5`, the corners
 and the midplane kept). Regenerate with
 
 ```sh
 cd /home/ian/projects/meq/source
-PYTHONPATH=/home/ian/projects/geq/src \
+PYTHONPATH=/home/ian/projects/freegs4e:/home/ian/projects/geq/src \
 tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/export_vacuum.py
 ```
 
@@ -323,16 +329,14 @@ points, the machine under `export_vacuum.py`'s keys and the species under
 twenty fixed filaments). With both `N_s` prescribed, the transfer to `R_ref` is
 pointwise quasineutrality on the prescribed profiles, so the tables do not
 depend on geq's solve; `R_ref` was chosen on the solved state and is fixed here
-as a setting. Written by a run to `runs/geq-benchmark/reference/rotating/`,
-outside the source tree, because they are geq's output: `solution.txt` — the labels by `psiRZ` at the two points for each
+as a setting. Tracked beside them, geq's output: `solution.txt` — the labels by `psiRZ` at the two points for each
 resolution, the optimal `R_ref`, the Mach numbers on the converged state and
 the fitted edge orders — and `psi_direct_{129,257,513}.dat` and
 `psi_hagenow_257.dat` (the offset-form control), total `ψ` as `R z psi` on the 65 × 65 nodes every
-resolution shares. A test that compares against them needs the script run
-first.
+resolution shares.
 
 **AND THE SAME PLASMA IN MEQ'S MIDPLANE GAUGE**, `nmid_<name>.dat`, written
-beside geq's answer and not tracked: the density where each surface crosses
+beside geq's answer: the density where each surface crosses
 `z = 0`, which `[source] Gauge = "midplane"` takes. It is
 **not** the near-identity one might expect. geq's `N_s` here are held as its
 ZERO-POTENTIAL densities, so the midplane tables are geq's quasineutrality solved
@@ -352,7 +356,7 @@ excludes them (MEASUREMENTS.md M-263).
 
 ```sh
 cd /home/ian/projects/meq/source
-PYTHONPATH=/home/ian/projects/geq/src \
+PYTHONPATH=/home/ian/projects/freegs4e:/home/ian/projects/geq/src \
 tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/export_rotating.py
 ```
 
@@ -361,6 +365,31 @@ About eleven minutes, nine and a half of them the 513² direct solve (5 s at
 Picard runs with `atol = 0` and `rtol = 2e-09`, because geq's default
 `atol = 1e-06` is what actually stops it. `--cache DIR` keeps each solve and
 reuses it.
+
+## The closure case: `closure_case.py` and `reference/closure/`
+
+`ANISOTROPY-PLAN.md`'s AN-6e, and **→ [M-801](../../MEASUREMENTS.md#m-801)**: GF1's
+machine and profile shapes at a peak `n_e` of 2e19, the deuterium's pressures a
+mirrorfp closure's, held. `closure_case.py tables --table <mirrorfp .npz>`
+writes the problem: `pressure.dat`, `μ₀( p_∥ − p_⊥ )` in T², and `bracket.dat`,
+`dp_∥/dΨ` at fixed `( E, μ )` in Pa, with the electrons' and carbon's densities,
+and `parallel.dat`, `p_∥` in Pa, which MEQ's outputs read and neither equation.
+`closure_case.py config` writes `cases/closure/meq.toml`, the problem as MEQ's
+file, from `gf1.py`'s: `meq-run` it from a run directory; and `geq_closure.py`
+beside it, the same problem as a geq user's script, cold from the vacuum.
+`closure_case.py check` asserts both are current, and `race_geq.py --case
+closure` races them.
+`closure_case.py solve` writes geq's answer to it and needs no mirrorfp: about
+half a minute for the three grids at once. The temperatures and `ω` are
+`cases/gf1/`'s, the filaments `reference/rotating/`'s.
+
+**The bracket has a gauge.** One species' `dp_∥/dψ` at fixed energy moves with a
+flux function added to the potential, and only the sum over species does not.
+geq's is the gauge in which the electrons' potential energy at `z = 0` is
+`m_e ω² R_0²/2`; MEQ is told so by `PinnedSpecies`, `SpeciesClosure::pinned`.
+
+`RotatingMirrorClosure` reads it, or a whole export named by
+`MEQ_GEQ_CLOSURE_REFERENCE`.
 
 ## The anisotropic mirror: `export_anisotropic.py` and `reference/anisotropic/`
 
@@ -401,7 +430,7 @@ layout, and `solution.txt`. Three checks are printed and recorded:
 
 ```sh
 cd /home/ian/projects/meq/source
-PYTHONPATH=<freegs4e at its tip>:/home/ian/projects/geq/src \
+PYTHONPATH=/home/ian/projects/freegs4e:/home/ian/projects/geq/src \
 tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/export_anisotropic.py
 ```
 
@@ -495,8 +524,8 @@ python3 tools/geq-benchmark/gf1.py --check       # assert it is current
 ## The race: `race_geq.py`
 
 MEQ and geq solving **the same rotating mirror**, one of `cases/`, each run
-**through its own user's front end** and timed. `--case` names the shape, and
-`skew` is the default.
+**through its own user's front end** and timed. `--case` names the shape,
+`gf1` or `closure`, and `skew` is the default.
 
 * **geq** runs the case's `geq_<shape>.py` by path in a fresh process. The
   harness writes a copy with its `N`, `RTOL` and `OUTPUT` lines changed and
@@ -547,6 +576,10 @@ count, with OMP, MKL and OpenBLAS all set to it.
 ```sh
 cd /home/ian/projects/meq/source
 tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_geq.py --case double
+
+# on a machine others are using: at most 4 threads, and only while 4 of 16 cores are free
+tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_geq.py --case closure \
+    --quiet 1000 --idle 12 --threads 1,4 --reference-build <install>
 ```
 
 **MEQ from Python**: `--meq-front python` runs MEQ through a Python user's
@@ -609,6 +642,26 @@ script, so its table is not this protocol's and is not comparable with it. The f
 the latest geq, on freegs4e's fixed von Hagenow boundary, with MEQ's single
 CUDA ladder beside them, are M-520; M-336 is the same races on the direct
 boundary, and M-295 the agreement pass at geq `73b9a72`.
+
+## The race to the field lines: `race_lines.py`
+
+MEQ and geq to **the same open field lines and their derivatives**, solve and
+extraction in one process: nine levels of `ψ_n` on `[ 0, 1 ]`, 129 points of each
+line's arc length, `R`, `Z` and `B` at each, `V′`, and across the lines `dV′/dψ`,
+`dR_mid/dψ`, `dR/dψ` and `dB/dψ`. geq has no route to the derivatives, so
+`field_lines.py` gives it one: lines put on the levels of its own spline by Newton, and
+differences of neighbouring lines. MEQ's arms are a session's lines as MaNTA reads
+them, the band's counts fixed (`band25`), and `field`, `field_lines.py`'s extraction
+on MEQ's field.
+
+```sh
+tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_lines.py --case closure \
+    --meq-build <install> --threads 1,4,8
+```
+
+Every error is read against two references, `field` on MEQ's L2, `k = 4` and geq's
+finest grid, and one below their difference is not resolved. Results go to
+`runs/geq-benchmark/lines/<stamp>-<case>/`.
 
 ## The tier race: `race_tiers.py`, `tier_cases.py` and `race_tiers_queue.sh`
 

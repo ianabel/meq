@@ -1,0 +1,262 @@
+{
+ "stem": "machine-f-diiid",
+ "reference": "F_diiid_conventional",
+ "machine": "DIIID (coil table rebuilt, see WORKAROUND 4)",
+ "conductor_model": "filament",
+ "notes": "Conventional large tokamak, MA-class plasma current, high fvac.",
+ "grid": {
+  "Rmin": 0.8,
+  "Rmax": 2.6,
+  "Zmin": -1.4,
+  "Zmax": 1.4,
+  "nx": 129,
+  "ny": 129
+ },
+ "order": 4,
+ "Ip": 1000000.0003,
+ "fvac": 3.5,
+ "profile": {
+  "npsi": 256,
+  "P0": 1.0,
+  "F0": 4.4387213536719786e-06,
+  "frac_p": 0.45,
+  "R0": 1.7,
+  "pa": 1.5,
+  "pb": 2.0,
+  "fa": 1.5,
+  "fb": 2.0
+ },
+ "conductors": [
+  {
+   "label": "F1A",
+   "kind": "Coil",
+   "total_current": -137739.84082,
+   "R": 0.8608,
+   "Z": 0.1683,
+   "turns": 1
+  },
+  {
+   "label": "F2A",
+   "kind": "Coil",
+   "total_current": -136882.0842,
+   "R": 0.8614,
+   "Z": 0.5081,
+   "turns": 1
+  },
+  {
+   "label": "F3A",
+   "kind": "Coil",
+   "total_current": 4624.75665,
+   "R": 0.8628,
+   "Z": 0.8491,
+   "turns": 1
+  },
+  {
+   "label": "F4A",
+   "kind": "Coil",
+   "total_current": 170122.21102,
+   "R": 0.8611,
+   "Z": 1.1899,
+   "turns": 1
+  },
+  {
+   "label": "F5A",
+   "kind": "Coil",
+   "total_current": 106186.07304,
+   "R": 1.0041,
+   "Z": 1.5169,
+   "turns": 1
+  },
+  {
+   "label": "F6A",
+   "kind": "Coil",
+   "total_current": -169977.13937,
+   "R": 2.6124,
+   "Z": 0.4376,
+   "turns": 1
+  },
+  {
+   "label": "F7A",
+   "kind": "Coil",
+   "total_current": -175078.62309,
+   "R": 2.3733,
+   "Z": 1.1171,
+   "turns": 1
+  },
+  {
+   "label": "F8A",
+   "kind": "Coil",
+   "total_current": 47905.453512,
+   "R": 1.2518,
+   "Z": 1.6019,
+   "turns": 1
+  },
+  {
+   "label": "F9A",
+   "kind": "Coil",
+   "total_current": -73633.47244,
+   "R": 1.689,
+   "Z": 1.5874,
+   "turns": 1
+  },
+  {
+   "label": "F1B",
+   "kind": "Coil",
+   "total_current": -141459.18088,
+   "R": 0.8608,
+   "Z": -0.1737,
+   "turns": 1
+  },
+  {
+   "label": "F2B",
+   "kind": "Coil",
+   "total_current": -126515.82886,
+   "R": 0.8607,
+   "Z": -0.5135,
+   "turns": 1
+  },
+  {
+   "label": "F3B",
+   "kind": "Coil",
+   "total_current": 481.84268665,
+   "R": 0.8611,
+   "Z": -0.8543,
+   "turns": 1
+  },
+  {
+   "label": "F4B",
+   "kind": "Coil",
+   "total_current": 174503.1083,
+   "R": 0.863,
+   "Z": -1.1957,
+   "turns": 1
+  },
+  {
+   "label": "F5B",
+   "kind": "Coil",
+   "total_current": 103352.91826,
+   "R": 1.0025,
+   "Z": -1.5169,
+   "turns": 1
+  },
+  {
+   "label": "F6B",
+   "kind": "Coil",
+   "total_current": -169640.64674,
+   "R": 2.6124,
+   "Z": -0.44376,
+   "turns": 1
+  },
+  {
+   "label": "F7B",
+   "kind": "Coil",
+   "total_current": -175623.39658,
+   "R": 2.3834,
+   "Z": -1.1171,
+   "turns": 1
+  },
+  {
+   "label": "F8B",
+   "kind": "Coil",
+   "total_current": 48077.755341,
+   "R": 1.2524,
+   "Z": -1.6027,
+   "turns": 1
+  },
+  {
+   "label": "F9B",
+   "kind": "Coil",
+   "total_current": -74894.015579,
+   "R": 1.6889,
+   "Z": -1.578,
+   "turns": 1
+  }
+ ],
+ "wall_R": [],
+ "wall_Z": [],
+ "design": {
+  "xpoints": [
+   [
+    1.2,
+    -1.0
+   ],
+   [
+    1.2,
+    1.0
+   ]
+  ],
+  "isoflux": [
+   [
+    1.2,
+    -1.0,
+    1.2,
+    1.0
+   ],
+   [
+    1.05,
+    0.0,
+    2.35,
+    0.0
+   ]
+  ],
+  "R0": 1.7,
+  "Ip": 1000000.0,
+  "fvac": 3.5,
+  "frac_p": 0.45,
+  "pa": 1.5,
+  "pb": 2.0,
+  "fa": 1.5,
+  "fb": 2.0,
+  "seed_paxis": 10000.0,
+  "limiter": null
+ },
+ "answers": {
+  "freegs4e 0.16.0 (PyPI)": {
+   "psi_axis": 0.37584511249758545,
+   "psi_bndry": 0.07075988768880494,
+   "Raxis": 1.7686001533373046,
+   "Zaxis": -0.00016394722042204767,
+   "xpoints": [
+    [
+     1.2003421872473237,
+     -0.9995682215719536,
+     0.07075988768880494
+    ],
+    [
+     1.2003686027678773,
+     0.9995365769373293,
+     0.07075733168635054
+    ]
+   ],
+   "L": 477518.06814290927,
+   "Ip": 1000000.0003,
+   "picard_rel": 1.1238950555821833e-11
+  },
+  "freegs4e 0.12.0 (checkout v0.12.0-60-gcf2b7a3)": {
+   "psi_axis": 0.3758451124974186,
+   "psi_bndry": 0.07075988768885871,
+   "Raxis": 1.7686001533364981,
+   "Zaxis": -0.00016394721876544392,
+   "xpoints": [
+    [
+     1.2003421872466442,
+     -0.9995682215711145,
+     0.07075988768885871
+    ],
+    [
+     1.2003686027669496,
+     0.999536576938172,
+     0.07075733168664713
+    ]
+   ],
+   "L": 477518.0681429873,
+   "Ip": 1000000.0003000002,
+   "picard_rel": 1.1438640563050682e-11
+  }
+ },
+ "seed": {
+  "file": "machine-f-diiid-seed.npz",
+  "made_from": "continuation in the coil currents from fgsref.py's inverse answer under freegs4e 0.12.0 (checkout v0.12.0-60-gcf2b7a3)",
+  "precision": "float32: a seed selects the basin"
+ }
+}

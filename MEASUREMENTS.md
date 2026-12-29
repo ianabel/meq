@@ -4987,12 +4987,15 @@ and shares an author and a reading of the paper with MEQ; this one does not.
 
 #### 2. The agreement
 
+Against the tracked reference, `tools/geq-benchmark/reference/{two,three}`,
+exported at geq `a2d1eee` and freegs4e `cf2b7a3`.
+
 | | geq's `phi_0` as it ships | `phi_0` tightened | sharpened by |
 |---|---|---|---|
-| two (M = 6.0), relative L2 | 1.324229e-03 | **4.445418e-07** | 2979x |
-| two, worst point | 1.087805e-02 | 9.950587e-07 | |
-| three (M = 0.76), relative L2 | 6.338398e-06 | **6.169679e-09** | 1027x |
-| three, worst point | 3.906299e-05 | 4.283585e-08 | |
+| two (M = 6.0), relative L2 | 1.324231e-03 | **4.445419e-07** | 2979x |
+| two, worst point | 1.087981e-02 | 9.950591e-07 | |
+| three (M = 0.76), relative L2 | 6.338561e-06 | **6.169738e-09** | 1027x |
+| three, worst point | 3.906715e-05 | 4.286106e-08 | |
 
 **geq's OWN `phi_0` RESIDUAL IS 600x LARGER AT M = 6**, which is the reference
 getting harder rather than MEQ getting worse: a stiffer quasineutrality problem
@@ -5016,9 +5019,9 @@ nothing of MEQ's anywhere in the calculation:
 
 | | geq against itself | MEQ against geq |
 |---|---|---|
-| two, M = 6.0 | **1.324204e-03** | 1.324229e-03 |
+| two, M = 6.0 | **1.324206e-03** | 1.324231e-03 |
 | two, M = 0.76 | **2.223068e-06** | 2.223054e-06 |
-| three, M = 0.76 | **6.338347e-06** | 6.338332e-06 |
+| three, M = 0.76 | **6.338510e-06** | 6.338561e-06 |
 
 **Four to six significant figures**, at both Mach numbers. The residual is
 entirely the reference's.
@@ -5030,8 +5033,8 @@ What is left is the interchange tables, and it converges away:
 | knots | 129 | 257 | 513 | 1025 | 2049 | 4097 |
 |---|---|---|---|---|---|---|
 | two, M = 0.76 | 1.110419e-06 | 1.918259e-07 | 2.838872e-08 | 5.978682e-09 | 1.454653e-09 | 3.463697e-10 |
-| three, M = 0.76 | 1.136474e-06 | 1.968826e-07 | 2.920257e-08 | 6.169679e-09 | 1.509666e-09 | 3.664358e-10 |
-| **two, M = 6.0** | | | 2.843700e-05 | 3.393558e-06 | 4.445418e-07 | 5.593192e-08 |
+| three, M = 0.76 | 1.136474e-06 | 1.968826e-07 | 2.920257e-08 | 6.169738e-09 | 1.509666e-09 | 3.664358e-10 |
+| **two, M = 6.0** | | | 2.843700e-05 | 3.393558e-06 | 4.445419e-07 | 5.593192e-08 |
 
 About **4x** a doubling at `M = 0.76` and a clean **8x — third order —** at
 `M = 6`, where the density table spans 22 orders and the interpolant has to work
@@ -9717,7 +9720,7 @@ in `ExteriorDtN::symbol()` × 1.05 (18 failures across the three cases).
 
 **MR-4a: THE ROTATING MIRROR'S REFERENCE IS A geq THE SHIPPED TOOLS DO NOT
 PRODUCE, AND EACH DEPARTURE IS MEASURED.** `tools/geq-benchmark/export_rotating.py`,
-geq `73b9a72`, freegs4e `9a1ee0c`. Two species (e, D), geq-Mach 1.997 at the
+geq `a2d1eee`, freegs4e `cf2b7a3`, the tracked reference. Two species (e, D), geq-Mach 1.997 at the
 profiles' peak `ψ_n = 3/7`, `R = 0.2396` (M-167's Mach 3.088). Every profile is
 `f_edge + ( f_peak − f_edge )·C ψ_n³( 1 − ψ_n )⁴`: `T_e` 1280 → 128 eV, `T_D`
 1530 → 153 eV, `N_e = N_D` 5e18 → 5e17 (a physical midplane peak near 4.4e19),
@@ -9757,7 +9760,7 @@ neutral to 4e-15); a pointwise Newton on the spline densities closes it to
 1.7e-15 rms. Tightened only at convergence, the fixed point is the untightened
 problem's: 7.0e-05 max at 129², 2000× the floor.
 
-**Runtime**: direct 5.0 s at 129², 41 s at 257², 569 s at 513²; Picard ends at
+**Runtime**: direct 9.6 s at 129², 63 s at 257², 523 s at 513², under load; Picard ends at
 1.85e-09. Tables: 2049 knots, Hermite values within 1.5e-11, slopes within
 2.6e-09 of their largest; `R_ref = 0.213` m minimises `max | ln( n_s/n_s0 ) |` at
 ±1.16.
@@ -9790,19 +9793,12 @@ A stopping target three orders tighter moves `ψ` by 0.
 and ended at 4.4e-15, 2.2× above it — a stopping point that can land on
 either side.
 
-**MR-4c, rms over geq's 4225 nodes against level 2, `k = 4` `ψ*`** (whose own
-error is bounded at 3.5e-09 max, 2.0e-10 rms):
-
-| k | levels | `ψ_h` rms | rates | `ψ*` rms | rates |
-|---|---|---|---|---|---|
-| 1 | 1, 2, 3 | 1.41e-04, 4.02e-05, 1.15e-05 | 1.81, 1.81 | 1.33e-05, 1.69e-06, 2.28e-07 | 2.97, 2.89 |
-| 2 | 1, 2, 3 | 3.37e-05, 4.74e-06, 6.51e-07 | 2.83, 2.86 | 9.01e-07, 4.43e-08, 1.50e-09 | 4.35, 4.88 |
-| 3 | 0, 1, 2 | 6.91e-05, 6.57e-06, 5.85e-07 | 3.40, 3.49 | 2.28e-06, 4.93e-08, 5.73e-10 | 5.53, 6.43 |
-
-Design rates under [M-09](#m-09) with the inner edge's `j = 2`: `ψ_h`
-`min( k+1, 3.5 )`, `ψ*` `min( k+2, 4 )`. Asserted under the two-tier rule for
-`ψ*` at every `k` and `ψ_h` at `k = 3`; `ψ_h` at `k ≤ 2` is not yet asymptotic —
-a level-4 probe at `k = 1` reads 1.94 — and is printed.
+**MR-4c**'s rates, in L2 over the plasma box against level 2, `k = 4` `ψ*`,
+are [M-781](#m-781). Design rates under [M-09](#m-09) with the inner edge's
+`j = 2`: `ψ_h` `min( k+1, 3.5 )`, `ψ*` `min( k+2, 4 )`. Asserted under the
+two-tier rule for `ψ*` at every `k` and `ψ_h` at `k = 3`; `ψ_h` at `k ≤ 2`
+is not yet asymptotic — a level-4 probe at `k = 1` reads 1.94 at geq's
+nodes — and is printed.
 
 **Aligning the cutoff**, `ψ*` rms at `k = 3`, with and without the box's edges
 on element faces:
@@ -9820,21 +9816,22 @@ on element faces:
 
 **MR-4d: MEQ AGREES WITH geq TO geq'S OWN RESOLUTION, AND THE DIFFERENCE FALLS
 AS geq REFINES, AT geq'S RATE.** MEQ's level 2, `k = 4` `ψ*` against geq's
-direct solves on 4221 nodes of its 65 × 65 grid:
+direct solves on 4221 nodes of its 65 × 65 grid (`RotatingMirrorResolution`, main
+at `f85a6fea`, against the tracked reference at geq `a2d1eee`, freegs4e `cf2b7a3`):
 
 | | 129 | 257 | 513 |
 |---|---|---|---|
-| max | 1.554e-07 | 4.819e-08 | 1.353e-08 |
-| rms | 5.38e-09 | 1.72e-09 | 5.38e-10 |
+| max | 1.554e-07 | 4.820e-08 | 1.354e-08 |
+| rms | 5.39e-09 | 1.70e-09 | 4.77e-10 |
 
-Rates 1.69 and 1.83 in max, 1.64 and 1.68 in rms, against geq's own 1.63 and
-1.60. At 513 the difference is 0.39 (max) and 0.44 (rms) of geq's own
+Rates 1.69 and 1.83 in max, 1.66 and 1.84 in rms, against geq's own 1.63 and
+1.60. At 513 the difference is 0.39 (max) and 0.39 (rms) of geq's own
 257-against-513 difference; a reference converging at 1.6 against an exact
-answer predicts 0.49. MEQ's own bounded error, 3.5e-09 max and 2.0e-10 rms, is
+answer predicts 0.49. MEQ's own bounded error, 2.1e-09 max and 1.2e-10 rms, is
 below that, so the residual is geq's. `ψ*` at the two points against geq's
-labels: 5.7e-11 at the axis point and 7.8e-10 at the boundary point, at all
-three resolutions. MEQ's `ψ_h` against 513 reads 1.9e-06 max, which is why the
-comparison is made in `ψ*`.
+labels: 1.3e-11 at the axis point and 1.6e-10 at the boundary point, at worst over
+the three resolutions. MEQ's `ψ_h` against 513 reads 9.3e-08 max, seven times the
+`ψ*` difference, which is why the comparison is made in `ψ*`.
 
 **The control**: MEQ against the offset Hagenow form at 257² reads 8.055e-06 max and
 3.197e-06 rms — geq's own offset-Hagenow-minus-direct to four figures, 167× the direct
@@ -10286,9 +10283,9 @@ case catches.
 geq's IN THE MIDPLANE GAUGE TO M-263's RESOLUTION, AND THREE SPECIES AT `M = 6`.**
 `docs/rotation.rst`, *The midplane gauge*; `RotatingMirrorMidplane` is the acceptance and
 `RotatingSourceTests`' `midplane_gauge` suite the pointwise half. MEQ at this
-branch, `meq-integration` as installed, double, host; geq `73b9a72` and freegs4e
-`9a1ee0c`, both clean, the reference regenerated bit-identical to the one M-263
-read, with `nmid_*.dat` added beside it.
+branch, `meq-integration` as installed, double, host; geq `a2d1eee` and freegs4e
+`cf2b7a3`, both clean: the tracked reference M-263 reads, with `nmid_*.dat`
+beside it. Sections 3 to 5 are `RotatingMirrorMidplane` on main at `f85a6fea`.
 
 #### 1. The new Jacobian terms, pointwise
 
@@ -10336,16 +10333,14 @@ and solved again at `k = 3`:
 
 | level | elements | fixed radius, steps | midplane, steps | midplane − fixed, `ψ*` max / rms | fixed − best, `ψ*` max / rms |
 |---|---|---|---|---|---|
-| 0 | 1175 | 3 | 6 | 4.54e-07 / 1.47e-07 | 1.49e-05 / 2.28e-06 |
-| 1 | 4795 | 3 | 6 | 2.07e-08 / 6.69e-09 | 6.74e-07 / 4.93e-08 |
-| 2 | 19276 | 3 | 6 | 3.08e-10 / 1.02e-10 | 7.24e-09 / 5.73e-10 |
+| 0 | 1175 | 3 | 3 | 4.20e-08 / 1.12e-08 | 5.68e-06 / 3.06e-07 |
+| 1 | 4795 | 3 | 3 | 3.55e-09 / 1.11e-09 | 2.22e-07 / 1.04e-08 |
+| 2 | 19276 | 3 | 3 | 5.27e-11 / 8.50e-12 | 5.15e-09 / 2.56e-10 |
 
-The gauges' difference falls at **4.46 then 6.07** (max), 25× to 30× under the
-fixed-radius answer's own error at every level; labels agree to 3e-11 and 3e-10
-at level 2. **Newton is linear under the midplane gauge**: 9.56e-05, 1.92e-06,
-3.29e-08, 5.35e-10, 8.64e-12, 1.39e-13 at level 0, about 50–60× a step, where the
-fixed radius is quadratic in 3. The table's own dependence on the field is what
-the frozen Jacobian leaves out. No iterate held its table.
+The gauges' difference falls at **3.56 then 6.07** (max), 63× to 135× under the
+fixed-radius answer's own error at every level; labels agree to 2.3e-12 and
+8.0e-12 at level 2. Newton is quadratic in both gauges: 5.48e-01, 7.02e-06,
+5.84e-10, 2.47e-16 at level 0 under the midplane gauge, on M-281's exact Jacobian.
 
 #### 4. geq's mirror in the midplane gauge
 
@@ -10354,20 +10349,20 @@ crossing on geq's 513² direct state, slope along the crossing; Hermite error
 9.5e-12 / 1.0e-08 at 2049 knots, neutrality 6.9e-16. **Not near-identity**:
 `max |ln( n_mid/N_s )|` = 2.368 against 1.167 for the fixed-radius tables, since
 geq's `N_s` are zero-potential densities. geq's table against MEQ's own transfer
-of the same plasma: 5.9e-07 in the log. MEQ at level 2, `k = 4`, `ψ*`, geq's four
+of the same plasma: 7.3e-08 in the log. MEQ at level 2, `k = 4`, `ψ*`, geq's four
 corners out:
 
 | | max | rms |
 |---|---|---|
-| MEQ midplane − geq 129 | 1.554e-07 | 5.385e-09 |
-| MEQ midplane − geq 257 | 4.819e-08 | 1.707e-09 |
-| MEQ midplane − geq 513 | 1.353e-08 | 4.873e-10 |
+| MEQ midplane − geq 129 | 1.554e-07 | 5.393e-09 |
+| MEQ midplane − geq 257 | 4.820e-08 | 1.704e-09 |
+| MEQ midplane − geq 513 | 1.354e-08 | 4.762e-10 |
 | geq 257 − geq 513 | 3.466e-08 | 1.229e-09 |
-| MEQ midplane − MEQ fixed radius | 4.617e-10 | 1.508e-10 |
+| MEQ midplane − MEQ fixed radius | 7.842e-11 | 2.370e-11 |
 
-Rates **1.689 then 1.832** (max) and 1.658 then 1.808 (rms) against geq's own
-1.629 and 1.598; at 513 **0.391** (max) and 0.396 (rms) of geq's own 257 − 513,
-where M-263 has the fixed-radius gauge at 0.44. Newton: 6 steps, linear.
+Rates **1.689 then 1.832** (max) and 1.662 then 1.840 (rms) against geq's own
+1.629 and 1.598; at 513 **0.391** (max) and 0.387 (rms) of geq's own 257 − 513,
+where M-263 has the fixed-radius gauge at 0.39. Newton: 3 steps, quadratic.
 
 #### 5. Three species at `M = 6`, which the fixed radius cannot carry
 
@@ -10381,13 +10376,13 @@ so it is the density that must. `k = 3`:
 
 | level | steps | merit history |
 |---|---|---|
-| 0 | 7 | 5.45e-01 3.20e-05 1.30e-06 5.34e-08 2.19e-09 9.00e-11 3.69e-12 1.52e-13 |
-| 1 | 7 | 3.92e-01 1.65e-05 6.51e-07 2.60e-08 1.04e-09 4.16e-11 1.66e-12 6.65e-14 |
-| 2 | 7 | 2.82e-01 8.29e-06 3.30e-07 1.33e-08 5.33e-10 2.14e-11 8.61e-13 3.46e-14 |
+| 0 | 3 | 5.45e-01 3.75e-07 1.92e-11 1.75e-16 |
+| 1 | 3 | 3.92e-01 1.97e-07 1.03e-11 1.18e-16 |
+| 2 | 3 | 2.82e-01 9.92e-08 5.21e-12 8.78e-17 |
 
-**Self-convergence**: `ψ*` level 0 − 1 is 5.69e-07 max, 4.40e-08 rms; level
-1 − 2 is 1.11e-08 and 1.12e-09 — **5.68** and **5.29**. `ψ_ax` 5.5910079e-03,
-5.5914920e-03, 5.5915409e-03. M-167's `M` on the solved state at `ψ_n = 0.5`:
+**Self-convergence**: `ψ*` level 0 − 1 is 3.40e-07 max, 1.54e-08 rms; level
+1 − 2 is 8.24e-09 and 4.64e-10 — **5.37** and **5.05**. `ψ_ax` 5.5915160e-03,
+5.5915402e-03, 5.5915417e-03. M-167's `M` on the solved state at `ψ_n = 0.5`:
 **6.49**. **The `n_s0` range**: every `n_s0` is its density at the crossing to
 **4.5e-14** in the log; the same solved plasma's fixed-radius tables at the best
 single `R_ref = 0.3095` m:
@@ -10663,7 +10658,7 @@ The midplane suite's profiles (M-278 §5) read on `R_0vac`: `F` at a label
 | 2e19 | 2 | 3 | 2.83e-01 2.04e-05 1.90e-08 1.45e-14 | 2.51e-03 m |
 | 5e19 | 0, 1, 2 | — | stall at 6.9e-03 and 2.0e-03; level 2 diverges | |
 
-The midplane gauge at 5e18 takes 7 linear steps (M-278 §5), and at 2e19 on level
+Without its border unknowns the midplane gauge at 5e18 takes 7 linear steps, and at 2e19 on level
 1 converges in **14**. At 5e18 `ψ*` level 0 − 1 is 7.41e-07 max, 8.92e-08 rms, and
 1 − 2 is 5.24e-08 and 1.22e-08. **The range**, the transfer exponent to the solved
 crossing `max |m_s ω²( R_0vac² − R_0² )/2T_s|` (`φ₀` aside), against the same
@@ -20886,7 +20881,7 @@ sorted messages: empty). The double suite at the same commit fails its three
 known reds. Before the colouring, upstream measured 104–149 residual and
 3,209–4,275 gradient entries differing between runs of one state in this
 configuration. The two `DriverAcceptance` cases that used to change between
-runs, `theRetryRungClosesAStalledFirstAttempt` (`machine-d-tcv-shaped` exits 2)
+runs, `theTcvShapedSolvesFromColdOnThreeNearbyMeshes` (`machine-d-tcv-shaped` exits 2)
 and `theProfileScaleCrossesEachAdaptiveCycle`
 (`scale-gauge-adaptive-doubled` exits 2), fail in both runs, as does
 `QDrivenConsistency`'s limited box (`l0-k2` exits 2): they are reproducible
@@ -23124,6 +23119,10 @@ cycle: the named elements refined, the cycle solved again from its cold
 start, converged, `ψ_inner` 5.548172e-03 against the shipped 5.548122e-03 at
 PlasmaSize 0.1 and the converged 5.548242e-03 (M-494). The rounds a cycle may
 take are the cut rule's depth, 24 in double.
+
+**Superseded by M-768 on the plane ends (M-691)**, where the cycle lands
+2.5e-04 from the shipped answer, the size halving's move at order 2.6. The
+above is the fitted ends' record.
 
 ### M-496
 
@@ -25599,8 +25598,11 @@ the hook's residual the serial element loop's to 17.3 `ε` (`cuda`) and 5.8
 M-514's reasons, the residual's round-off.
 
 **What this does not cover.** The X-point's patch's elements are the host's
-(`certifySplit()`, `certifyPolar()`), on the transport form. A double CUDA
-build, where the construction in double is the working one, has not run.
+(`certifySplit()`, `certifyPolar()`), on the transport form. In a double
+CUDA build, where the construction in double is the working one, the
+transport form's box at `k = 3` misses `psi_ax`'s column and corner at 69.20
+`ε`, `cuda` and `debug` alike, against the case's 64 (`TODO`, *the transport
+form's `psi_ax` column in double*); every other piece is within it.
 
 **Setup.** Branch `device-fallback` at `138ed7f` plus this change, MFEM
 `meq-integration` `964b9394c4`, `builds/replies-single` (CUDA, single) and
@@ -27603,7 +27605,8 @@ against the files' 133 to 221 eV.
 ### M-605
 
 **THE LINE'S DERIVATIVES ACROSS LINES, WHAT MaNTA'S MIRROR CASE READS AS
-x-DERIVATIVES: EACH IS THE SERVED VALUE'S OWN, THE BAND'S MAP READ EXACTLY.**
+x-DERIVATIVES: EACH BUT dV'/dpsi IS THE SERVED VALUE'S OWN, THE BAND'S MAP READ
+EXACTLY; dV'/dpsi IS THE EQUATION'S (M-826).**
 Branch `manta/second-order`, double build, `MKL_NUM_THREADS = 1`.
 `MirrorFieldLine::vPrimePrime`, `lengthLowerPrime`, `lengthUpperPrime`, and
 at the nodes at fixed s `radiusPrime`, `zPrime` (X_psi + X_sigma
@@ -27619,16 +27622,18 @@ nodes' motion is the map's (the user's choice, 2026-12-02); dR/dV, the
 
 | | dV'/dpsi | dL_half/dpsi | dR_j | dZ_j | dB_j |
 |---|---|---|---|---|---|
-| off the map | 1.8e-8, 1.1e-7 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.9e-8, 4.2e-7 |
-| from the exact field and gradient | 1.8e-8, 1.1e-7 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.5e-10, 3.1e-9 |
+| off the map | 1.2e-9, 5.1e-9 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.9e-8, 4.2e-7 |
+| from the exact field and gradient | 1.2e-9, 5.1e-9 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.5e-10, 3.1e-9 |
 
-dV'/dpsi and the map's B read X_psi-psi; the rest read X once, at the
-ladder's tail tolerance. Each is asserted at the accuracy target.
+The map's B reads X_psi-psi; the rest read X once, at the ladder's tail
+tolerance. Each is asserted at the accuracy target.
 
 **2. The same against the family's own values at shifted labels**
 (`theLinesDerivativesAreTheServedValuesDifferenced`, Richardson at h/2 and h
-of 1e-4 of the band, spread from h and 2h): every kind on both routes 8e-12
-to 2.3e-10, inside spreads of 2.7e-10 to 1.6e-9.
+of 1e-4 of the band, spread from h and 2h): every kind but dV'/dpsi, on both
+routes, inside the ladder's spread and rounding. V' differenced misses the
+closed form's dV'/dpsi by 3.4e-7 and 2.0e-6 m^3 rad^2/Wb^2, the equation's by
+2.2e-8 and 9.6e-8.
 
 **3. The vacuum ladder against the traced coil field** (`MirrorGeometry`'s
 `theFamilyConvergesOnTheTracedCoilField`, B and its gradient from q_h; RMS
@@ -27637,15 +27642,15 @@ differenced across its own lines):
 
 | | dV'/dpsi | dL/dpsi | dR/dpsi | dZ/dpsi | dB/dpsi |
 |---|---|---|---|---|---|
-| k = 1, levels 0-3 | 7.5e-2, 2.0e-2, 1.5e-2, 3.8e-3 | 9.0e-3, 2.3e-3, 2.8e-4, 3.7e-5 | 2.6e-3, 7.8e-4, 4.6e-4, 2.1e-5 | 7.1e-3, 1.8e-3, 3.3e-4, 4.6e-5 | 1.2, 6.0e-1, 3.0e-1, 1.5e-1 |
-| k = 1 rate | 1.44 | 2.64 | 2.33 | 2.43 | 0.99 |
-| k = 2, levels 0-2 | 7.8e-3, 5.3e-5, 1.3e-5 | 6.5e-4, 3.2e-5, 2.9e-6 | 1.4e-4, 9.6e-6, 8.9e-7 | 4.1e-4, 1.8e-5, 2.0e-6 | 1.2e-2, 3.3e-3, 9.9e-4 |
-| k = 2 rate | 4.63 | 3.91 | 3.63 | 3.84 | 1.81 |
+| k = 1, levels 0-3 | 3.5e-3, 1.4e-3, 2.5e-4, 4.9e-5 | 9.0e-3, 2.3e-3, 2.8e-4, 3.7e-5 | 2.6e-3, 7.8e-4, 4.6e-4, 2.1e-5 | 7.1e-3, 1.8e-3, 3.3e-4, 4.6e-5 | 1.2, 6.0e-1, 3.0e-1, 1.5e-1 |
+| k = 1 rate | 2.06 | 2.64 | 2.33 | 2.43 | 0.99 |
+| k = 2, levels 0-2 | 8.2e-4, 4.1e-5, 4.6e-6 | 6.5e-4, 3.2e-5, 2.9e-6 | 1.4e-4, 9.6e-6, 8.9e-7 | 4.1e-4, 1.8e-5, 2.0e-6 | 1.2e-2, 3.3e-3, 9.9e-4 |
+| k = 2 rate | 3.74 | 3.91 | 3.63 | 3.84 | 1.81 |
 | k = 3, levels 0-1 | 1.9e-4, 7.5e-6 | 1.4e-4, 5.0e-6 | 3.3e-5, 1.4e-6 | 9.1e-5, 3.3e-6 | 4.5e-4, 5.0e-5 |
-| k = 3 rate | 4.70 | 4.77 | 4.54 | 4.79 | 3.17 |
+| k = 3 rate | 4.69 | 4.77 | 4.54 | 4.79 | 3.17 |
 
 Asserted at k + 1 - 0.3 for dL/dpsi, dR/dpsi and dZ/dpsi, and k - 0.3 for
-dV'/dpsi, which reads X_psi-psi, and dB/dpsi, which reads q_h's gradient.
+dV'/dpsi and dB/dpsi, which reads q_h's gradient.
 dB/dpsi's k = 2 rate, 1.81, clears 1.7 by 0.11.
 
 **4. GF1 at k = 3, the adapter's session** (`PythonMantaAdapter`, three
@@ -27671,8 +27676,7 @@ through q~'s motion (fieldDRdV(), dR/dV's), dR_j_dx sits 6.0e-5 and dZ_j
 ### M-606
 
 **E'' OF THE LINE'S DERIVATIVES ACROSS LINES: dV'/dpsi's AND THE LENGTHS'
-TANGENTS AGAINST THE FROZEN BAND RE-SOLVED; dV'/dpsi's MISS IS THE
-DIFFERENCE'S NOISE, NO MISSING TERM DOWN TO 2e-9.** Branch
+TANGENTS AGAINST THE FROZEN BAND RE-SOLVED, NO MISSING TERM DOWN TO 5e-10.** Branch
 `manta/second-order`, double, `InverseBandFamilyTests`'
 `theFamilysTangentIsTheCentralDifference` (the circle band, symmetric and
 tilted ends, the flux, F, both labels and q_h moved at once), each kind
@@ -27681,21 +27685,15 @@ differences at e and 2e.
 
 | step tolerance, base e | dV'/dpsi (symmetric, tilted) | dL_lower/dpsi | dL_upper/dpsi |
 |---|---|---|---|
-| derived, 1e-2 | 3.9e-8, 6.5e-8 | 9.1e-11, 2.0e-10 | 8.9e-11, 1.3e-9 |
-| 1e-14, 4e-2 | 2.1e-9, 9.7e-9 | | |
-| 1e-14, 1e-2 | 9.8e-9, 1.3e-8 | 2.1e-10, 8.0e-11 | 2.8e-10, 4.1e-10 |
-| 1e-14, 2.5e-3 | 3.7e-8, 7.7e-8 | | |
+| derived, 1e-2 | 5.2e-10, 4.5e-10 | 9.1e-11, 2.0e-10 | 8.9e-11, 1.3e-9 |
+| 1e-14, 1e-2 | | 2.1e-10, 8.0e-11 | 2.8e-10, 4.1e-10 |
 
-- At the tight tolerance dV'/dpsi's miss grows as 1/e: the re-solved X's
-  round-off through X_psi-psi, the difference's noise. No missing term
-  down to 2.1e-9 (symmetric) and 9.7e-9 (tilted) of it.
-- At the derived tolerance the kept LU's lag (M-592) adds to it the same
-  way: 3.9e-8 and 6.5e-8, against a re-solve noise over the step of
-  6.0e-8 and 3.0e-8. The test holds the derivatives across lines to the
-  accuracy target beside that noise, measured.
-- The adjoint pair agrees to 6e-12 relative, the round-off of the
-  transposed side's sum, whose terms carry the second psi-derivative
-  weights (11979 against 3.86 for the sums).
+- dV'/dpsi is the equation's (M-826), its tangent with it; the re-solves'
+  noise over the step is 3.1e-10 and 3.2e-10 of it. The test holds the
+  derivatives across lines to the accuracy target beside that noise.
+- The adjoint pair agrees to 2e-14 relative on the whole band and 7e-14 on
+  the upper half, the transposed side's terms summing to 6.4e3 against 3.9
+  and 2.9.
 
 ### M-607
 
@@ -27876,9 +27874,11 @@ miss by 1.2e-5, 6.0e-6, 2.0e-6 and 7.1e-7 at h = 0.5e-3, 1e-3, 2e-3 and
 **PARDISO'S REPRODUCIBLE MODE (`[solver] TraceSolverReproducible = N`,
 `iparm[33]`): THE DIII-D FILAMENT CASE AND THE SKEW MIRROR AT k = 2 WRITE THE
 SAME `meq.nc` TO THE BIT AT 1, 4 AND 8 THREADS IN DOUBLE AND SINGLE AT N = 8;
-MKL'S MODE COVERS A SOLVE OF ONE RIGHT-HAND SIDE AND NOT A BLOCKED SOLVE OF
-SEVERAL, SO MEQ SOLVES COLUMN BY COLUMN, AND THAT SOLVE RUNS ON ONE CORE: THE
-BACKSOLVE LEG COSTS 6 TO 13 TIMES THE DEFAULT'S.** Branch `pardiso-cnr` off
+WITH PARDISO AT THE RUN'S THREAD COUNT A BLOCKED SOLVE OF SEVERAL RIGHT-HAND
+SIDES IS NOT THE SAME BITS AT EVERY COUNT, AND A SOLVE OF ONE COLUMN AT A
+TIME, WHICH IS, RUNS ON ONE CORE: THE BACKSOLVE LEG COSTS 6 TO 13 TIMES THE
+DEFAULT'S.** MEQ holds PARDISO at N threads instead, and solves blocked
+(M-774). The tables below are the column-by-column route's. Branch `pardiso-cnr` off
 `main` c0829c3, MFEM `meq-integration` 14230f06bb (`PardisoSolver::
 SetReproducible()`, `SetIparm()`, `GetIparm()`), oneMKL 2026.2, Ryzen 7
 3800X, WSL2.
@@ -27949,8 +27949,7 @@ in single are noise:
 
 The factorisation costs what it did. The backsolve costs 7 to 11 times in
 double and 6 to 13 in single at 4 and 8 threads, on 1.0 to 1.9 cores: the
-reproducible solve is serial (`TODO`, *PARDISO's reproducible solve is
-serial*).
+column-by-column solve is serial, which M-774's route replaces.
 
 **5. `SafetyFactorSolver` in single** (`theLoopRecoversTheFieldItsTargetWasBuiltFrom`,
 bound 5e-7). Run directly at `OMP = 8` with MKL at 1, 4 and 8 threads, the
@@ -30176,6 +30175,108 @@ knots, K unknowns), about 0.4 MB.
 
 **What this does not cover.** The motion is checked through the
 response's differences, not against a difference of the moments alone.
+PythonMantaAdapter's case and wall time: below. The points' count, the
+square, is not reduced here: a base rule whose order on a small part
+follows the accuracy target would be one lever, a leaf shaped along the
+level lines the other (strips are declined, CLAUDE_DECLINED.md).
+
+### M-647
+
+**MB-1's GF1 RUNS WITH F JUMPING AT ITS LABELS (`gf1-jump`), READ SLOT BY
+SLOT. THE TWO "COSTS OF 1e-4" READ THE SAME RUNS AGAINST THE SAME
+REFERENCE. THEY DIFFER IN THE SCALE B'S ERROR IS DIVIDED BY, AND IN WHETHER
+dR/dV IS COUNTED. M-636's "1e-4 ON EVERY LINE AT 10,638 ELEMENTS, k = 3"
+DIVIDES THE NODAL B ERROR BY THE LINE'S LARGEST B. THAT IS THE THROAT FIELD,
+3.3 TO 6.0 TIMES THE MIDPLANE FIELD WHERE THE ERROR PEAKS. DIVIDED BY ITS
+OWN B, THE LABEL LINES READ 2.0e-4 AND 3.0e-4 THERE, AND dR/dV READS 1.9e-4
+AND 2.5e-4. NO UNIFORM RUN UP TO 37,756 ELEMENTS REACHES 1e-4 IN EVERY
+SERVED SLOT. 1e-3 IN EVERY SLOT COSTS 3,295 ELEMENTS UNIFORM AT k = 3, OR
+2,027 ADAPTIVE AT k = 2.**
+
+**The runs.** MB-1's `runs/mirror-band/gf1-jump/` (`tools/mirror-band/mb1.py`
+on `feature/mirror-band-whole-plasma`). The case is GF1 with its tables cut
+to `ψ_N ∈ [0.08, 0.92]` and stretched to `[0, 1]`. The profiles are
+`DensityFile` and `TemperatureFile` tables, with no route A content, so
+M-635's fix to the content fit does not touch them. Five lines at
+`ψ_N` = 0, ¼, ½, ¾, 1, each with 33 nodes. The adaptive runs use the
+driver's loop as shipped: Dörfler with θ 0.5, the residual estimator,
+starting at PlasmaSize 0.1. A tag's `adaptN` is a run with
+`MaxIterations = N`. The runs were made at OMP 8 under load, so the times
+are listed and do not rank anything. "band s" is the run's output leg,
+almost all of which is the band family.
+
+**The reading.** It is a scratch script over the runs' `run.nc` and
+`run_surfaces.nc`, with no solve. The reference is `k3-h0.00625`, the same
+as for MB-1 and M-636. A scalar slot's error is relative to its own value.
+A profile's error (B, dR/dV) is the line's largest over its nodes, divided
+by the line's largest value. This is MB-1's metric. "inside" is the largest
+over `ψ_N` ¼, ½ and ¾. "every other slot" is the largest of `R_mid`, R,
+`R_max`, `R_min`, `V′`, `L` and both throats' B, over all five lines.
+
+| run | elements | trace dofs | Newton | solve s | band s | B, ψ_N 0 / 1 | B_mid, 0 / 1 | dR/dV, 0 / 1 | inside: B, B_mid, dR/dV | every other slot |
+|---|---|---|---|---|---|---|---|---|---|---|
+| k2-h0.1 | 1163 | 5343 | 7 | 1.6 | 1.2 | 4.1e-4 / 2.7e-3 | 2.7e-4 / 7.6e-3 | 1.2e-3 / 7.9e-3 | 5.2e-3, 1.6e-2, 1.4e-2 | 1.7e-3 |
+| k2-h0.05 | 3295 | 14988 | 7 | 10.6 | 16.9 | 9.4e-5 / 2.0e-4 | 5.5e-4 / 2.8e-4 | 5.3e-4 / 5.6e-4 | 6.0e-4, 2.0e-3, 1.5e-3 | 2.0e-4 |
+| k2-h0.025 | 10638 | 48132 | 7 | 5.8 | 4.3 | 4.5e-5 / 1.2e-4 | 1.3e-4 / 3.5e-4 | 2.9e-4 / 3.1e-4 | 4.2e-5, 8.9e-5, 2.9e-4 | 2.2e-5 |
+| k2-h0.0125 | 37756 | 170352 | 7 | 423.4 | 399.1 | 1.7e-5 / 5.7e-5 | 9.3e-5 / 1.0e-4 | 1.0e-4 / 1.6e-4 | 9.1e-6, 2.3e-5, 2.4e-5 | 4.7e-6 |
+| k2-h0.1-adapt2 | 1258 | 5790 | 4 | 7.7 | 1.0 | 2.5e-4 / 5.8e-4 | 7.6e-4 / 7.0e-4 | 1.4e-3 / 2.2e-3 | 3.9e-3, 3.7e-3, 1.1e-2 | 1.3e-3 |
+| k2-h0.1-adapt4 | 1452 | 6690 | 3 | 5.8 | 3.5 | 4.4e-4 / 1.5e-4 | 2.4e-4 / 2.3e-5 | 1.8e-3 / 4.8e-4 | 3.1e-4, 5.1e-4, 1.1e-3 | 8.5e-4 |
+| k2-h0.1-adapt6 | 2027 | 9351 | 3 | 8.2 | 18.8 | 1.1e-4 / 1.3e-4 | 1.9e-4 / 3.5e-4 | 8.0e-4 / 4.0e-4 | 1.3e-4, 4.0e-4, 3.5e-4 | 2.0e-4 |
+| k2-h0.1-adapt8 | 3152 | 14532 | 3 | 19.1 | 16.6 | 6.2e-5 / 7.1e-5 | 3.5e-4 / 1.6e-4 | 3.6e-4 / 2.0e-4 | 9.9e-5, 3.2e-4, 2.5e-4 | 4.1e-5 |
+| k3-h0.1 | 1163 | 7124 | 7 | 3.1 | 23.2 | 6.5e-5 / 6.7e-4 | 1.4e-4 / 2.2e-3 | 6.2e-4 / 1.7e-3 | 2.3e-3, 7.5e-3, 7.1e-3 | 6.2e-4 |
+| k3-h0.05 | 3295 | 19984 | 7 | 4.3 | 119.5 | 7.0e-5 / 1.5e-4 | 4.2e-4 / 2.1e-4 | 4.3e-4 / 4.6e-4 | 1.8e-4, 5.7e-4, 4.3e-4 | 3.1e-5 |
+| k3-h0.025 | 10638 | 64176 | 7 | 11.1 | 127.8 | 3.3e-5 / 9.1e-5 | 8.4e-5 / 2.6e-4 | 1.9e-4 / 2.5e-4 | 6.2e-6, 5.0e-6, 1.5e-5 | 9.4e-6 |
+| k3-h0.0125 | 37756 | 227136 | 7 | 71.9 | 175.2 | 1.2e-5 / 5.6e-5 | 7.3e-5 / 5.1e-5 | 6.6e-5 / 1.5e-4 | 7.9e-7, 2.6e-6, 3.8e-6 | 6.9e-6 |
+| k4-h0.0125 | 37756 | 283920 | 7 | 64.1 | 146.3 | 7.8e-6 / 3.0e-5 | 4.6e-5 / 1.9e-5 | 5.0e-5 / 8.2e-5 | 6.9e-7, 3.0e-6, 3.0e-6 | 5.5e-6 |
+
+`k3-h0.0125` against `k4-h0.0125` uses no reference. It reads B 4.4e-6 /
+2.6e-5, `B_mid` 2.6e-5 / 3.2e-5 and dR/dV 1.6e-5 / 7.1e-5 on the label
+lines, and 2.2e-6 or less inside.
+
+**The scale.** On the reference, the line's largest B is 6.0, 6.6, 4.3, 3.3
+and 3.3 times `B_midplane`, at `ψ_N` 0, ¼, ½, ¾ and 1. On every label line
+the worst node is beside the midplane: node 15 of 0 to 32, where B is
+0.17 to 0.30 of the line's largest. Here is the nodal B error under the two
+scales, line's largest / the node's own B, on `ψ_N` 0, ¼, ½, ¾, 1:
+
+| run | divided by the line's largest B | divided by the node's own B |
+|---|---|---|
+| k2-h0.1-adapt6 | 1.1e-4 5.4e-5 3.5e-5 1.3e-4 1.3e-4 | 6.7e-4 3.5e-4 1.5e-4 4.3e-4 4.4e-4 |
+| k2-h0.1-adapt8 | 6.2e-5 4.1e-5 3.4e-5 9.9e-5 7.1e-5 | 3.7e-4 2.7e-4 1.5e-4 3.2e-4 2.4e-4 |
+| k3-h0.05 | 7.0e-5 4.8e-5 3.6e-5 1.8e-4 1.5e-4 | 4.2e-4 3.1e-4 1.5e-4 5.7e-4 5.2e-4 |
+| k3-h0.025 | 3.3e-5 1.8e-6 3.5e-6 6.2e-6 9.1e-5 | 2.0e-4 1.2e-5 1.5e-5 2.2e-5 3.0e-4 |
+| k3-h0.0125 | 1.2e-5 1.8e-7 7.9e-7 4.6e-7 5.6e-5 | 7.3e-5 1.1e-6 3.4e-6 1.6e-6 1.9e-4 |
+| k4-h0.0125 | 7.8e-6 1.8e-7 6.9e-7 2.5e-7 3.0e-5 | 4.6e-5 5.5e-7 3.0e-6 8.2e-7 1.0e-4 |
+
+The first column is M-636's "total" on these five lines, and its 3.3e-5 and
+9.1e-5 at `k3-h0.025` are M-636's. So:
+- **Neither the case, nor M-635's content fix, nor the reference separates
+  the two readings.** Both read `gf1-jump`'s table-driven runs against
+  `k3-h0.00625`. They differ in the B scale, and in that MB-1 counts
+  `B_midplane` and dR/dV, which M-636 does not.
+- **1e-4 in every served slot.** No uniform rung reaches it by 37,756
+  elements at `k` = 2 or 3. Three slots fail: dR/dV on the outer label line
+  (1.5e-4 at `k = 3`), `B_mid` (1.0e-4 at `k = 2`), and pointwise B there
+  (1.9e-4 at `k = 3`). These last readings sit at the level where `k = 3`
+  and `k = 4` differ (7.1e-5 in dR/dV), so the uniform reference does not
+  resolve them.
+- **1e-3 in every slot**: `k3-h0.05` (3,295 elements, 19,984 trace dofs;
+  the largest is 5.7e-4) and `k2-h0.1-adapt6` (2,027 elements, 9,351
+  trace dofs; the largest is 8.0e-4, dR/dV on the inner label line).
+  `k2-h0.05` does not reach it (`B_mid` 2.0e-3 inside).
+- **The adaptive runs do not drive the label lines.** From 2,027 to 3,152
+  elements, dR/dV on `ψ_N = 0` falls from 8.0e-4 to 3.6e-4 and `B_mid`
+  there rises from 1.9e-4 to 3.5e-4. Over the same cycles η falls from
+  1.70e-3 to 6.29e-4 (the run's cycle table).
+
+**What this does not cover.** These are existing runs, with no new solve.
+There is one fixture, and its labels carry F's jump. The reference's own
+error at the label lines is about 5e-5 (MB-1, M-636), so readings below
+about 1e-4 there are bounds and not measurements. The times were taken
+under load. No `k = 3` adaptive run of `gf1-jump` is here: all three stop
+in the warm transfer on the binary they ran, which predates the end-wedge
+rule (930224a, M-640).
+
 The points' count, the square, is not reduced here: a base rule whose
 order on a small part follows the accuracy target would be one lever, a
 leaf shaped along the level lines the other (strips are declined,
@@ -31370,7 +31471,8 @@ estimate is on the band's own matrix (its exact `κ` is not computed).
 
 ### M-676
 
-*A deliberate red, not explained: open.*
+*On the derived band, 65 by 65; the case runs on the session band, 25 by 25,
+and holds the bound there with two steps ([M-821](#m-821)).*
 
 **`MirrorFamilyTangent`'s E′ AGAINST THE FROZEN-STATE DIFFERENCE: SETTING
 ASIDE THE LINE NODES WHOSE STENCIL CROSSES AN ELEMENT FACE DOES NOT REACH
@@ -31736,6 +31838,386 @@ So:
   arises (the kinks at the zeros are the expected place, not measured
   here); and any integrator whose rule MFEM chooses rather than MEQ.
 
+### M-681
+
+**THE LABEL TERM ON A CLOSED FORM. q_h's POINTWISE ERROR ON A LABEL WHERE F
+JUMPS FALLS AS h AT k = 1, 2 AND 3, AND h_K |[F]|/( k R |B| ) TRACKS IT AT
+ONE EFFECTIVITY, 0.116 TO 0.149, OVER k AND h. WHERE F IS CONTINUOUS THE
+TERM IS ZERO.**
+
+**The instrument.** `MirrorBoxCutRule/theLabelJumpIndicatorReadsAClosedForm`
+on `meq::analytic::TwoLabelEdge` (a box support whose source jumps at both
+labels, `j = 0`, the mirror's orientation `σ = −1`), solved cold on the
+exact cut rule. The true error is `max |q_h − q|/|q|` over 720 points on
+each exact label circle (B's own scale: the fixture has no conductors and
+`B = |q|`), the served `B_midplane`'s metric. The estimate is the largest
+`h_K max |[F]|/( k R |B| )` over the cut rule's surface points of the
+elements a label cuts, `[F]` from `edgeJump()` and `innerEdgeJump()`, B from
+`q_h`: the label term with its constant at 1.
+
+| k | n | cut elements | estimate | true | true/estimate |
+|---|---|---|---|---|---|
+| 1 | 16 | 100 | 1.653e-1 | 2.470e-2 | 0.149 |
+| 1 | 32 | 207 | 8.201e-2 | 1.052e-2 | 0.128 |
+| 1 | 64 | 406 | 4.084e-2 | 4.915e-3 | 0.120 |
+| 2 | 16 | 99 | 8.155e-2 | 9.423e-3 | 0.116 |
+| 2 | 32 | 202 | 4.083e-2 | 5.405e-3 | 0.132 |
+| 2 | 64 | 394 | 2.042e-2 | 2.713e-3 | 0.133 |
+| 3 | 16 | 99 | 5.448e-2 | 7.193e-3 | 0.132 |
+| 3 | 32 | 198 | 2.723e-2 | 3.532e-3 | 0.130 |
+| 3 | 64 | 392 | 1.361e-2 | 1.831e-3 | 0.135 |
+
+The true error's rate over the three meshes: 1.16, 0.90 and 0.99 at
+`k = 1, 2, 3`. Without the `1/k` the same ratios read 0.120 to 0.149 at
+`k = 1`, 0.058 to 0.066 at `k = 2` and 0.043 to 0.045 at `k = 3`: the
+error carries Bernstein's `1/k` for the best uniform approximation of a
+kink, and with it one band holds every `k`. At `j = 1` (F continuous at
+both labels) the term reads exactly zero at `k = 1, 2, 3`, `n = 32`.
+
+**What follows.** `ResidualEstimator::defaultLabelConstant` is 0.16, the
+next hundredth past the largest ratio, so the term bounds the closed form's
+error: its effectivity there reads 0.722 to 0.934, asserted in
+`( 0.68, 1 )`. The label error is `O( h )` at every `k`, so at a label a
+`k + 1` run does not check a `k` run, and the error at a node follows that
+node's cut, so it is not a smooth function of `h` on meshes that are not
+nested.
+
+**What this does not cover.** A served slot other than `B` read pointwise
+(`dR/dV`, `B` along a line relative to its largest value), the band's
+reading of the line, the conductors' field, and GF1, where the label lines
+are curved and `[F]` varies along them. The constant on GF1's served slots
+is AS-1's to measure against AS-0's reference.
+
+### M-682
+
+**GF1-JUMP'S LABEL SLOTS AT k = 3 HAVE NO REFERENCE TO 1e-5 FROM GRADING:
+THE 2 MM RUNG TAKES 19.2 GB AND CARRIES 3.5e-5 IN THE OUTER MIDPLANE FIELD.
+THAT FIELD ON EACH LABEL IS LINEAR IN THE SIZE OF THE ELEMENT HOLDING IT:
+ONE SLOPE OVER UNIFORM, GRADED AND ADAPTED MESHES, AND 1/k IN THE
+DEGREE.**
+
+**The graded rungs** (`tools/adaptive-session/reference.py`: `halfdisc.py`
+graded to `h_L` within `w` of the label lines of a finer run, `PlasmaSize`
+`h` elsewhere, the default `[accuracy] Target`; `slots.py`), against the
+8 mm rung; the uniform rungs are MB-1's (M-647):
+
+| run | elements | trace dofs | h on ψ_N = 0 / 1, median (mm) | ψ_N 0 worst | ψ_N 1 worst | inside worst | wall, peak RSS |
+|---|---|---|---|---|---|---|---|
+| graded 30 mm, `h` 0.05 | 4,504 | 27,276 | 33.1 / 31.5 | 2.6e-4 B_midplane | 2.9e-4 dR/dV | 9.4e-5 dR/dV | 190 s, 3.5 GB |
+| graded 16 mm, `h` 0.025 | 12,979 | 78,228 | 16.8 / 16.5 | 1.0e-4 dR/dV | 1.5e-4 B_midplane | 1.8e-5 dR/dV | 206 s, 4.7 GB |
+| graded 8 mm, `h` 0.0125 | 42,554 | 255,924 | 8.4 / 8.3 | (reference) | | | 232 s, 7.5 GB |
+| uniform 12.5 mm | 37,756 | 227,136 | 12.5 / 12.5 | 6.9e-5 B_midplane | 1.4e-4 dR/dV | 1.8e-6 B_midplane | M-647 |
+| uniform 12.5 mm, `k = 4` | 37,756 | 283,920 | 12.5 / 12.5 | 4.9e-5 dR/dV | 6.8e-5 dR/dV | 1.3e-6 R_min | M-647 |
+| uniform 6.25 mm | 141,771 | 851,712 | 6.3 / 6.3 | 2.0e-5 dR/dV | 4.4e-5 dR/dV | 3.9e-6 dR/dV | M-647 |
+
+`R_mid` meets the label points to 6.5e-7 to 1.8e-6 on the graded rungs
+(30 mm 1.4e-6 / 1.3e-6, 16 mm 6.5e-7 / 1.8e-6, 8 mm 1.2e-6 / 2.4e-7), not
+the 1e-6 AS-0 asks on every rung.
+
+**The 4 mm and 2 mm rungs**, `h` 0.0125 elsewhere as the 8 mm rung, each
+run alone on the machine; against the 2 mm rung:
+
+| run | elements | trace dofs | h on ψ_N = 0 / 1, median (mm) | ψ_N 0 worst | ψ_N 1 worst | inside worst | wall, peak RSS |
+|---|---|---|---|---|---|---|---|
+| graded 8 mm | 42,554 | 255,924 | 8.4 / 8.3 | 5.5e-5 dR/dV | 1.0e-4 B_midplane | 1.6e-6 dR/dV | 232 s, 7.5 GB |
+| graded 4 mm | 58,262 | 350,172 | 4.2 / 4.1 | 2.1e-5 dR/dV | 5.4e-5 B_midplane | 1.5e-6 dR/dV | 176 s, 11.3 GB |
+| graded 2 mm | 92,366 | 554,792 | 2.1 / 2.1 | (reference) | | | 284 s, 19.2 GB |
+
+The cut-rule cache predicted the 2 mm rung at 18.6 GB; it peaks at 19.2.
+The three rungs share `h` 12.5 mm inside, so their agreement there, 1.6e-6,
+does not test the interior.
+
+**The midplane field.** `B_midplane` on each label line is `q_h` at one
+point, so its error can be set against the diameter `h` of the element
+holding that point. `B*` is the value extrapolated linearly in `h` from the
+two adapted runs of M-683 (`h` 1.67 and 0.42 mm on `ψ_N = 1`), and every
+other run is read against it, relative:
+
+| run | `h`, ψ_N = 1 (mm) | error | per mm | `h`, ψ_N = 0 (mm) | error | per mm |
+|---|---|---|---|---|---|---|
+| graded 30 mm | 31.2 | 3.6e-4 | 1.15e-5 | 29.0 | −3.2e-4 | 1.10e-5 |
+| graded 16 mm | 19.3 | 2.9e-4 | 1.50e-5 | 16.4 | −1.6e-4 | 1.00e-5 |
+| graded 8 mm | 8.2 | 1.4e-4 | 1.67e-5 | 8.8 | −6.1e-5 | 0.70e-5 |
+| graded 4 mm | 4.60 | 8.8e-5 | 1.92e-5 | 4.79 | −4.0e-5 | 0.84e-5 |
+| graded 2 mm | 2.15 | 3.5e-5 | 1.60e-5 | 2.04 | −2.0e-5 | 0.97e-5 |
+| uniform 25 mm | 25.0 | 3.7e-4 | 1.49e-5 | 25.0 | −1.4e-4 | 0.57e-5 |
+| uniform 12.5 mm | 12.5 | 1.7e-4 | 1.32e-5 | 12.5 | −1.3e-4 | 1.05e-5 |
+| uniform 6.25 mm | 6.25 | 1.1e-4 | 1.82e-5 | 6.25 | −5.8e-5 | 0.93e-5 |
+| uniform 12.5 mm, `k = 4` | 12.5 | 1.3e-4 | 1.06e-5 | 12.5 | −1.0e-4 | 0.84e-5 |
+| adapted, 8 cycles | 1.67 | 2.7e-5 | (fit) | 1.56 | −7.6e-7 | |
+| adapted, 12 cycles | 0.42 | 6.8e-6 | (fit) | 0.78 | −3.8e-7 | |
+
+On the outer label eight independent meshes, uniform and graded, read
+1.15e-5 to 1.92e-5 per mm, and the adapted pair's slope is 1.62e-5. The
+line from that slope gives 6.6e-5 and 3.3e-5 at the 4 mm and 2 mm rungs'
+nominal size and 7.5e-5 and 3.5e-5 at the size of the element holding the
+point; they read 8.8e-5 and 3.5e-5. The error is
+`O( h )` in the element holding the point, with one sign, at a constant
+spread by where the label cuts that element. At `k = 4` on the same mesh
+the error is 0.80 of `k = 3`'s on both labels, where `1/k` gives 0.75. On
+the inner label the uniform and graded meshes read 0.57e-5 to 1.10e-5 per mm
+against `B*`, but the adapted pair differs by only 2.5e-7 at `h` 1.56 and
+0.78 mm, so the constant moves with the cut there by more than the slope
+model allows, and the inner `B*` is known to about 1e-5 rather than to its
+fit. MB-1's uniform 6.25 mm reference carries 1.1e-4 of `B_midplane` on the
+outer label, the 8 mm graded rung 1.4e-4 and the 2 mm rung 3.5e-5: the
+2 mm rung judges a 1e-4 run's label slots to within a third of its target,
+and nothing graded under 16 GB does.
+
+**What this does not cover.** The profiles along the label lines (`B`,
+`dR/dV`), which the band reads off the whole line and not at one point;
+`V′` and `L`; `k = 2`; `jump`, whose uniform 6.25 mm rung is already below
+1e-5 in every slot (M-647).
+
+### M-683
+
+**THE ADAPTIVE LOOP WITH THE LABEL TERM ON GF1-JUMP: THE LABEL TERM HALVES
+EVERY CYCLE IT MARKS, AND AT k = 3 THE RUN MEETS 1e-3 AT 3,002 ELEMENTS AND
+1e-4 AT 10,759, WHERE UNIFORM k = 3 DOES NOT REACH 1e-4 BY 37,756. THE
+JUDGE IS THE LOOP'S OWN FINEST RUN, NOT AN INDEPENDENT REFERENCE.**
+
+**The runs** (`reference.py run --adapt N --target T`, `PlasmaSize` 0.1,
+Dörfler 0.6, `TargetError` 1e-9 so that the loop runs its N cycles,
+`SessionMargin` ½; 8 threads beside other jobs). The label term (`label`,
+M-681's `e_K`, its largest over the cut elements) and the elements it adds
+to Dörfler's (`by label`), at `k = 3`, `Target` 1e-4:
+
+| cycle | elements | η | label | by label |
+|---|---|---|---|---|
+| 0 | 1,163 | 1.6e-2 | 3.2e-3 | 36 |
+| 2 | 1,885 | 5.5e-4 | 8.1e-4 | 97 |
+| 4 | 3,898 | 1.1e-4 | 2.0e-4 | 198 |
+| 6 | 8,564 | 2.9e-5 | 5.04e-5 | 5 |
+| 7 | 10,759 | 1.7e-5 | 4.98e-5 | 0 |
+| 11 | 45,953 | 1.8e-6 | 3.1e-5 | 0 |
+
+The label term halves on every cycle it marks, as `O( h )` under bisection
+asks, and stops marking once below ½ Target; the cycles after it are
+Dörfler's on η alone (the stop on the target is AS-2's).
+
+**Each run against the 12-cycle run** (`slots.py worst`; the label lines'
+element sizes by `slots.py sizes`):
+
+| run | elements | trace dofs | wall | peak RSS | h on ψ_N 0 / 1, median (mm) | ψ_N 0 worst | ψ_N 1 worst | inside worst |
+|---|---|---|---|---|---|---|---|---|
+| `k = 3`, Target 1e-3, 6 cycles | 3,002 | 18,384 | 66 s | 3.0 GB | 50 / 24 | 1.2e-4 dR/dV | 1.1e-4 B_midplane | 9.7e-6 dR/dV |
+| `k = 2`, Target 1e-3, 6 cycles | 3,526 | 16,170 | 109 s | 2.9 GB | | 1.8e-4 B_midplane | 2.2e-4 dR/dV | 1.5e-4 dR/dV |
+| `k = 3`, Target 1e-4, 8 cycles | 10,759 | 65,280 | 176 s | 4.0 GB | 12.5 / 3.3 | 1.4e-5 dR/dV | 2.1e-5 dR/dV | 2.2e-6 dR/dV |
+| `k = 2`, Target 1e-4, 9 cycles | 19,211 | 87,228 | 165 s | 3.6 GB | 6.8 / 1.6 | 1.5e-5 dR/dV | 1.6e-5 B_midplane | 9.4e-6 dR/dV |
+| `k = 3`, Target 1e-4, 12 cycles | 45,953 | 278,196 | 489 s | 7.5 GB | 3.1 / 1.5 | (judge) | | |
+| uniform `k = 3`, 6.25 mm | 141,771 | 851,712 | | | 6.3 / 6.3 | 6.1e-5 dR/dV | 1.1e-4 B_midplane | 1.3e-5 dR/dV |
+| graded `k = 3`, 8 mm | 42,554 | 255,924 | 232 s | 7.5 GB | 8.4 / 8.3 | 7.2e-5 dR/dV | 1.3e-4 B_midplane | 1.1e-5 dR/dV |
+| uniform `k = 3`, 12.5 mm | 37,756 | 227,136 | | | 12.5 / 12.5 | 1.3e-4 B_midplane | 2.0e-4 dR/dV | 1.1e-5 dR/dV |
+| uniform `k = 2`, 12.5 mm | 37,756 | 170,352 | | | 12.5 / 12.5 | 1.6e-4 dR/dV | 2.1e-4 B_midplane | 2.2e-5 B_midplane |
+
+The 12-cycle run is the judge because it is finer at the labels than any
+reference there is: M-682's line puts its outer `B_midplane` 6.8e-6 from the
+extrapolated value, and the uniform 6.25 mm and graded 8 mm meshes at
+1.1e-4 and 1.4e-4 (M-682), which is what they read here.
+
+**The target's other effects, one change.** `[accuracy] Target` also sets
+the cut rule's orders and the band's tolerances. With the label threshold
+given apart from it (the probe `MEQ_PROBE_LABEL_THRESHOLD`, 5e-5) at the
+default Target, the 8-cycle run takes the same meshes (every cycle's
+elements, trace dofs and marked counts equal; η and the label term differ
+in the fifth digit, as 3.2163e-3 against 3.2160e-3) and its served slots agree with the Target 1e-4 run's to
+4.1e-10 at most, at 275 s and 4.2 GB against 176 s and 4.0 GB.
+
+**A RED: THE BAND STOPS AT ITS CAP ON EVERY ADAPTED MESH.** Each adapted run
+above, at either Target and at `k = 2` and 3, and `gf1` and `control` adapted
+by η alone (table below), warns that the band's counts
+reached their cap (65 by 65) with `dV'/dψ` on line 0 (`ψ_N = 0`) still
+moving by 4.5e-3 to 5.0e-3 of its largest on the last rung, against a
+share of 1e-5 (Target 1e-4) or 5e-8 (default). No uniform or graded run of
+M-647 or M-682 warns. `slots.py` does not judge `dV'/dψ`, so the slots above
+do not see it. The element sizes on `ψ_N = 0` (`slots.py sizes`, the run's
+own mesh; median and least diameter of the elements the line crosses within
+`|z| ≤ 1.5 m`) set the runs that stop at the cap against those that do not:
+
+| run | median / least on ψ_N = 0 (mm) | median over least | stops at the cap |
+|---|---|---|---|
+| uniform 100, 50, 25, 12.5, 6.25 mm (`k = 3`), 12.5 mm (`k = 2`) | 100 / 94 to 6.3 / 6.0 | 1.0 to 1.35 | no |
+| graded 30, 16, 8 mm | 33 / 24, 17 / 12, 8.4 / 6.2 | 1.35 to 1.36 | no |
+| adapted, Target 1e-3, `k = 3` | 50 / 12.5 | 4.0 | yes |
+| adapted, Target 1e-4, `k = 3`, 8 cycles | 12.5 / 1.6 | 7.8 | yes |
+| adapted, Target 1e-4, `k = 2`, 9 cycles | 6.8 / 1.6 | 4.3 | yes |
+| adapted, Target 1e-4, `k = 3`, 12 cycles | 3.1 / 0.8 | 3.9 | yes |
+| `gf1` adapted, Target 1e-4, `k = 3`, 6 cycles (label term marks nothing) | 100 / 49 | 2.0 | yes: `dV′/dψ` on line 0, 8.6e-3 |
+| `control` adapted, the same | 86 / 46 | 1.9 | yes: `dV′/dψ` on line 4 (`ψ_N = 1`), 1.6e-2 |
+
+The least element does not separate them: the 1e-3 run's, 12.5 mm, is the
+uniform 12.5 mm mesh's, which does not stop at the cap. Nor does the label
+term: `gf1` and `control`, refined by Dörfler on η alone, stop there too.
+The contrast along the line does, 1.9 to 7.8 against at most 1.36. That is
+what separates these runs, not a measured cause.
+
+**Where F is continuous, and where it jumps a little** (`k = 3`, Target
+1e-4, 6 cycles, the label term's largest on each cycle): on `control` it is
+exactly zero on every cycle, and on `gf1` 1.7e-8 to 8.5e-9, so it marks
+nothing on either (`AdaptiveLabelLines` asserts both). On `jump` it reads
+1.6e-5 on the opening mesh and falls to 6.5e-6 as η refines, under the
+threshold at both targets, so it marks nothing there either; `jump` meets
+1e-5 on its label lines and 1.1e-5 inside against MB-1's uniform 6.25 mm run
+at 3,100 elements (Target 1e-3, 6 cycles, 65 s) and 5,484 (Target 1e-4,
+8 cycles, 95 s), on η's cycles alone.
+
+**What this does not cover.** An independent reference: the judge is the
+same loop on a finer mesh, backed only at the two midplane points by M-682's
+line. The label term's effectivity against the served slots is M-684's. The
+stop on the target and the one-shot marking (AS-2).
+
+### M-684
+
+**THE LABEL TERM AGAINST THE SERVED FIELD ON GF1-JUMP: ALONG THE LABEL
+LINES TRUE OVER e_K HAS ITS MEDIAN AT 0.22 TO 0.57. AN UPPER BOUND WHERE THE
+LABEL ERROR LEADS, WITHIN ONE ORDER, NOT A SHARP ONE.**
+
+**At the midplane label points** the field's error over the element holding
+each, against that element's term, is M-782's, on both half-discs. The
+largest term halves on every cycle on which every element above the
+threshold held it; where the largest after a cycle is an element under the
+threshold, which the term does not mark, it falls by less. The median
+diameter of the elements the term reads falls on every cycle. On the opening
+mesh at `k = 2` the field's error away from the labels is the larger one:
+MB-1's uniform `k = 2`, 100 mm run reads `B_midplane` 1.0e-2 and 1.6e-2 at
+`ψ_N` 0.5 and 0.75 against the 12-cycle run of M-683, and the label term,
+which reads only the jump, is under the true error there.
+
+**Along the label lines** (the driver's runs of M-683, `B` at the 33 served
+nodes within `|z| ≤ 1.5 m` against the 12-cycle run, `e_K` of the element
+holding each node, read from the `.nc`'s `element_label_estimate`):
+
+| run | ψ_N 0: true over e_K, least / median / largest | ψ_N 1: least / median / largest |
+|---|---|---|
+| `k = 3`, Target 1e-3, 6 cycles | 0.16 / 0.57 / 0.87 | 0.00 / 0.35 / 1.39 |
+| `k = 3`, Target 1e-4, 8 cycles | 0.00 / 0.28 / 0.53 | 0.01 / 0.22 / 0.60 |
+| `k = 2`, Target 1e-4, 9 cycles | 0.00 / 0.32 / 0.52 | 0.00 / 0.32 / 1.42 |
+
+Every ratio above 1 is at a node near a throat (`|z|` 0.9 to 1.5 m) where
+the term and the error are both under 2e-6 of the local field, against the
+term's largest of 5e-5 to 3.7e-4 on these runs: there the label term is not
+the error that leads. The judge carries its own error, half of these runs'
+or less at the outer midplane point by M-682's line (its element there is
+0.42 mm against 0.84 to 6.7 mm).
+
+**What this does not cover.** `dR/dV`, `V′` and `L`: the term estimates the
+field, and the profiles the band reads off the whole line are another
+quantity. `jump`, where the term never reaches its threshold (M-683). An
+independent judge: the 2 mm graded rung carries 3.5e-5 of its own at the
+outer midplane point (M-682), more than these ratios' errors.
+
+### M-685
+
+**THE LOOP STOPPING ON [accuracy] Target ON GF1-JUMP, k = 3: THE INTERIOR
+TERM `E_P` SITS ABOVE THE SERVED SLOTS INSIDE ON EVERY MESH MEASURED, η OVER
+THE WHOLE MESH'S FIELD SITS UP TO SIX TIMES BELOW THEM, AND EVERY RUN MEETS
+ITS TARGET IN EVERY SLOT. THE ONE-SHOT MARKING COSTS 1.05 TO 1.86 TIMES THE
+SOLVE OF THE LOOP WITHOUT IT, FOR NO ACCURACY.**
+
+`gf1-jump` through `meq` (`tools/adaptive-session/reference.py run --served`),
+PlasmaSize 0.1, `Strategy = "doerfler"`, `Theta = 0.6`, five served lines at
+`ψ_N` 0, 1/4, 1/2, 3/4, 1 and 33 nodes each, OMP 8. Errors are slots.py's
+worst slot on its own scale, against the loop at Target 2.5e-5 (31,792
+elements); "inside" is `ψ_N` 1/4 to 3/4. `E_P` is the root mean square of
+`η_K/‖B‖_K` over the elements wholly inside the plasma and cut by no label;
+`η/‖B‖` is η over the field's norm on the whole mesh, the coils' field in
+it.
+
+**The interior's share against the truth inside** (meshes from M-683's loop,
+the stop on η/‖B‖, and the stop on `E_P`; `E_P` read on the final mesh):
+
+| mesh | elements | η/‖B‖ | `E_P` | worst inside | `E_P` over it |
+|---|---|---|---|---|---|
+| uniform, 100 mm | 1,163 | 2.2e-3 | 8.5e-3 | 7.5e-3 (against M-683's 12 cycles) | 1.1 |
+| stop on η/‖B‖, Target 1e-3 | 1,541 | 1.9e-4 | 3.3e-3 | **1.2e-3** | 2.7 |
+| stop on η/‖B‖, Target 1e-4 | 6,021 | 3.1e-5 | 2.4e-4 | 6.4e-5 | 3.8 |
+| M-683, Target 1e-3, 6 cycles | 3,002 | 1.9e-5 | 1.8e-4 | 1.0e-5 | 18 |
+| M-683, Target 1e-4, 8 cycles | 10,759 | 2.4e-6 | 1.4e-5 | 2.3e-6 | 6.2 |
+| stop on `E_P`, Target 1e-3 | 2,318 | | 2.9e-4 | 2.5e-5 | 12 |
+| the same, SessionMargin 1/4 | 3,341 | | 1.8e-4 | 1.0e-5 | 18 |
+| stop on `E_P`, Target 1e-4 | 9,260 | | 4.4e-5 | 5.4e-6 | 8.1 |
+
+η/‖B‖ over the truth inside reads 0.16 to 1.9: the stop on it at Target
+1e-3 serves `dR/dV` on `ψ_N` 1/4 at 1.2e-3. The largest `η_K/‖B‖_K` over the
+same elements reads 2.9e-2 on the 1,541-element mesh and 1.6e-4 on the
+10,759, 24 to 70 times the truth.
+
+**The loop stopping on `E_P`**, with and without the one-shot marking
+(`--no-one-shot`); the solve's seconds are the adaptive loop's, the output
+after it about 37 s on every row:
+
+| Target | one-shot | cycles | elements | solve s | peak GB | ψ_N 0 | ψ_N 1 | inside |
+|---|---|---|---|---|---|---|---|---|
+| 1e-3 | on | 5 | 2,318 | 11.0 | 3.0 | 2.8e-4 | 2.1e-4 | 2.5e-5 |
+| 1e-3 | off | 5 | 2,192 | 10.5 | 3.0 | 2.7e-4 | 2.0e-4 | 5.9e-5 |
+| 1e-4 | on | 7 | 9,260 | 67.8 | 3.9 | 1.0e-5 | 1.9e-5 | 5.4e-6 |
+| 1e-4 | off | 8 | 8,602 | 45.8 | 3.8 | 9.9e-6 | 2.7e-5 | 5.1e-6 |
+| 5e-5 | on | 8 | 16,849 | 138.8 | 4.7 | 4.0e-6 | 8.0e-6 | 4.2e-6 |
+| 5e-5 | off | 9 | 14,986 | 74.5 | 4.5 | 7.5e-6 | 1.2e-5 | 2.0e-6 |
+| 2.5e-5 | on | 9 | 31,792 | 390.9 | 7.5 | (the judge) | | |
+
+The one-shot passes refine the label lines to the aim before the second
+solve (1,992 elements at 5e-5), and Dörfler on η then takes five or six
+cycles at the full size; without them the label lines and the interior
+refine together and the large solves come last. The label term falls from
+3.2e-3 to 2.6e-5 in one shot at 5e-5, against the 2.5e-5 aim.
+
+**The judge.** `AdaptiveTarget`'s, the loop at 5e-5 without the one-shot
+marking, sits within 1.2e-5 of the loop at 2.5e-5 and within 9.6e-6 of
+M-683's 12-cycle run (45,953 elements), which sit within 5.1e-6 of each
+other.
+
+**Against the independent 2 mm graded reference** (M-682), which carries
+3.5e-5 and 2.0e-5 of its own in the midplane field on `ψ_N` 1 and 0:
+
+| run | elements | ψ_N 0 | ψ_N 1 | inside |
+|---|---|---|---|---|
+| 1e-3, one-shot off | 2,192 | 2.5e-4 B_midplane | 1.8e-4 B_midplane | 5.9e-5 dR/dV |
+| 1e-3, one-shot on | 2,318 | 2.6e-4 B_midplane | 1.8e-4 B_midplane | 2.6e-5 B_midplane |
+| 1e-3, one-shot on, SessionMargin 1/4 | 3,341 | 1.0e-4 B_midplane | 8.5e-5 B_midplane | 1.1e-5 dR/dV |
+| 1e-4, one-shot off | 8,602 | 2.9e-5 dR/dV | 1.5e-5 dR/dV | 1.2e-5 dR/dV |
+| 1e-4, one-shot on | 9,260 | 2.7e-5 dR/dV | 1.9e-5 dR/dV | 1.2e-5 dR/dV |
+| 5e-5, one-shot off (the judge) | 14,986 | 2.3e-5 dR/dV | 1.9e-5 B_midplane | 1.1e-5 dR/dV |
+| 2.5e-5, one-shot on | 31,792 | 2.5e-5 dR/dV | 2.8e-5 B_midplane | 1.1e-5 dR/dV |
+| M-683, 12 cycles | 45,953 | 2.3e-5 dR/dV | 2.8e-5 B_midplane | 1.1e-5 dR/dV |
+
+Every run meets its Target against it. At the labels the tighter runs'
+2e-5 to 3e-5 is the reference's own, on M-682's line. Every adapted run
+from 1e-4 on reads the same 3.6e-6 to 8.3e-6 in `L_parallel` and `Z` on
+every line and 1.1e-5 to 1.2e-5 in dR/dV on `ψ_N` 1/2, where the 4 mm and
+8 mm rungs read under 1e-8 in `L_parallel` and `Z` and under 1.6e-6 in
+dR/dV inside: a gap between the two families that the
+adaptive refinement does not close, and not located. The graded rungs share
+their 12.5 mm interior and their box ends' mesh, so they do not arbitrate
+it.
+
+**What this does not cover.** Where that gap comes from. `k = 2`, and
+every case but `gf1-jump`: `E_P` is measured, not derived, to bound the
+slots inside. `LabelRate` off its default.
+
+### M-686
+
+**THE RESIDUAL ESTIMATOR READ THE SOLVED FIELDS' HOST COPIES UNDER A
+DEVICE: `--device debug` ABORTED IN `ResidualEstimator::compute()` AT THE
+FIRST ESTIMATE, AND `--device cuda` PRINTED THE HOST'S CYCLE TABLE. WITH
+`HostRead()` ON EACH FIELD FIRST, `debug` PRINTS IT TOO.**
+
+The CE-6 mhd box of `DeviceParity` (`examples/mirror-rotating.toml`, its
+`[source]` the mhd source on the limited tokamak's tables scaled by 0.1, a
+box, `AxialEdge` 1.5), PlasmaSize 0.1, `k = 2`, `[adaptivity]` Dörfler at
+0.6, three cycles, `[accuracy] Target` 1e-4; OMP 8, through `meq
+--mesh-ready` on a CUDA build (`install-cuda`, Release, sm_75).
+
+| arm | exit | cycles (elements: η, label) |
+|---|---|---|
+| host | 0 | 1163: 6.3240e-02, 2.8472e-02; 1536: 2.1458e-02, 1.4123e-02; 2390: 7.6086e-03, 7.0332e-03 |
+| `cuda` | 0 | the host's, every printed digit |
+| `debug`, before | 134, "An illegal memory access was made!" in `compute()`'s element loop | none |
+| `debug`, `HostRead()` first | 0, 16 min 25 s, 924 MB | the host's, every printed digit |
+
+**What this does not cover.** Whether `cuda`'s host copies were stale on
+any state: it matched to every printed digit, which says they were current
+here, not that they must be.
 ### M-690
 
 **THE BAND AT ITS 65 x 65 CAP ON EVERY ADAPTED MIRROR: THREE CAUSES, NONE THE
@@ -31959,7 +32441,8 @@ and slopes); the device route.
 **THE EDGE LINES' `dV'/dpsi` AFTER THE PLANE ENDS AND THE C^1 EDGE NODE: ON
 GF1-JUMP THE DENSITY TABLES' TAPER KNEES CARRY MOST OF WHAT IS LEFT; ON THE
 CIRCLE THE BAND CONVERGES SPECTRALLY ON SMOOTH DATA AND DOES NOT CONVERGE ON
-KINKED FLUX DATA.** Worktree `wt-points` at fe3a8d2, double.
+KINKED FLUX DATA.** Worktree `wt-points` at fe3a8d2, double. `dV'/dpsi` here is
+the map's own, off `X_psi-psi`, and not the equation's (M-826).
 
 **gf1-jump, a14, plane ends** (M-691's case at `Target = 1e-3`): psi 33 to
 65 moves line 0's `dV'/dpsi` by 6.38e-3 of itself; with the density tables'
@@ -32017,15 +32500,18 @@ limits gf1-jump once the taper is smooth; a smoother taper or elements in psi
 
 **THE INNER LABEL'S END SLOPES TIED (NOT-A-KNOT): MaNTA'S FIRST GF1 SOLVE
 REACHES ITS INPUTS ON 8, 16, 24 AND 32 CELLS. THE NULL WAS THE CONTENT ROWS'
-OWN, AT KNOT 0. DELIVERED CONTENTS AND L DO NOT CONVERGE CLEANLY UNDER h OR
-k, AND THE INNER LABEL'S L STAYS NEAR 1.8e-3 OF ITS SCALE WITH OR WITHOUT THE
-TIE, AND AT FIXED KNOTS THE FIRST INTERVAL'S DELIVERED CONTENT STOPS FALLING
-WITH h.** Worktree `wt-points`, branch `fix/band-cap-inner-label` (on c8ee2f5),
-double, OMP 8. Each run is `tools/manta-proxy/proxy.py`'s first Solve
-(`PROXY_WARM=0`): `tests/data/mirror-manta-gf1.toml` and MaNTA's 8-cell
-initial state (`manta-gf1-initial.dat`) at the new cells' nodes. MEQ is at
-`k = 3`, on a 25 x 25 band (`MirrorBandPsiNodes`, `MirrorBandSigmaNodes`),
-unless a row says otherwise.
+OWN, AT KNOT 0. AWAY FROM THE LABEL THE DELIVERED CONTENTS AND L HOLD AT A
+4e-4 FLOOR FROM 16 CELLS ON; THE INNER LABEL'S L STAYS NEAR 1.8e-3 OF ITS
+SCALE WITH OR WITHOUT THE TIE; AT FIXED KNOTS THE FIRST INTERVAL'S DELIVERED
+CONTENT STOPS FALLING WITH h AND FALLS WITH THE KNOTS.** Worktree
+`wt-points`, branch `fix/band-cap-inner-label` at 8a10fe9, double, OMP 8.
+Each run is `tools/manta-proxy/proxy.py`'s first Solve (`PROXY_WARM=0`):
+`tests/data/mirror-manta-gf1.toml` and MaNTA's 8-cell initial state
+(`manta-gf1-initial.dat`) at the new cells' nodes. MEQ is at `k = 3`. The
+band is the proxy's default, 65 x 65, or 25 x 25 (`MirrorBandPsiNodes`,
+`MirrorBandSigmaNodes`) where a table or row says so. The 8- and 16-cell
+first Solves on the 25 x 25 band deliver the same bits at 8a10fe9 as the
+runs quoted here.
 
 **The null, before the tie.** The rows `A` and their Schur complement `S = A
 - B J^-1 C` are dumped at every step of the 16-cell stall (86 steps, ending at
@@ -32044,7 +32530,7 @@ least singular vector at the last step (block 0 is N_D, block 1 is omega):
 
 At the first step the same direction is already least, at 4.6e-5 to 9.3e-3.
 In every scaling it is knot 0's (the inner label's), 2 to 4 decades below
-the next. `A` alone is as singular as `S`, so the null belongs to the rows
+the next. These dumps are on the 25 x 25 band. `A` alone is as singular as `S`, so the null belongs to the rows
 and does not come in through the field. At the stall the slopes have run
 away: N_D's s_0 is -1.04e20 m^-3 against s_1 = 1.8e19 and v_0 = 3.7e18;
 omega's s_0 is -2.9e8 against s_1 = -1.5e7 and v_0 = 1.0e7.
@@ -32053,12 +32539,14 @@ omega's s_0 is -2.9e8 against s_1 = -1.5e7 and v_0 = 1.0e7.
 slope row is the not-a-knot condition at knot 1, exact for a cubic, in
 place of `l_1`'s moment. The value rows stay, so each block's total is held.
 
-| cells | stages (lambda, Newton steps) | first Solve | peak |
-|---|---|---|---|
-| 8 | 1.0 refused, 0.5 in 11, 1.0 in 6 | 68.6 s | 1.5 GB |
-| 16 | 1.0 refused, 0.5 in 9, 1.0 in 6 | 59.2 s | 1.9 GB |
-| 24 | 1.0 refused, 0.5 in 10, 1.0 in 6 | 84.6 s | 2.3 GB |
-| 32 | 1.0 and 0.5 refused, 0.25 in 8, 0.75 in 5, 1.0 in 5 | 167.5 s | 2.9 GB |
+The stages are the same on both bands:
+
+| cells | stages (lambda, Newton steps) | first Solve, 65 x 65 | peak | first Solve, 25 x 25 | peak |
+|---|---|---|---|---|---|
+| 8 | 1.0 refused, 0.5 in 11, 1.0 in 6 | 111.4 s | 3.7 GB | 68.6 s | 1.5 GB |
+| 16 | 1.0 refused, 0.5 in 9, 1.0 in 6 | 103.1 s | 4.0 GB | 59.2 s | 1.9 GB |
+| 24 | 1.0 refused, 0.5 in 10, 1.0 in 6 | 131.4 s | 4.5 GB | 84.6 s | 2.3 GB |
+| 32 | 1.0 and 0.5 refused, 0.25 in 8, 0.75 in 5, 1.0 in 5 | 219.2 s | 5.3 GB | 167.5 s | 2.9 GB |
 
 Without the tie, 8 and 16 cells stop at lambda 0.109 and 0.234375 (M-604;
 16 cells: 318 s to the refusal). Every refused stage is the continuation's
@@ -32079,34 +32567,45 @@ pass on the default band (113 s at 3.6 GB, 107 s at 4.0 GB).
 8-cell cubic itself. Each miss is the largest `|delivered - requested|` over
 the lines, relative to the request's largest:
 
-| run | N_D, worst (x) | N_D, x >= 0.1 | L, worst (x) | L, x >= 0.1 |
-|---|---|---|---|---|
-| 8 cells | 6.67e-2 (0) | 3.26e-3 | 2.31e-3 (0.005) | 1.47e-3 |
-| 16 cells | 2.79e-2 (0) | 4.00e-4 | 1.87e-3 (0.002) | 3.17e-4 |
-| 24 cells | 1.34e-3 (0.013) | 4.73e-4 | 1.65e-3 (0) | 5.43e-4 |
-| 32 cells | 8.32e-3 (0) | 1.02e-3 | 1.91e-3 (0) | 1.15e-3 |
-| 16 cells, `k = 2` | 8.40e-3 (0) | 2.57e-3 | 2.73e-3 (0.373) | 2.73e-3 |
-| 16 cells, `k = 4` | 2.24e-2 (0) | 6.66e-4 | 8.55e-4 (0.002) | 4.62e-4 |
-| 16 cells, 49 x 49 band | 2.79e-2 (0) | 3.71e-4 | 1.87e-3 (0.002) | 3.56e-4 |
-| 24 cells, untied | 3.86e-3 (0) | 3.48e-4 | 1.89e-3 (0) | 4.13e-4 |
+| run | band | N_D, worst (x) | N_D, x >= 0.1 | L, worst (x) | L, x >= 0.1 |
+|---|---|---|---|---|---|
+| 8 cells | 65 x 65 | 6.67e-2 (0) | 2.68e-3 | 2.29e-3 (0.005) | 6.64e-4 |
+| 16 cells | 65 x 65 | 2.79e-2 (0) | 4.11e-4 | 1.87e-3 (0.002) | 3.35e-4 |
+| 24 cells | 65 x 65 | 1.32e-3 (0.013) | 4.42e-4 | 1.65e-3 (0) | 5.21e-4 |
+| 32 cells | 65 x 65 | 8.29e-3 (0) | 4.21e-4 | 1.90e-3 (0) | 4.72e-4 |
+| 8 cells | 25 x 25 | 6.67e-2 (0) | 3.26e-3 | 2.31e-3 (0.005) | 1.47e-3 |
+| 16 cells | 25 x 25 | 2.79e-2 (0) | 4.00e-4 | 1.87e-3 (0.002) | 3.17e-4 |
+| 24 cells | 25 x 25 | 1.34e-3 (0.013) | 4.73e-4 | 1.65e-3 (0) | 5.43e-4 |
+| 32 cells | 25 x 25 | 8.32e-3 (0) | 1.02e-3 | 1.91e-3 (0) | 1.15e-3 |
+| 16 cells, `k = 2` | 25 x 25 | 8.40e-3 (0) | 2.57e-3 | 2.73e-3 (0.373) | 2.73e-3 |
+| 16 cells, `k = 4` | 25 x 25 | 2.24e-2 (0) | 6.66e-4 | 8.55e-4 (0.002) | 4.62e-4 |
+| 16 cells | 49 x 49 | 2.79e-2 (0) | 3.71e-4 | 1.87e-3 (0.002) | 3.56e-4 |
+| 24 cells, untied | 25 x 25 | 3.86e-3 (0) | 3.48e-4 | 1.89e-3 (0) | 4.13e-4 |
 
 These are reds against the acceptance ("delivered V'<n_s> and L converging
 under h and k"):
-- Away from the label, the misses fall from 8 to 16 cells and then grow.
-  At 32 cells N_D and L both miss by about 1e-3 at x 0.34 to 0.35.
-- The inner label's N_D falls with h but changes sign from 16 to 32 cells.
+- Away from the label, on the default band, the misses fall from 8 to 16
+  cells and then hold: N_D at 4.1e-4 to 4.4e-4, L at 3.4e-4 to 5.2e-4.
+- The inner label's N_D falls with h but changes sign from 24 to 32 cells
+  (+3.9e-4, then -8.3e-3).
 - L at the inner label holds at 1.6e-3 to 1.9e-3 for every cell count, tied
   or not.
-- Under MEQ's `k` neither quantity falls monotonically.
+- Under MEQ's `k` at 16 cells (25 x 25) neither quantity falls
+  monotonically.
 
-The 49 x 49 band moves nothing, so the band's resolution is not the floor.
-The 24-cell pair is one change apart: the tie cuts the inner label's N_D
-tenfold at its first line and raises the bulk misses by about 35%, and the
-stages and step counts are identical.
+The band moves the delivered contents. Against the default band, the
+25 x 25 band's N_D differs by up to 9.6e-4, 2.9e-4 and 8.5e-4 of the
+request's largest at 8, 16 and 32 cells, at x 0.27 to 0.34; its 32-cell
+misses of 1.0e-3 and 1.15e-3 away from the label are 4.2e-4 and 4.7e-4 on
+the default band. At 16 cells the 49 x 49 band's N_D is 1.3e-4 from the
+25 x 25 band's and 1.6e-4 from the default band's, so the three bands do
+not order by node count there. The 24-cell pair is one change apart, on
+the 25 x 25 band: the tie cuts the inner label's N_D tenfold at its first
+line and raises the bulk misses by about 35%, and the stages and step
+counts are identical.
 
 **The tie's cost at fixed knots** (`RunSession`'s
-`mirror/theDeliveredContentsConvergeToTheContentsAskedFor`, red with the
-tie). The case asks for a content that the untied Hermite space holds. The
+`mirror/theDeliveredContentsConvergeToTheContentsAskedFor`). The case asks for a content that the untied Hermite space holds. The
 largest gap on the lines inside the first knot interval (`0 < psi_N < h_0`),
 against those beyond it, at 17 knots:
 
@@ -32122,7 +32621,10 @@ The untied columns come from an earlier full-suite log on another branch
 tied gaps fall with `h` and with `k`. Inside it they stay near 7e-4 under `h`
 and fall with the knots: the line at `psi_N` 0.0528 reads 7.0e-3, 7.0e-4 and
 2.3e-5 at 9, 17 and 33 knots (at 33 knots it lies in the second interval).
-The case asserts that the inside lines fall with `h`, so the tie turns it red.
+The case reads the lines in the first interval of 17 knots with the knots,
+and those beyond it with `h` and `k`, and passes (300 s, 4.1 GB). Beyond it
+the 33-knot run reads 2.6e-4 against 17 knots' 2.3e-4 at `PlasmaSize` 0.1;
+the case does not read that gap with the knots.
 
 **The response.** `Run::applyResponse()`'s content inputs first moved the
 tied rows by MaNTA's moment direction. That put `G' dp` 1.7e-6 to 4.4e-6 off
@@ -32134,8 +32636,10 @@ What this does not cover:
 - an untied run of `theDeliveredContentsConvergeToTheContentsAskedFor` on
   this branch;
 - what sets the delivered floor away from the label, and the L floor at it:
-  the field's mesh (`PlasmaSize` fixed), the fit of `W`, and the request's
-  own kinks at the 8-cell faces were not separated;
+  the field's mesh (`PlasmaSize` fixed), the fit of `W`, the band, and the
+  request's own kinks at the 8-cell faces were not separated;
+- the untied 24-cell control on the default band, and `k = 2` and `k = 4`
+  at 16 cells on it;
 - the untied solve at 32 cells, and on the default band below 24 cells;
 - a tie at the outer label, or a Galerkin-projected tie (`C^T r`) in place
   of a replaced row;
@@ -32298,3 +32802,2846 @@ element or σ before p on the first tie; the interface rows' alternatives
 (the equation on the left line); the shipped meshes at `PlasmaSize` 0.02;
 `k` other than as shipped; timings at a quiet load; the device route (the
 elements' solver is host-only).
+
+### M-700
+
+**UNDER A 0.1 m RELOCATION CAP, A COLD DIVERTED SOLVE ON THE CUT RULE
+CHOOSES ITS BRANCH ON THE X-POINT ELEMENT ALONE AND REACHES A, freegs4e's,
+IN 18 STEPS WITH NO CRAWL; THE PATCH THEN CONVERGES FROM IT IN ONE, AND ONE
+REFINEMENT WARM FROM THAT IN FIVE. THE CAP'S LENGTH CHOOSES THE BRANCH
+(M-702).** `CutBorderJacobian`, double, OMP 8, branch
+`feature/ce5-driver-no-sweeps`. `GradShafranovSolver::solveChoosingBranch()`
+solves first with the X-point's patch off (`xPointPatchRings = 0`, no
+anchor, no located Hessian: the X-point element split alone, on its own
+`ψ_h`), then restores the configured patch and solves warm from that state,
+`ψ_b` and the scale. One bordered Newton in each stage, no inner loop, no
+freeze. From freegs4e's guess, `ψ_b` from zero, the X-point seeded 0.05 m
+off in R and Z and held within 0.1 m of the seed (`setXPointRelocationCap`),
+the shipped mesh (2642 elements, `k = 2`):
+
+| case | branch stage | the answer | `ψ_ax` | wall, peak |
+|---|---|---|---|---|
+| `theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit` | 18 steps, crawl 0 | 1 step, crawl 0; field 8.73e-12 | 8.266114e-02, X ( 1.093109, −0.603531 ) | 9.4 s, 0.69 GB |
+| `theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`, 2642 | 18, crawl 0 | 1 | 8.266113582e-02 | |
+| the same, 10701 warm from 2642 | — | 5 steps, crawl 0 | 8.257518741e-02 | 13.2 s, 0.87 GB |
+| `theDivertedMachineAtJZeroSolvesOnTheCutRule`, pedestal 0 to 0.05 | 18 (its `j ≥ 1` start) | 1, 6, 6, 6, 6, 8, crawl 0 | 8.266113582e-02 … 8.451981804e-02 | 45 s, 0.69 GB |
+
+Without the branch stage the same cold solve ends at the relocation cap at
+step 11, the field residual parked at 6.17e-03 (M-455's, reproduced on this
+branch before the stage was wired in). The pedestal stages reproduce
+M-807's 2642 column to every printed digit (0.02: 8.303787555e-02,
+3.348839305e-02, 0.998117), and the sweep's Newton orders read 1.98 in the
+field, 2.10 in `ψ_b` and 2.03 in the current. The refined level's `ψ_ax` is
+1.7e-04 relative from freegs4e's 8.271751e-02, which the old 1e-3 bound
+passed and a 1e-4 reading would not; the case now asserts the nearest root
+on both levels, within half the smaller gap to B (8.486740e-02) and C
+(8.052104e-02) at 2642, 1.07e-03. 8.257518741e-02 against M-449's A of
+8.257562e-02 on 43026 is A.
+
+Not covered: any cap but 0.1 m here (M-702 measures the driver's); the
+driver's own level ladder (a `[mesh]` refined by the driver is solved cold on
+the refined mesh, its branch stage there and not on the shipped mesh);
+`k = 3`; a Device (the patch is refused under one,
+CE-6); a machine whose X-point element is not the one the patch is built
+round (every diverted fixture here is machine A).
+
+
+### M-701
+
+**`XPointBorder` ON THE LIVE SUPPORT: THE BRANCH STAGE'S FIELD BLOCK READS
+2.03, NO CRAWL, AND BOTH POLICIES REPRODUCE THEIR ROUTES TO THE BIT; THE
+BORDERED PICARD PRE-STAGE REACHES B WHERE THE NEWTON REACHES A, AND XP-2'S
+OUTER LOOP STOPS AFTER ITS BOOTSTRAP.** Double, OMP 8, 189 s, 0.87 GB, the
+cut rule, relocation cap 0.1 m, seeded at ( 1.143, −0.554 ). Each run
+through `solveChoosingBranch()`; PARDISO's reproducible trace on (M-620).
+
+| route | branch-stage steps (Picard) | `ψ_ax` | `ψ_b` | X |
+|---|---|---|---|---|
+| the bordered Newton | 17 (0) | 8.26611358e-02 | 3.23798237e-02 | ( 1.093109, −0.603531 ) |
+| `NewtonPolicy` | 17 (0) | 8.26611358153322706e-02, bitwise the plain loop's, both histories | | |
+| `Globalisation::BorderedPicardThenNewton` | 21 (15), reached its tolerance | 8.48674019e-02 | 3.23101582e-02 | ( 1.110441, −0.596051 ) |
+| `BorderedPicardThenNewtonPolicy( borderedPicardTolerance() )` | 21 (15) | the globalisation's, both histories and the printed row equal | | |
+
+The branch stage's field residual: 1.47e-01, 1.44e-01, 9.24e-02, 7.38e-02,
+2.91e-02, 2.51e-02, 7.04e-03, 8.89e-03, 5.40e-03, 2.72e-03, 1.64e-04,
+1.06e-04, 8.24e-05, 6.62e-05, 1.29e-05, 2.55e-07, 2.41e-11, 1.3e-16; the
+field block's tail order 2.029 and the merit's 2.364 (the assertion is
+between 1.5 and 3.5 and no crawl, `theXPointBorderClosesOnTheSaddle`, green).
+The merit weight at 0.25, 0.5, 2 and 4 gives 17 steps and the same
+`ψ_ax` and X to every printed digit. The Picard route lands on M-806's B
+(8.486740190e-02 on 2642), so
+`theBorderedPicardReachesTheSameEquilibriumAsTheBorderedNewton` is red by
+2.2e-03 in `ψ_ax` against a bound of 8.3e-11. On main, whose fixture
+freezes the support, the case is not among `CLAUDE.md`'s reds; which of the
+15 Picard steps takes the iterate towards B is not measured. XP-2's outer loop (`runOuterLoop`, the cut rule, the
+support live, `ψ_b` pinned per outer iterate at the located saddle) converges
+its bootstrap at the seed in 16 steps, tail order 1.51, and its first
+re-pinned solve fails (the helper swallows the exception), so
+`theBorderAndTheOuterLoopReachTheSameEquilibrium` is red with nothing to
+compare.
+
+Not covered: why the first re-pinned XP-2 solve fails (not printed); the
+Picard route's basin on a refined mesh; the policies off this fixture.
+
+
+### M-702
+
+**THE RELOCATION CAP'S LENGTH CHOOSES WHICH EQUILIBRIUM THE COLD BRANCH STAGE
+REACHES: 0.08 m GIVES B, 0.1 m GIVES A, 0.11 AND 0.12 m STOP AT THE CAP AND
+THE RETRY RUNG REACHES B, AND NO CAP WALKS THE NULL TO THE OTHER ONE, 1.26 m
+AWAY.** The driver, `meq examples/diverted-tokamak-xpoint.toml` (2642
+elements, `k = 2`, XP-3 on the cut rule, fixed `τ`), the cold attempt
+through `solveChoosingBranch()` with the cap set for it alone, double, OMP 8,
+branch `feature/ce5-driver-no-sweeps`; one change per row, the cap:
+
+| cap | branch stage | the answer | `ψ_ax` | X, distance from the seed |
+|---|---|---|---|---|
+| none | 15 steps | 1 step, then the run aborts in `elementMaterials()` on a non-finite quadrature weight | 1.582932e-01, axis ( 2.2586, 0.1610 ) | ( 1.486812, 0.654785 ), 1.257 m |
+| 0.08 m | 15 | 1 | 8.486740e-02 (B) | ( 1.110441, −0.596051 ), 0.053 m |
+| 0.10 m | 18 | 0 | 8.266114e-02 (A) | ( 1.093109, −0.603531 ), 0.070 m |
+| 0.11 m | stops at the cap | the retry rung (bordered Picard, capped): 21 | 8.486740e-02 (B) | 0.053 m |
+| 0.12 m (0.05 of Γ's radius, the retry's rule) | stops at the cap, a trial 0.120019 m out | the retry: 21 steps, 15 flips | 8.486740e-02 (B) | 0.053 m |
+
+The first Newton direction is the same in the driver and in
+`CutBorderJacobian`'s fixture to every printed digit (`|y|` 6.946e+01,
+`δψ_ax` −1.928e-03, `δψ_b` 4.879e-02, `MEQ_PROBE_STEP`); the line search then
+accepts 1/32 of it under the 0.1 m cap (`ψ_b` 1.525e-03) and 1/16 under
+0.12 m (3.050e-03), and the paths separate from there. Under 0.12 m the
+branch stage's `ψ_ax` falls to 4.4e-02 by step 5 before the cap stops it. So
+the branch stage alone does not select A: M-700's green cases rest on the
+0.1 m cap, a branch control (M-247).
+
+Not covered: caps between the rows; another seed; `k = 3`; why the uncapped
+answer's quadrature weights are non-finite.
+
+
+### M-704
+
+**ON THE X-POINT'S PATCH THE CUT RULE'S POINTS CARRY SIGNED WEIGHTS, AND AN
+OUTSIDE PIECE'S SUM IS NEGATIVE, SO THE DRIVER'S REGION RECORD ABORTED EVERY
+CONVERGED XP-3 RUN ON THE CUT RULE.** `meq examples/diverted-tokamak-xpoint.toml`
+(2642 elements, `k = 2`), double, branch `feature/ce5-driver-no-sweeps`,
+after the solve, in `GradShafranovSolver::elementMaterials()`. Every point
+weight that is negative, at the converged state: elements 736, 799, 1235
+(the X-point element, 13116 inside points and 13452 outside), 1296, 1360 and
+1374, the weights −3.9e-07 to −9.9e-05; the elements other than 1235 carry
+no inside points. `ElementMaterials::addElement()` refused any negative
+point weight and the exception left `main()` uncaught (exit 134, signal 6),
+on B and on the uncapped answer alike. Allowing signed point weights and
+refusing a negative per-material sum still refuses one element, material
+0's weights summing to −2.3e-05. Classifying the patch's elements point by
+point on the source rule, as an uncut element is, the run exits 0: 2055
+vacuum, 368 plasma, 104 coil, 115 plasma-boundary elements, no faults.
+
+Not covered: what the patch's plasma fraction would read on its own rule
+(the record now holds the pointwise fraction there); whether any other
+consumer of `cutRuleAt()` sums the patch's weights as an area.
+
+
+### M-703
+
+**CE-5'S EXAMPLES TABLE: EVERY ROW WITHOUT AN X-POINT IS MAIN'S, AND THE
+DIVERTED ROWS ARE RED. SEVEN ROWS EXIT WORSE THAN ON MAIN, SIX MOVE TO
+ANOTHER EQUILIBRIUM, AND TWO THAT FAIL ON MAIN NOW CONVERGE.** Every
+shipped `examples/*.toml` through `meq-run`, main (`builds/double`,
+6044b2a, the sweeps and the freeze) against branch
+`feature/ce5-driver-no-sweeps` at 188e1bc (the support live, the cut rule
+by default beside a confined normalised source, the cold attempt through
+`solveChoosingBranch()` under the retry rung's cap, a fixed `τ` beside the
+cut rule and XP-3), one run each, double, OMP 8, nice 19, load 2 to 7.
+Main's steps are summed over its sweeps; the branch's are the answer's,
+`b+a` where the branch stage ran (its steps, then the answer's), "retry"
+where the first attempt failed and the bordered Picard rung converged.
+Flips and holds are §2.5's decision counts (holds were zero on every row).
+
+Unchanged to every printed digit, both exit 0: coils-rectangle,
+fixed-a/d/e/f/g/h/i/j/k/l, flux-surfaces, free-boundary-halfdisc,
+limiter-halfdisc, manufactured-driver, mhd-rectangle, miller-adaptive,
+miller-curved, mirror-three-species (`ψ_inner` 6.584062e-02, 3 steps),
+q-driven, rotating-normalised, rotating-rectangle, soloviev-nstx;
+manufactured and mirror-rotating exit 1 on both (the same refusal). Branch
+walls are 0.8 to 1.0 of main's on these.
+
+| example | main `ψ_ax`, `ψ_b`, steps, exit, wall | branch `ψ_ax`, `ψ_b`, steps, flips, crawl, exit, wall | reading |
+|---|---|---|---|
+| limited-tokamak | 9.483209e-02, 2.782311e-02, 10, 0, 21.1 s | 9.483233e-02, 2.782326e-02, 10, 8, 0, 0, 4.9 s | 2.5e-06 relative: the cut rule against the fixed |
+| limited-tokamak-filament | 9.309100e-02, 2.622482e-02, 17 (4 sweeps), 0, 2.3 s | 9.309088e-02, 2.622478e-02, 31, 24, 0, 0, 20.6 s | 1.3e-06 relative; 9× the wall |
+| limited-tokamak-filament-curve | 9.273847e-02, 2.606985e-02, 15 (3), 0, 2.1 s | refused: elements 6 and 255 cut into more than one arc where the Newton stopped, exit 2, 23.1 s | **worse** |
+| diverted-tokamak (limiter point at the X-point) | 8.266089e-02, 3.237971e-02, 12 (3), 0, 1.3 s | 8.486310e-02, 3.229763e-02, 24, 22, 0, 0, 10.9 s | **moved to B** (M-239 predicted it) |
+| diverted-tokamak-xpoint | 8.266089e-02, 3.237971e-02, 19 (3), 0, 1.7 s | 8.486740e-02, 3.231016e-02, 21 retry, 15, 0, 0, 10.6 s | **moved to B**; the branch stage stops at the 0.12 m cap (M-702) |
+| diverted-tokamak-generated | 8.266115e-02, 3.237979e-02, 19 (3), 0, 3.7 s | 8.486705e-02, 3.231032e-02, 21 retry, 15, 0, 0, 10.1 s | **moved to B** |
+| machine-a-testtokamak | 8.068041e-02, 3.137621e-02, 15 (3), 0, 1.5 s | 8.484914e-02, 3.228483e-02, 229 retry, 40, **170**, 0, 196 s | **moved, and crawled**; the branch stage refused 14 multi-arc elements |
+| machine-a-testtokamak-shaped | 8.073564e-02, 3.140365e-02, 15 (3), 0, 1.5 s | 8.484510e-02, 3.228737e-02, 229 retry, 40, **169**, 0, 212 s | **moved, and crawled** |
+| machine-b-ffprime, -shaped | exit 2 at 27 and 29 s | exit 2: the branch stage and the retry both stop at the cap, 21 and 20 s | both fail |
+| machine-c-mast | 5.896471e-02, −2.356704e-02, 28 (4), 0, 3.2 s | exit 2: the branch stage and the retry stop at the cap, 13 s | **worse** |
+| machine-c-mast-shaped | exit 2, 41 s | 9.019574e-02, 9.250143e-03, 14 retry, 9, 1, 0, 9.4 s | converges where main fails; unchecked |
+| machine-d-tcv | exit 2, 104 s | exit 2, the cap, 49 s | both fail |
+| machine-d-tcv-shaped | 2.250492e-02, 4.038132e-03, 214 (3), 0, crawl 45, 46 s | exit 2: the cap (0.1227 m against 0.1225), 17 s | **worse** |
+| machine-e-diamagnetic | 8.369145e-02, 3.789356e-02, 18 (3), 0, 1.4 s | exit 2: the cap (0.1201 against 0.12), 6.6 s | **worse** |
+| machine-e-diamagnetic-shaped | 8.369947e-02, 3.790132e-02, 17 (3), 0, 21.7 s | exit 2: the cap, 6.7 s | **worse** |
+| machine-f-diiid | 3.759850e-01, 7.081392e-02, 11 (3), 0, 1.9 s | 3.759846e-01, 7.081350e-02, 12 retry, 8, 0, 0, 15.4 s | 1.1e-06 relative; the first attempt failed |
+| machine-f-diiid-filament | 3.758649e-01, 7.076249e-02, 11 (3), 0, 1.2 s | 3.758659e-01, 7.076326e-02, 12 retry, 7, 0, 0, 8.2 s | 2.7e-06 relative |
+| machine-f-diiid-shaped | 3.758923e-01, 7.078936e-02, 11 (3), 0, 2.3 s | 3.758918e-01, 7.078890e-02, 12 retry, 8, 0, 0, 15.3 s | 1.3e-06 relative |
+| machine-f-diiid-inverse | 3.759850e-01, 7.081392e-02, 10 (3), 0, 2.9 s | 3.759844e-01, 7.081336e-02, 7+1, 1, –, **4**, 6.4 s | **worse**: largest target residual 8.8e-07, "targets not met" |
+| machine-g-mastu | 8.804161e-02, 2.249531e-03, 19 (4), 0, 3.7 s | 8.395715e-02, 5.954331e-04, 21 retry, 16, 0, 0, 29.8 s | **moved**, 4.6% in `ψ_ax` |
+| machine-g-mastu-shaped | exit 2, 91 s | 9.353423e-02, 9.261541e-03, 11+1, 1, 0, 0, 8.6 s | converges where main fails; unchecked |
+| mastu-nke | 9.162569e-02, 2.864065e-02, 12 (4), 0, 13.7 s | exit 2: `CutRule` R3 stops 864 children at depth 24, a double root of `ψ_h − ψ_b` along an arc, in both attempts, 32 s | **worse** |
+
+So no row exits worse is red seven times (limited-tokamak-filament-curve,
+machine-c-mast, machine-d-tcv-shaped, machine-e-diamagnetic and -shaped,
+machine-f-diiid-inverse, mastu-nke), six rows move (the three diverted
+files and machine A's two to B; machine G by 4.6%), and machine A's crawl
+170 steps. Every cap failure is a trial a few tenths of a millimetre past
+0.05 of Γ's radius from the seed. The rows without an X-point reproduce
+main within 2.7e-06 relative and change no exit code but the
+filament-curve's.
+
+Not covered: the moved rows against `freegs4e` beyond machine A (M-705);
+the two rows that now converge, against anything; a cap other than 0.05 of
+Γ's radius on the machines; repeat timings (one run each).
+
+
+### M-705
+
+**freegs4e, FORWARD, SEEDED FROM ITS OWN ANSWER, HOLDS A (8.27175e-02) AND
+E, AND DOES NOT CONVERGE ON C, D OR G; COLD IT REACHES A THIRD EQUILIBRIUM OF
+MACHINE A, 1.044e-01. SO THE ROWS CE-5 MOVES TO B ARE NOT freegs4e's
+ANSWER, AND MACHINE G's MOVE IS UNCHECKED.** `../../freegs4e` at
+939a499 (`fix/hagenow-on-boundary`, which contains `origin/main` 5b6cf06;
+fetched 2026-12-12, nothing newer), through
+`tools/freegs4e-benchmark/forward.py` in the benchmark venv: the
+reference's coil currents frozen, `I_p` prescribed, no constraint — MEQ's
+forward mode — on its 129² grid.
+
+| reference | seeded: status, iterations, `ψ_ax` | relative to the inverse reference | cold: status, iterations, `ψ_ax` |
+|---|---|---|---|
+| A_testtokamak_classic | converged, 4, 8.2717509219e-02 | 6.3e-08 | converged, 87, 1.0441063572e-01 |
+| A_testtokamak_classic_shaped | converged, 4, 8.2716844508e-02 | 6.4e-08 | converged, 87, 1.0440176657e-01 |
+| C_mast_spherical | iteration cap 401, −2.149e-01 | 4.7 | not run |
+| C_mast_spherical_shaped | cap 401, 4.403e-02 | 0.51 | not run |
+| D_tcv_conventional | cap 401, 6.903e-03 | 0.69 | not run |
+| D_tcv_conventional_shaped | cap 401, −6.203e-03 | 1.28 | not run |
+| E_testtokamak_diamagnetic | converged, 16, 8.3765613848e-02 | 9.2e-08 | not run |
+| E_testtokamak_diamagnetic_shaped | converged, 4, 8.3767813710e-02 | 8.4e-08 | not run |
+| G_mastu_simple | cap 401, 1.266e-01 | 0.51 | not run |
+
+Machine A is the three diverted files' and machine-a-testtokamak's
+machine. Main reports 8.266e-02 (the diverted files) and 8.068e-02 (machine
+A's own file, another mesh and guess), CE-5's branch 8.487e-02 and
+8.485e-02 (M-703): freegs4e forward holds A where it is seeded and finds
+neither B nor its own A cold. The moved rows are therefore not checked
+into acceptance; they block CE-5. Machine G's move (8.804e-02 to 8.396e-02)
+and the two rows that newly converge (C shaped, G shaped) are where
+freegs4e's forward solve does not converge and NICE is the check (EDGE-NEWTON-
+PLAN.md §9); NICE was not run. The cold-forward runs past A were stopped.
+
+Not covered: B as a fixed point of freegs4e (seeding it from MEQ's B);
+NICE on any row; the grid's own error (one grid).
+
+
+### M-706
+
+**A COLD SOLVE CONTINUED IN THE PLASMA CURRENT FROM 1/8 OF IT, THE COIL
+CURRENTS HELD, REACHES NONE OF THE REQUESTED EQUILIBRIA ON THE FOUR MACHINES
+TRIED: THE SMALL-CURRENT EQUILIBRIUM OF A FREE BOUNDARY SITS AT A SADDLE OF
+THE VACUUM FIELD, AND ON THESE MACHINES THAT SADDLE IS NOT WHERE THE
+REQUESTED PLASMA IS.** The driver, branch `feature/ce5-driver-no-sweeps`,
+double, OMP 8, the shipped meshes at `k = 2`, the cut rule with XP-3 where the
+file has `[boundary.xpoint]`; `GradShafranovSolver::solveContinuingInCurrent()`
+on its derived schedule (start 1/8, growth 2, six cuts), its first stage from
+the file's guess with the profile scale started at 1/8 of the file's, each
+later stage warm from the last, no relocation cap. One change against the
+CE-5 driver (M-703's branch column): the cold path.
+
+| file | stages (fraction: Newton steps) | where it ends | main | CE-5's cold path |
+|---|---|---|---|---|
+| `diverted-tokamak-xpoint` | 1/8: 10, 1/4: 5, 1/2: 6, 1: failed in 5 | the X-point on the symmetry axis at every converged stage, ( −0.000558, 0.689842 ), ( 0.000176, 0.639323 ), ( −0.003507, 0.469106 ), `ψ_b` 2.5e-07 to 6.4e-07, `ψ_ax` 8.351e-02, 9.131e-02, 1.052e-01; at 1 a trial's X-point left the mesh at ( −0.045, 0.278 ); stopped there by hand | 8.266089e-02 (A) | 8.486740e-02 (B) |
+| `diverted-tokamak` (the limiter point) | 1/8: 5, 1/4: 5, 1/2: 5, 1: 9 | exit 0 at `ψ_ax` 1.410788e-01, `ψ_b` 3.212941e-02; no interior extremum, the located axis ( 1.0150, −1.1054 ) inside coil P1L ( 1.00, −1.10 ), 26 elements carrying plasma current inside a conductor | 8.266089e-02 | 8.486310e-02 |
+| `limited-tokamak` | 1/8: 8, 1/4: 4, 1/2: 4, 1: 5 | exit 1 at `ψ_ax` 1.571547e-02, `ψ_b` −7.695581e-02 | 9.483209e-02, `ψ_b` 2.782311e-02 | 9.483233e-02 |
+| `machine-a-testtokamak` | 1/8, 1/16, 1/32, 1/64 each failed (a trial's X-point left the mesh at Z 1.77 to 2.07), 1/128 failed crawling with 27 elements cut into more than one arc, 1/256: 15 | X ( 0.079037, 2.274138 ), `ψ_ax` −1.271e-01; stopped there by hand | 8.068041e-02 | 8.484914e-02 |
+
+WHY, from the vacuum field: `Δ*` has no zeroth-order term, so a vacuum field
+has no interior extremum and no O-point anywhere; the net force on a current
+`I` is `I` times the vacuum field at it plus a hoop force of order `I²`, so as
+`I → 0` an equilibrium's current must sit at a null of the vacuum field, and
+every such null is a saddle. The nulls, coils as filaments at their centres,
+free space (a check of the geometry, not MEQ's field):
+
+| file | vacuum saddles |
+|---|---|
+| machine A (`diverted-tokamak*`, `machine-a-testtokamak`) | one: ( 2.001, 0.091 ) |
+| `limited-tokamak` | three: ( 0.626, ±1.093 ), ( 2.224, 0 ) |
+| `machine-c-mast` | six |
+| `machine-f-diiid` | seven |
+| `machine-g-mastu` | twelve |
+| `mastu-nke` | thirteen |
+
+On machine A a 1/8 current on a disc of radius 0.05 m at that saddle has its
+own saddles at ( 1.709, 0.074 ) and ( 2.410, 0.164 ), the outer one, which
+bounds it, beyond Γ's 2.4 m: the small-current plasma is on the outboard
+midplane, bounded across the midplane, 0.6 m from the requested plasma and its
+lower X-point at ( 1.09, −0.60 ). A continuation that starts there has to move
+the plasma and change which saddle bounds it on the way, which XP-3, following
+one saddle, does not do (EDGE-NEWTON-PLAN.md section 1.7). Where there are
+several saddles, as on every machine but A, there is one small-current
+equilibrium per saddle, so the start is not unique.
+
+The mechanism itself, on a fixed boundary with one equilibrium
+(`PlasmaEdgeConvergence`, `aContinuationInTheCurrentReachesTheDirectSolvesAnswer`,
+the carried MovingPlasmaEdge, `k = 2`, `n = 16`): the derived schedule's four
+stages take 5, 4, 5, 5 Newton steps and start 1/4 with growth 1.5 takes 5, 4,
+5, 5, 4, and both reach the direct solve's scale 1.000210984682 and `ψ_ax`
+5.802040942706e-02 to every printed digit; two Newton steps a stage cut the
+first stage twice and fail naming the cuts.
+
+Not covered: a start at the vacuum saddle (not built); a first stage started
+from `ψ_vac + λ( ψ_guess − ψ_vac )`; the other machines' rows; `k = 3`;
+whether any continuation from a small current reaches A, B or C on machine A.
+
+
+### M-707
+
+**XP-2'S OUTER LOOP ON THE LIVE SUPPORT STOPPED BECAUSE ITS FIRST PIN WAS THE
+UPPER NULL; FOLLOWING THE SADDLE FROM THE SEED IT CONVERGES IN FOUR SWEEPS, TO
+AN EQUILIBRIUM THAT IS NONE OF A, B AND C.** `XPointBorder`,
+`theBorderAndTheOuterLoopReachTheSameEquilibrium`, double, OMP 8, branch
+`feature/ce5-driver-no-sweeps`, the cut rule, the support live, `ψ_b` pinned
+per outer iterate at the located saddle (`setBoundaryFluxPoint()`), the
+bootstrap pinned at the seed ( 1.143, −0.554 ) and converging in 16 steps,
+tail order 1.512. One change per row, the first pin's saddle:
+
+| first pin | the loop | `ψ_ax` | `ψ_b` | X |
+|---|---|---|---|---|
+| the highest saddle on the bootstrap's `ψ_h` (`findXPoint()`, M-701's) | the first pinned solve stalls at 1.175e-03 in 200 steps and throws | — | — | pinned at ( 1.183358, 0.792196 ), the upper null |
+| the saddle followed from the seed (`tryFindCriticalPointFrom()`) | 4, 2, 2, 2 Newton steps, the pin moving 1.1e-03, 1.7e-06, 1.2e-09, 7.9e-13 m | 7.538005e-02 | 2.680399e-02 | ( 1.113814, −0.536172 ) |
+
+XP-3 on the same fixture: 8.266114e-02, 3.237982e-02, ( 1.093109, −0.603531 )
+(A). The two X-points are 0.070 m apart and `ψ_ax` differs by 0.15 of the
+span, so the case stays red. XP-2's pinned solve does not split its X-point
+element or cut the private flux region off inside it (EDGE-NEWTON-PLAN.md
+section 1.6), so it is a different discrete problem from XP-3's; whether
+7.538e-02 is that problem's discretisation of A or another root is not
+measured.
+
+Not covered: the 200-step stall at the upper null (a crawl, not examined);
+XP-2 under the X-point's split, which is its rewrite and waits on CE-7; the
+Picard route (M-701's other red), unchanged here.
+
+
+### M-708
+
+**MASTU-NKE'S COLD START IS REFUSED BY THE CUT RULE ON THE SYMMETRY AXIS,
+WHERE `ψ_h − ψ_b` HAS A GENUINE DOUBLE ROOT; THE REFUSAL IS AT THE START
+STATE, NOT AT A TRIAL.** `examples/mastu-nke.toml`, double, OMP 8, branch
+`feature/ce5-driver-no-sweeps`, the default path. The branch stage and the
+Picard-then-Newton retry both stop at iteration 0 with R3's refusal (more
+than 864 children at the depth cap 24) on element 2080, exit 2; main, with
+no cut rule, converges. The four refused elements, 2072, 2073, 2080 and
+2081, each have one edge on `R = 0` (element 2080's vertices
+( 0.059, −0.804 ), ( 0, −0.758 ), ( 0, −0.830 )). On each, `ψ_h` is exactly 0
+at the three lattice dofs of that edge (the axis Dirichlet datum) and
+positive inside, 3.6e-04 and 1.46e-03 at a half and a whole element width
+from the axis: a ratio of 4.0, `ψ ∝ R²`. A fresh solver starts `ψ_b` at 0,
+the axis datum, so `ψ_h − ψ_b` is one-signed with a ridge at zero along the
+whole edge, which R3 correctly refuses. `ψ_ax` = 9.187e-02 there.
+
+A line search cannot cut back from a state it starts in, so the brief's
+remedy (a refusal at a trial becoming a rejected step) does not reach this
+case; that already happens at a trial (`solve()` rejects a trial that
+throws). What changes it is a design choice: a starting `ψ_b` off the axis
+datum, axis-touching elements excluded from the cut rule's support, or an
+`R²`-factored rule on elements with an edge on `R = 0`.
+
+Not covered: whether the start would converge with any of the three; main's
+answer as a reference for the branch; the other machines' axis elements.
+
+
+### M-709
+
+**THE LINE SEARCH READS A TRIAL'S CURRENT ROW BEFORE ITS FIELD RESIDUAL, ON
+THE LAST EVALUATION'S SUPPORT AND LABELS; READ AFTER IT, ONE CASE'S MERIT
+BECOMES MONOTONE AND XP-3 ON THE DIVERTED FIXTURE STALLS. NOT COMMITTED.**
+Branch `feature/ce5-driver-no-sweeps` at 4bd052a, double, OMP 8.
+`fieldResidual()` sets the trial's normalisation ( `s`, `s_B` ) and
+re-decides the plasma component; `assemblePlasmaCurrent()` integrates over
+both, and runs first at the trial and at the two restore sites. One change,
+that order at the three sites:
+
+| case | current row first (4bd052a) | field residual first |
+|---|---|---|
+| `limited-tokamak-filament-curve` | a step accepted at a merit below 1.9e-01 re-reads 2.98, the component falling 1127 to 350 nodes; exit 2 | merit monotone 4.04e-01 to 1.355e-02; exit 2, 19.4 s (M-711) |
+| `XPointBorder`, XP-3 on the diverted fixture | converges (M-707's 8.266114e-02); 7 failures in the suite | the branch stage stalls 200 steps between 3.9e-03 and 5.2e-03, the merit rising over accepted steps; 4 failures, `theXPointBorderClosesOnTheSaddle` and `theXPointMeritWeightChangesTheWorkAndNotTheAnswer` new |
+| `machine-a-testtokamak` | 23 + 2 steps, `ψ_ax` 8.484914e-02, 9.9 s | the same |
+| `limited-tokamak`, `diverted-tokamak-xpoint`, `limited-tokamak-filament` | 10, 21, 31 steps | the same steps, `ψ_ax` and `ψ_b` to every printed digit |
+| `DriverAcceptance` | 12 failures in 7 cases | the same 12 |
+| `PlasmaEdgeConvergence`'s prescribed-current cases | M-706's numbers | the same, to every printed digit |
+
+The reorder makes the trial's merit the one the accepted iterate re-reads,
+and with it XP-3's merit still rises across accepted steps, so some other
+row the trial evaluates is not the one the next iteration starts from, or
+the current row's derivative is not the current row's. Neither is
+measured: the direction probe has no current group.
+
+Not covered: the current row against its difference on the cut rule under
+the X-point's split; the decision-release path's read (after an explicit
+component refresh on an unchanged iterate); single precision.
+
+
+### M-710
+
+**MACHINE-F-DIIID-INVERSE'S TARGETS WERE READ OFF THE FROZEN-SUPPORT SWEEPS'
+ANSWER; ON CE-5'S LIVE SUPPORT 23 ROWS AGAINST 4 CURRENTS ARE A BEST FIT AT
+8.8e-07 UNTIL THEY ARE READ OFF THE LIVE ANSWER.** Double, OMP 8, branch
+`feature/ce5-driver-no-sweeps`. The forward `machine-f-diiid.toml` on main
+(sweeps) gives `ψ_ax` 3.759850e-01, `ψ_b` 7.081392e-02; on the branch (the
+cut rule, the support live) 3.759846e-01, 7.081350e-02: the two
+discretisations differ by 4e-07 in each label. With the shipped targets the
+branch's final Newton starts at 4.43e-07 and stops on the best-fit test
+(the linear model removes no more than the tolerance of the misfit), the
+largest target residual 8.818e-07, exit 4. The targets rewritten off the
+branch's forward answer (InverseSolve's `separatrixPoints()`, 24 rays, the
+X-point ray dropped; the 22 points move up to 1.3e-05 m, the X-point
+( 1.200929983807, −0.999489108360 )): exit 0, residuals 1.58e-09 then
+3.31e-13 in the final Newton after the branch stage's 7 steps, largest
+target residual 1.046e-12, the four currents equal to the forward file's to
+every printed digit (11), 8.5 s.
+
+Not covered: a target set read off another mesh or degree; the
+frozen-support answer as a target for the live one at any tolerance looser
+than the Newton's.
+
+
+### M-711
+
+**ON CE-5'S LIVE SUPPORT TWO LIMITED CASES ARE GLOBALISATION DEFECTS, NOT
+INEXACT JACOBIANS: A FULL STEP ACROSS A COMPONENT JUMP, AND A DAMPED CRAWL
+WHERE THE FULL STEP IS CURVATURE.** Branch `feature/ce5-driver-no-sweeps`
+at 4bd052a, double, OMP 8, `MEQ_PROBE_DIRECTION="0.1;0.01;0.001"` (the miss
+`|( r(t) − r_0 )/t + r_0|` per group).
+
+`limited-tokamak-filament-curve`, with M-709's reorder so that the merit
+is monotone, exit 2, 19.4 s (main converges with sweeps). The guess is read as `ψ_p`, as on main. Steps 1 to 3 take
+dampings 4.9e-04, 1/32, 1/8; at step 1 the axis row's miss grows as `t`
+falls (9.7e-02, 0.87, 1.05 against `r_0` 2.9e-04): the located axis jumps.
+Step 4 is taken whole: its field miss grows as `t` falls (0.29, 0.49, 1.45
+against 0.27), a jump, as the plasma component drops from 6 pieces and 996
+nodes to 2 and 503; the merit falls 0.363 to 0.285, so Armijo accepts it,
+but the current row changes sign ( +0.247 to −0.273 ), the scale falls 0.870
+to 6.0e-03 and `ψ_b` to −1.48e-02. From there the plasma collapses beside
+the limiter contact (element 6; 86, then 47 nodes; scale 0.22 to 11.3,
+`ψ_ax` 0.104 to 0.204) and stalls at merit 1.355e-02 (field 6.7e-03, current
+1.12e-02), dampings 7.8e-03 down to 4.9e-04, `|y|` 35 to 98. There the axis
+row's miss holds at 2e-02 to 8e-02 as `t` falls: an inexact axis row, beside
+element 6, which one label cuts into two arcs, the refusal the run ends on.
+The cause is the accepted step across the component jump; the refusal and
+the stall follow from where it lands.
+
+`limited-tokamak-filament`, exit 0, 31 steps, 22.0 s, against main's
+10 + 3 + 2 sweep steps in 2.3 s; `ψ_ax` 9.309088e-02. Steps 5 to 16 are all
+accepted at 1/32 with `|y|` near 2.4 falling about 2.3% a step, then 1/16 up
+to 1 by step 21. The contact is fixed (element 683); the component changes
+on 24 steps, none held. The field and axis misses fall in proportion to `t`
+(an exact Jacobian), and at `t = 0.1` the miss is about `r_0`: the full step
+is curvature. About five trials a step make a step 0.66 s against main's
+0.13 s. M-709's reorder leaves it unchanged.
+
+`machine-a-testtokamak`'s 229-step run (the cold attempt refused by the
+X-point cap at 0.120083 m against 0.12, the Picard-then-Newton retry
+crawling 170 steps at 2.48e-03, 195.9 s) was a254600's. At 4bd052a the cold
+attempt converges: the branch stage 23 steps with a longest crawl of 4, the
+answer 2, 9.9 s, the same `ψ_ax` 8.484914e-02 and `ψ_b` 3.228483e-02. Which
+of da73297 and 4bd052a moved it is not measured. Main's answer, 8.068041e-02
+with the X-point at ( 1.082834, −0.597790 ), is another equilibrium: the
+branch choice of M-702.
+
+Not covered: a line search that refuses or splits a step across a component
+change; a start nearer the answer than the file's guess; whether main's
+answer is a zero of the live-support problem.
+
+
+### M-768
+
+**THE ROTATING MIRROR'S `ψ_inner` ON THE PLANE ENDS CONVERGES AT ORDER 2.6
+UNDER `PlasmaSize` AT `k = 2`, AND THE ADAPTIVE CYCLE AT PlasmaSize 0.2 LANDS
+2.5e-04 FROM THE SHIPPED 0.1: WHAT A SIZE HALVING MOVES AN ANSWER OF THAT
+ORDER, NOT A DEFECT.** Branch `fix/band-cap-inner-label` at 4308dbe5 (the
+plane ends, M-691) against `main` at 713231f8 (the fitted ends), double,
+`tests/data/mirror-rotating.toml` through `meq-run`, varied in `PlasmaSize`
+only. The 0.2 row is `RotatingMirror`'s
+`adaptive/theAdaptiveLoopRefinesWhatBothLabelsCut`: one cycle refining the
+elements both labels cut. `ψ_inner` is the `.nc`'s `psi_axis`, relative to
+the plane's Richardson limit from 0.1, 0.05 and 0.025, 5.5482447e-03, and to
+M-494's fitted `k = 3`, 0.025 reference, 5.548241741714e-03:
+
+| PlasmaSize | elements, plane | `ψ_inner`, plane | to its limit | to M-494 | `ψ_inner`, fitted | to M-494 |
+|---|---|---|---|---|---|---|
+| 0.2, one adaptive cycle | 492 | 5.549414284e-03 | +2.11e-04 | +2.11e-04 | 5.548176968e-03 | −1.17e-05 |
+| 0.1 (the suite's) | 1160 | 5.548047559e-03 | −3.55e-05 | −3.50e-05 | 5.548122209e-03 | −2.15e-05 |
+| 0.05 | 3288 | 5.548211667e-03 | −5.96e-06 | −5.42e-06 | 5.548164197e-03 | −1.40e-05 |
+| 0.025 | 10618 | 5.548239183e-03 | −1.00e-06 | −4.61e-07 | 5.548238803e-03 | −5.30e-07 |
+
+On the plane the moves are 2.96e-05 and 4.96e-06, a ratio of 5.96 and an
+order of 2.58 against `k + 1 = 3`. On the fitted ends they are 7.6e-06 and
+1.3e-05, not yet monotone: M-494's pre-asymptotic sequence, reproduced to its
+digits. The two shapes meet at 0.025 within 7e-08.
+
+**The adaptive case's bound.** The case holds the 0.2 cycle within twice what
+one size halving moves an order-`k + 1` answer from the suite's mesh,
+`2 ( 2^(k+1) − 1 )` times the suite's own error, 3.6e-05 on the plane:
+5.0e-04 of `ψ_inner`. The plane's cycle reads 2.46e-04, its error 5.9 times
+the suite's where a uniform halving at order 3 gives 8: it refines only the
+elements both labels cut. The fitted cycle reads 9.9e-06, closer to the limit
+than its own finer mesh, which is the fitted sequence's pre-asymptotic
+scatter.
+
+What this does not cover: one mesh realisation per size (M-490's scatter is
+in every row); `k = 2` only; the 0.025 row's error is where the Richardson
+limit is itself least certain.
+
+### M-769
+
+**GF1-JUMP'S INNER LABEL ON THE PLANE ENDS CONVERGES AT THE EXTENSION'S RATE IN
+THE FIELD'S PART EVEN IN `z`; WHAT FELL SHORT WAS THE PART ODD IN `z`, THE
+ASYMMETRIC TRIANGULATION'S ERROR, WHICH SCATTERS FROM ONE MESH REALISATION TO
+THE NEXT ON EITHER END SHAPE. ON MESHES THAT ARE THEIR OWN IMAGE THE RATIOS
+ARE 5.82 AND 4.23.** `MirrorLabelExtension`'s
+`theInnerLabelConvergesAtTheExtensionsRate`, `k = 3`, PlasmaSize 0.1 to
+0.0125, double: branch `fix/band-cap-inner-label` (the plane ends, M-691)
+against `main` at 713231f8 (the fitted ends). Each rung's field on the case's
+lattice split into its part even in `z` (`B_R` odd, `B_Z` even) and its part
+odd in `z`; GF1 is up-down symmetric, so the odd part of the exact field is
+zero. The case's measure, the successive differences' largest in the strip
+`|Psi − 1| < 0.002` against the strip's largest `|B|`:
+
+| ends, mesh | part | differences | ratios |
+|---|---|---|---|
+| plane, asymmetric | whole | 1.58e-04, 2.89e-05, 1.03e-05 | 5.45, 2.82 |
+| plane, asymmetric | even | 8.13e-05, 1.27e-05, 2.42e-06 | 6.37, 5.26 |
+| plane, asymmetric | odd | 1.06e-04, 2.30e-05, 8.63e-06 | 4.60, 2.67 |
+| fitted, asymmetric | whole | 2.68e-04, 4.16e-05, 4.40e-06 | 6.43, 9.46 |
+| fitted, asymmetric | even | 2.53e-04, 1.08e-05, 3.20e-06 | 23.5, 3.37 |
+| fitted, asymmetric | odd | 9.61e-05, 3.30e-05, 2.05e-06 | 2.91, 16.1 |
+| plane, `Symmetric = true` | whole | 1.16e-04, 1.99e-05, 4.70e-06 | 5.82, 4.23 |
+
+The odd part falls short of 3 on both end shapes, at the second ratio on the
+plane and at the first on the fitted ends, where the whole hides it. Each
+rung's own asymmetry, the largest `|ψ(R, z) − ψ(R, −z)|`, is 6.0e-05,
+5.5e-06, 3.2e-06 and 1.0e-07 on the plane meshes and 3.6e-05, 1.4e-05,
+6.4e-07 and 1.1e-07 on the fitted ones: which rung carries the most is the
+realisation's. The plane meshes are the better triangulations (least angle in
+the box 35.8° to 42.8° on every rung, against slivers of 0.1° and 7.8° at the
+fitted box's corner), so the shortfall is not their quality. The symmetric
+meshes are `[mesh.generate] Symmetric = true`, which beside a box meshes the
+upper end's plane and reflects it.
+
+What this does not cover: one realisation of each asymmetric rung; the outer
+label (not asserted, its extension under `h/2` on no rung); `k = 3` only.
+
+### M-770
+
+**THE MIDPLANE GAUGE'S ROUND TRIP AT 32 KNOTS IS SET BY THE CROSSING'S
+ELEMENT-SCALE ROUGHNESS SAMPLED AT THE KNOTS, AND MOVES WITH THE MESH
+REALISATION ON EITHER END SHAPE; AT 64 KNOTS THE CONTROL'S RATIO CLEARS 10^4
+ON THE PLANE ENDS.** `RotatingMirror`'s
+`driver/theNcCarriesTheTrueMidplaneAndItPosesThePlasmaAgain`, reproduced by
+`meq-run` on `tests/data/mirror-three-species.toml` (`k = 2`): the
+vacuum-midplane gauge's true-midplane densities posed again in the midplane
+gauge, `ψ*` dof for dof against the vacuum run (the round trip), and the
+shipped tables' plasma against it (the other plasma, 3.9e-02 to 4.1e-02 on
+every row), relative to the largest `ψ*`. Branch `fix/band-cap-inner-label`
+(the plane ends, M-691) against `main` at 713231f8 (the fitted ends), double:
+
+| ends | PlasmaSize | knots | round trip | other / round trip |
+|---|---|---|---|---|
+| plane | 0.1 | 32 | 1.057e-05 | 3861 |
+| plane | 0.1 | 64 | 3.565e-06 | 11441 |
+| plane | 0.1 | 128 | 3.029e-06 | 13466 |
+| plane | 0.1, `Symmetric = true` | 32 | 1.376e-05 | 3040 |
+| plane | 0.095 | 32 | 2.450e-06 | 16035 |
+| plane | 0.098 | 32 | 3.548e-06 | 11514 |
+| plane | 0.102 | 32 | 3.820e-06 | 10636 |
+| fitted | 0.1 | 32 | 1.538e-06 | 25798 |
+| fitted | 0.1 | 64 | 1.754e-06 | 22625 |
+| fitted | 0.1 | 128 | 7.228e-07 | 54899 |
+| fitted | 0.095 | 32 | 4.507e-06 | 9198 |
+| fitted | 0.098 | 32 | 1.988e-06 | 20439 |
+| fitted | 0.102 | 32 | 1.439e-05 | 2824 |
+
+The crossing's slope `dR_0/dΨ` departs from a smooth fit by element-scale
+noise of 4e-05 to 1.4e-04 (the largest residual from a degree-16 Chebyshev
+fit over the 1025 knots), different on every mesh; the symmetric mesh does not
+remove it, so it is not the triangulation's odd part (M-769). At 32 knots the
+case's control reads under 10^4 on two of four fitted meshes and one of four
+plane meshes; posed at 64 the round trip falls threefold on the plane's
+shipped mesh. The case poses parts 2 and 3 at 64 knots; part 1 reads the
+shipped run's gap at the default 32.
+
+What this does not cover: one run per mesh; 64 knots on the realisations
+other than PlasmaSize 0.1.
+
+### M-771
+
+**ON THE PLANE ENDS A SESSION OPENED AT 0.4 TIMES gf1-jump's DENSITIES MEETS
+Target 1e-3 AT THE CASE'S OWN, SO ITS ADAPT CHANGES NOTHING; OPENED AT 0.25
+IT CROSSES TARGET THERE, AND 0.5 SITS BETWEEN THE AIM AND TARGET.**
+`AdaptiveTarget`'s `probeTheSessionsFactor`, run by name, branch
+`merge/gate-1216` (the plane ends, M-691, with the adaptive session), double:
+a session opened at the densities times `f`, the loop stopping on Target
+1e-3 (aim 5e-4), then resolved on its own mesh at each factor up to 1.
+
+| opened at `f` | E opened | E resolved | E at 1 |
+|---|---|---|---|
+| 0.25 | 3.50e-4 on 1612 elements | 4.37e-4 at 0.31, 5.58e-4 at 0.40, 6.95e-4 at 0.50 | 1.36e-3, adapted |
+| 0.40 | 3.82e-4 on 1928 elements | 4.53e-4 at 0.50, 5.38e-4 at 0.64, 6.19e-4 at 0.80 | 8.94e-4, unchanged |
+| 0.50 | 4.19e-4 on 2006 elements | 4.70e-4 at 0.62, 6.04e-4 at 0.80 | 8.96e-4, unchanged |
+| 0.70 | 4.82e-4 on 2042 elements | 5.97e-4 at 0.88 | 7.04e-4, unchanged |
+
+On the fitted ends the session opened at 0.4 read 4.33e-4, 6.67e-4 at 0.64 and
+1.32e-3 at 1: the plane's opening mesh is the more accurate. The case,
+`aSessionAdaptsAtItsTargetAndMeetsIt`, opens at 0.25 and holds the hysteresis
+at 0.5, E 6.95e-4, mid-way between the aim and Target.
+
+**THERE THE SESSION ADAPTS, MEETS ITS AIM, AND MEETS Target AGAINST THE
+JUDGE ONLY BECAUSE A BAND OFF ITS FIELD IS SOLVED AGAIN FROM THE RAYS.**
+E 1.357e-3 to 4.527e-4 on 1612 to 2112 elements in 5 cycles; the worst served
+slot is 2.44e-4, dR_dV on psi_N 0, against the cold judge and against a judge
+warm-started from the session's .nc (an exact restart on its 2112 elements,
+then refined to 14785), and R_mid on psi_N 0.25 is 0.221487 in all three.
+
+The band's equations read psi~ on the band's four sides and nowhere inside,
+and they have more than one solution. Each band of the session, with
+`MEQ_PROBE_BAND`:
+
+| state | band's start | Newton steps | off psi~'s contours, of its extent |
+|---|---|---|---|
+| opened at 0.25 | the rays (the counts' ladder) | 1 | 6.34e-6 |
+| the same state again | Newton-Krylov from it | 3 | 6.34e-6 |
+| resolved to 0.5 | Newton-Krylov from 0.25's | 9 (86 GMRES iterations) | **1.005e-1** |
+| adapted at 1 | Newton-Krylov from 0.5's | 4 | **1.006e-1** |
+
+The band at 0.5 converges in full steps to a residual of 2e-15 with
+spectral tails 3e-11 in psi and 3e-9 in sigma: a resolved solution of the
+band's discrete equations, nodes up to 3.1e-2 m off psi~'s contours, that
+is not the field's band. The field is the judge's (the solved midplane
+crossings of the session, the cold judge and the warm judge agree to 1e-6).
+Served, it puts R_mid on psi_N 0.25 at 0.196947, 0.25 of the band's
+psi range below the field's, and dR_dV on psi_N 0.5 is 0.292 off the judge;
+with `[output] MirrorBandNewtonKrylov = false`, or with the band at 0.5
+retried from the rays, the session serves the field's band. E is the same
+either way.
+
+What `meq::Run` does (`bandOffField()`, `Run.cpp`): a warm band farther than
+1e-4 of its extent off psi~'s contours, and 16 times farther than the band
+it started from, is solved again from the rays; a band farther than 1e-2 is
+refused. The bounds are M-772's.
+
+What this does not cover: whether the band's second solution has a
+counterpart in the continuous band problem, which is posed on the field's
+contours as its sides and would carry a jump in the normal derivative there;
+whether a single run's Newton-Krylov band, one adaptive cycle's state from
+the next, can land so.
+
+### M-772
+
+**A BAND FROM THE RAYS LIES WITHIN 2.1e-3 OF ITS EXTENT OF psi~'s CONTOURS
+ON EVERY MIRROR MEASURED, AND THE OFF-FIELD BAND OF M-771 AT 0.10.** The
+band's worst node's distance from psi~'s contour of its level, over the
+band's radial extent, branch `fix/band-off-field` before its bounds, double,
+from `MEQ_PROBE_BAND_GAP`:
+
+| case | mesh | band's start | off psi~'s contours, of its extent |
+|---|---|---|---|
+| `examples/mirror-rotating.toml`, FluxSurfaces | its own | the rays | 8.23e-7 |
+| `examples/mirror-three-species.toml`, FluxSurfaces | its own | the rays | 3.82e-7 |
+| gf1-jump, k = 3, the loop at Target 1e-3 | adapted | the rays | 2.04e-6 |
+| gf1-jump, k = 3 | PlasmaSize 0.1, unadapted | the rays | 3.35e-4 |
+| gf1-jump, k = 2 | PlasmaSize 0.1, unadapted | the rays | 2.06e-3 |
+| gf1-jump, k = 3, the judge (Target 5e-5) | adapted | the rays | 1.40e-7 |
+| gf1-jump, k = 3, the warm judge | adapted | the rays | 1.96e-7 |
+| `AdaptiveTarget`'s session at 0.5 | 1612 elements | Newton-Krylov from 0.25's | 1.005e-1 |
+
+gf1-jump at k = 1 is refused by the cut rule on that mesh (an element cut by
+both labels). The bounds `meq::Run` takes: a warm band is retried above
+1e-4 of its extent, so the coarse fields' bands from the rays (3.4e-4,
+2.1e-3) would cost one dense band each if a warm start reached them, and
+refused above 1e-2, five times the coarsest band measured and a tenth of
+the off-field one.
+
+### M-775
+
+**THE SESSION TESTS' TIME IS THE BAND'S, NOT THE SOLVE'S: DERIVED, THE
+COUNTS LADDER REACHES ITS CAP OF 65 ON BOTH SESSION FIXTURES, AND A CASE
+PAYS ABOUT 120 s A STATE FOR IT; AT 25 BY 25, AS `meq.manta` FIXES THEM FOR
+A COUPLED RUN, THE SAME STATE TAKES 2 TO 4 s.** `RunSession`'s
+`probeTheSessionFixturesCost`, double, `MKL_NUM_THREADS=1`,
+`OMP_NUM_THREADS=4`, 16 cores, alone; PARDISO reproducible at N = 8. A cold
+solve with its snapshot (the band is built when the snapshot is read), then
+one resolve: the mirror's Omega 1% up, GF1's content-driven resolve from the
+table state. Unknowns 26,211 at k = 2 and 41,908 at k = 3 on both
+fixtures:
+
+| fixture, k | derived (cap 65): cold, resolve s | 25 by 25 | 17 by 17 |
+|---|---|---|---|
+| mirror, 2 | 117.8, 67.4 | 1.9, 1.1 | 1.0, 0.7 |
+| mirror, 3 | 121.7, 67.8 | 3.0, 2.1 | 2.3, 1.6 |
+| GF1, 2 | 121.4, 76.0 | 2.0, 9.8 | 1.4, 10.1 |
+| GF1, 3 | 119.3, 81.5 | 4.0, 15.5 | 3.4, 15.4 |
+
+The mesh hardly moves it: on the mirror with derived counts, PlasmaSize 0.15
+(15,033 unknowns at k = 2) resolves in 76.0 s against 74.6 s at 0.1, and at
+0.2 the cut rule refuses the mesh (two elements cut by both labels).
+
+The session fixtures (`SessionCases.hpp`) fix the band at 25 by 25; the
+cases that read the derived counts take the ladder capped at 17
+(`ladderBand()`). The ctests on these fixtures, run three at a time on the
+otherwise idle machine (`ctest -j3`), against their times in a whole suite
+at `ctest -j4` with derived counts, which a whole-suite run inflates by up to
+3 times:
+
+| ctest | s | derived counts, whole suite |
+|---|---|---|
+| `RunSessionThreads` | 180 | 3,537 |
+| `RunSessionAdapt` | 125 | 3,594 |
+| `RunSessionContent` | 304 | 3,160 |
+| `RunSessionSpare` | 153 | 1,096 |
+| `RunSessionExtension` | 29 | -- |
+| `RunSessionLong` | 66 | 1,392 |
+| `RunSession` | 14 | 10 |
+| `ContentResponse` | 397 | 5,246 |
+| `ContentResponseBand` | 239 | 2,836 |
+| `SessionSmoothness` | 325 | 2,080 |
+| `MirrorTableResponse` | 158 | 733 |
+| `MirrorTableResponseFixedRule` | 9 | 394 |
+| `MirrorFamilyTangent` (red) | 58 | 6,537 |
+
+`MirrorTableResponse` keeps each line's nodes at 129, the derived band's
+`2*65 - 1`: at 25 by 25 the derived 49 put 13 and 15 of 1,225 line nodes
+across a face over the stencil on the fixed rule, against its bound of a
+hundredth, since the line ends on the throat's fitted face are a fixed
+number.
+
+The Python session tests take the same band (`harness.session_band()`,
+the MaNTA adapter's `[MEQEquilibrium]` table), and the cases that read the
+derived counts the same capped ladder (`harness.ladder_band()`). Run two at
+a time on the otherwise idle machine (`ctest -j2`), all passing, against
+the last whole suite. `PythonResponse`'s session is the C++ probe's, on the
+25 by 25 band since the C++ fixtures took it, so its fall is that and the
+suite's load. Three at a time with derived counts the machine runs out of
+memory: the kernel killed `PythonMantaAdapterCoupled` at 1,000 s.
+
+| ctest | s | derived counts, whole suite |
+|---|---|---|
+| `PythonMantaAdapterCoupled` | 86 | 3,225 |
+| `PythonMantaAdapterOutputTime` | 111 | 2,826 |
+| `PythonMantaAdapterAdaptive` | 110 | 1,399 |
+| `PythonSession` | 75 | 1,946 |
+| `PythonResponse` | 193 | 1,975 |
+| `PythonResults` | 15 | 349 |
+
+### M-774
+
+**A BLOCKED SOLVE'S BITS FOLLOW THE THREAD COUNT ITS FACTORISATION RAN AT,
+AND REPEAT TO THE BIT AT A FIXED COUNT: SO UNDER `TraceSolverReproducible = N`
+MEQ RUNS EVERY PARDISO CALL AT N THREADS, SOLVES BLOCKED AND THREADED, AND A
+RUN IS THE SAME BITS AT EVERY RUN THREAD COUNT.** oneMKL 2026.2, Ryzen 7
+3800X, WSL2, `iparm[33]` = 8, M-612's nonsymmetric 9-point operator,
+n = 400, `mtype` 11, a probe in the session scratchpad on M-612's settings.
+
+| factorised at | solved at | blocked, 16 columns: equal to the 1-thread factorisation's |
+|---|---|---|
+| 1, 2, 4 threads | the same | yes |
+| 3, 8 threads | the same | no |
+| 8 threads | 1 to 8 threads | yes, every count: the solve runs at its factorisation's layout |
+
+At 8 threads for every phase, 64 columns blocked repeat to the bit over ten
+solves, and a column's bits depend on the width of the block it is solved in
+(a width-64 solve against widths 1 to 17: no column equal; width 32: all 64
+equal), so what is compared to the bit is solved in the same blocks, which
+one code path at fixed N does. 64 columns at 8 threads: blocked 0.76 s,
+one at a time 3.77 s, the machine under other work.
+
+In MEQ: `SolverContract`'s
+`thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount`, with the run
+at OpenMP 1 (twice), 2 and 4 and PARDISO at N = 8 in every call: Example 5's
+Newton (4 columns over 4 phases) and the bordered Newton (10 columns over 5
+phases, blocked through `ArrayMult()`) are 0 entries of 12,288 apart; off,
+10,465 to 10,902. `RunSession`'s `theSnapshotIsTheSameBitsAtEveryThreadCount`,
+GF1 at k = 3 content-driven, OpenMP 8, 1 and 2: every snapshot array the same
+bits, blocked. Its time, 2,686 s, was taken beside a `ctest -j4` at four
+threads on 16 cores and is not a measurement.
+
+### M-776
+
+**SEVEN TESTS RED ON THE RUNNER GO RED ON THE DEVELOPMENT MACHINE WITH CI'S
+DIGITS WHEN THE IMAGE'S AMD64V3 GMSH IS PUT IN FRONT, AND ARE GREEN WITHOUT
+IT; MEQ AND MFEM ARE THE SAME BINARIES IN BOTH.** Double, main at
+`eb3273fa`, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, one test at a time.
+"Image's gmsh" is `tools/ci/image-gmsh.sh`: Ubuntu 26.04's libgmsh
+4.14.0+ds1-1build4 and OCCT 7.9.2+dfsg-4, amd64v3 builds, first on
+`PYTHONPATH` and `LD_LIBRARY_PATH`, the meshes made afresh. CI is run
+51674036893 (`5558f435`), full tier; the fast tier's two fail the same
+cases there and at `eb3273fa` (run 51769926802). The
+Python tests run by hand with the ctest's command and environment, its
+`PYTHONPATH` extended, since the ctest's own replaces the tool's.
+
+| ctest, the quantity | bound | CI | here, image's gmsh | here |
+|---|---|---|---|---|
+| `RotatingMirrorRoute`, geq's two species' outer loop from the bordered answer, of the plasma's flux | 1e-4 | 1.04e-04 (9.097e-08) | 1.04e-04 (9.097e-08) | green |
+| `RotatingMirrorAnisotropicMidplane`, knot 5's gauge row against its differences | spread 2.5e-10 | 5.9616e-10 | 6.0589e-10 | green |
+| the same, `psi_bnd`'s column in the midplane gauge | spread 4.4e-08 | 5.8992e-08 | 5.8975e-08 | green |
+| `RotatingMirrorResolution`, psi* at k = 1, levels 1 to 2 | 3 | 2.61964298689 | 2.61964298682 | green |
+| the same, q_h at k = 3, levels 0 to 1 | 3.5 | 2.92691333029 | 2.92691333028 | green |
+| `AdaptiveLabelLines`, true over e_K, k = 2, n = 2, psi_N 0 | 0.04 | 0.0306045549374 | 0.0306045549294 | green |
+| the same, k = 3, n = 2, psi_N 1 | 0.04 | 0.00821806105981 | 0.00821806098338 | green |
+| `MirrorLabelExtension`, B's halving ratios at gf1-jump's inner label | 3 | 12.0999433601, 2.65767407790 | 12.0999433596, 2.65767407204 | green |
+| `PythonMantaAdapterGF1`, 8 cells: resolved again at MaNTA's inputs, Newton steps and the state's move | 1, 1e-10 | 4, 3.401e-04 | 4, 3.401e-04 | green |
+| `PythonMantaAdapterAdaptive`: the adapt's eta, and the warm Solve's Newton steps after it | 0 | 2.5287e-03 -> 9.1183e-04, 1 | 2.5287e-03 -> 9.1183e-04, 1 | green |
+
+The anisotropic midplane's two misses, each a difference ladder's, agree
+to two or three figures from run to run (the fast tiers of `391619aa` and
+`eb3273fa` read 5.9227e-10 and 5.9041e-08); every other entry agrees to
+every printed figure, eight or more where the test prints them. CI runs at
+two OpenMP threads, this at four. The mesh is
+what moves: `halfdisc.py` with `RotatingMirrorRoute`'s arguments makes one
+mesh from this machine's gmsh 4.15 and from the image's
+baseline amd64 libgmsh and OCCT, bit for bit, and three others, each
+differing from it and from each other at the same element count, from v3
+libgmsh with baseline OCCT, baseline libgmsh with v3 OCCT, and both v3.
+
+### M-777
+
+**A TRACED FAMILY'S COST IS ITS LINES' TRACE ON THE FIELD'S CELLS: ON THE
+EXACT COIL FIELD AT TWICE ITS CELL A LINE COSTS A QUARTER, AND THE DERIVED
+LINE COUNT HALVES.** `MirrorGeometry`'s exact field (`machineCoils()`,
+degree 4, cell 0.02 m and 0.04 m), the family at k = 2, double,
+`MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`, alone; a probe run once:
+
+| family | lines | nodes | modes (largest) | s |
+|---|---|---|---|---|
+| 3 lines, derived | 3 | 255 | 128 | 21.6 |
+| 3 lines, 12 modes | 3 | 23 | 12 | 5.3 |
+| 3 lines, 9 nodes | 3 | 9 | 128 | 21.1 |
+| derived lines, 12 modes | 40 | 23 | 12 | 100.3 |
+| derived lines, 9 nodes | 40 | 9 | 128 | 247.3 |
+| cell 0.04: 3 lines, derived | 3 | 255 | 128 | 5.5 |
+
+The cases that assert how a family is built and not how close it is
+(`theDefaultsAreDerived`, `everyOptionOffItsDefault`, and the two status
+cases whose bits have margins of 0.045 and more) run on the 0.04 m field
+(`coarseSize`); the derived counts there are 22 lines at k = 2 and 36 at
+k = 4, against 40 and 66. Each case alone at `ctest -j2`, s:
+
+| case | 0.02 m | now |
+|---|---|---|
+| `theDefaultsAreDerived` | 953.6 | 171.5 |
+| `everyOptionOffItsDefault` | 245.6 | 109.5 |
+| `aThroatBeyondThePeakSetsTheMaximumBit` | 70.5 | 29.5 |
+| `aBumpAtTheMidplaneSetsTheMinimumBit` | 49.2 | 25.0 |
+
+With the driver suite in a ctest of its own (`MirrorGeometryDriver`, red,
+240 s), `MirrorGeometry` takes 576 s alone against 1,961 s. `AdaptiveTarget`,
+its session case in `AdaptiveTargetSession` and the warm judge run by name
+(`theWarmJudgeSaysWhich`; it read the session's worst slot at 2.44e-4, as
+the cold judge did), takes 355 s and `AdaptiveTargetSession` 244 s, each
+solving the judge, against 888 s for both together.
+
+### M-778
+
+**TWO RUNNER-ONLY REDS WERE MEQ'S: A MOMENT SELECTION THAT COULD NOT MEET
+ITS BUDGET LEFT AN INTERVAL AT THE FLOOR, AND A WARM RESOLVE'S COLD
+REFERENCE WAS READ AT THE START'S EXTERIOR COEFFICIENTS.** `meq.manta`'s
+coupled fixtures, double, `MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`, on
+this machine's gmsh and under the image's (`tools/ci/image-gmsh.sh`,
+M-776).
+
+`PythonMantaAdapterGF1`, `[8]`: the content-moment selection after the
+first Solve, budget 5e-08 (a tenth of 5e-07), on the image's mesh:
+
+| interval | 0 | 1 to 7 |
+|---|---|---|
+| moves at the floor (3) | 5.8e-03 | — |
+| moves at the top (6) | 1.07e-02 | — |
+| order chosen, greatest gain first | 3 | 6 |
+| order chosen, every interval where none meets the budget | 6 | 6 |
+
+The estimate stays above the budget whatever is chosen (5.9e-03 selected),
+and interval 0's gain is negative, so the greedy raise left it at 3: the
+resolve at MaNTA's inputs then took 4 Newton steps and moved the state
+3.401e-04, the delivered contents 3.19e-04. With the order asked
+everywhere (`meq::chooseMomentOrders()`) the resolve takes 0 steps and
+moves nothing, as on this machine's mesh, where every interval is raised
+by gain. `ContentMomentSelection = false` was a fixed point on both.
+
+`PythonMantaAdapterAdaptive`, the Solve warm from the adapted answer: the
+bordered solve's cold residual, its stopping reference, by solve on the
+adapted mesh:
+
+| solve | `a` read | field residual | reference | target |
+|---|---|---|---|---|
+| the adapt's cycles (cold `a`) | 0 | 0.629 | 0.63 | 6.3e-13 |
+| the warm resolve, at the start's `a` | the answer's | 2.2e-03 | 2.6e-03 | 1e-14 (the floor) |
+| the warm resolve, at zero | 0 | 0.629 | 0.63 | 6.3e-13 |
+
+The resolve began at 1.59e-16 on this machine's mesh and 1.13e-14 on the
+image's, so against the floor it took 0 steps on one and 1 (moving the
+state 6.6e-12 of itself) on the other; against the cold target it takes 0
+on both. `aResolveWarmFromItsAnswerStopsAtTheColdStartsTarget` (the
+vacuum half-disc, k = 2, n = 24): cold 5.728829e-13 and the resolve's
+5.996970e-13 at the start's `a`, equal at zero, on both column routes.
+Both tests go green under the image's gmsh; `ctest -LE long` shows only
+the known reds.
+
+### M-779
+
+**THE OUTER LOOP LANDS ON THE BORDERED ANSWER TO ITS KNOT INTERPOLATION ON
+ANY MESH; IN psi* THAT INTERPOLATION IS SET BY WHERE THE MIDPLANE RUNS
+THROUGH A VERTEX.** `RotatingMirrorRoute`, `theOuterLoopOnTheCurveIsLinear`,
+level 0, k = 3, 32 knots, double, `MKL_NUM_THREADS=1`, on this machine's
+gmsh and under the image's (`tools/ci/image-gmsh.sh`, M-776).
+
+The image's mesh puts a vertex on z = 0 at R = 0.2304, inside the plasma;
+this machine's puts none there. psi along the midplane, integrated from
+q, kinks at each element boundary by the jump in R q_R, largest
+relative jump in the plasma:
+
+| mesh | at a face | at the vertex |
+|---|---|---|
+| this machine's | 7.5e-04 | — |
+| image's | 8.9e-04 | 1.04e-02 |
+
+geq's two species, image's mesh, the outer loop's fixed point (its table
+settled below 1e-10 m) against the bordered answer, by knot count:
+
+| knots | 32 | 64 | 128 | 256 | 512 |
+|---|---|---|---|---|---|
+| psi*, of the plasma's flux | 1.04e-04 | 9.10e-05 | 8.60e-05 | 2.54e-05 | 6.66e-06 |
+
+and on this machine's mesh 1.08e-05, 5.69e-06, 5.00e-06, 4.13e-06,
+3.90e-06. The loop's table does not move with its own resolution (8.60e-05,
+8.57e-05, 8.57e-05 against 128 knots at 1024, 4096 and 16384 intervals).
+
+In crossing space, per case: `I` the interpolant through the bordered
+gauge's knots, `T_b` the bordered answer's own crossings at 4096
+intervals, `T*` the loop's table:
+
+| case | mesh | psi*, of the plasma's | max \|I − T_b\| (m) | max \|T* − T_b\| (m) | fraction |
+|---|---|---|---|---|---|
+| geq's two species | this machine's | 1.08e-05 | 9.146e-07 | 8.020e-09 | 0.0088 |
+| | image's | 1.04e-04 | 5.208e-06 | 5.726e-08 | 0.0110 |
+| three species, 5e18 | this machine's | 8.22e-07 | 4.663e-08 | 4.641e-10 | 0.0100 |
+| | image's | 1.40e-05 | 4.467e-07 | 4.099e-09 | 0.0092 |
+| three species, 2e19 | this machine's | 3.31e-06 | 2.964e-07 | 3.831e-09 | 0.0129 |
+| | image's | 3.63e-05 | 3.136e-06 | 4.655e-08 | 0.0148 |
+
+The test asserts `max |T* − T_b| < 0.05 max |I − T_b| + 1e-8 m` (the table's
+settling). With `T*` replaced by `I`, all three cases fail it.
+
+### M-780
+
+**UNDER Delta THE MIDPLANE FLUX IS ITS SLOPE'S INTEGRAL TO ROUND-OFF ON ANY
+PANEL, AND THE LABEL COLUMNS ARE CHECKED THROUGH C² TABLES.**
+`RotatingMirrorAnisotropicMidplane`, level 0, k = 3, delta0 = -0.3,
+z_cut = 1.2, 16 knots, double, `MKL_NUM_THREADS=1`, on this machine's gmsh
+and under the image's (`tools/ci/image-gmsh.sh`, M-776).
+
+The gauge row's knot corner, `dpsi/dR` at R_0k, against central
+differences of `midplaneFieldOf()`'s psi in R, knot 5, image's mesh (its
+panels 0.083 and 0.091 m long; this machine's at most 0.062 m):
+
+| midplane rule under Delta | miss | ladder's spread |
+|---|---|---|
+| one rule of order 2(k + 1) + 3 per panel | 5.98e-10 | 2.32e-10 |
+| one rule of order 2(k + 1) + 23 per panel | 1.52e-11 | 2.93e-10 |
+| the rule on the pieces `midplanePanelPieces()` finds | 2.09e-11 | 2.69e-10 |
+
+The label columns of the residual, relative to the column, the midplane
+gauge: with geq's Hermite tables, one element on the image's mesh carries
+the miss (2.7e-08 of its norm against under 1e-09 in every other), at a
+rule point 8.3e-09 in Psi from a density knot, inside every step of the
+ladder (6.4e-07): there `dF/dpsi_bnd` reads -14.11273 and every difference
+-14.11270, whatever the step (miss 5.9e-08, 5.5e-08 at a tenth of it). Every
+table through a 257-knot cardinal spline instead:
+
+| variant | column | mesh | Hermite tables: miss, spread | C² tables: miss, spread |
+|---|---|---|---|---|
+| fixed radius | psi_inner | image's | 2.4e-09, 1.5e-08 | 1.1e-10, 1.7e-09 |
+| | psi_bnd | image's | 3.4e-09, 1.5e-08 | 1.1e-10, 8.0e-10 |
+| midplane gauge | psi_inner | image's | 3.7e-08, 3.9e-08 | 1.1e-10, 6.4e-10 |
+| | psi_bnd | image's | 5.9e-08, 4.1e-08 | 1.2e-10, 5.9e-10 |
+| | psi_inner | this machine's | 1.5e-08, 6.4e-08 | 1.2e-10, 6.8e-10 |
+| | psi_bnd | this machine's | 3.5e-09, 5.0e-08 | 1.4e-10, 6.1e-10 |
+| Delta( B ) | psi_inner | image's | 3.2e-09, 2.0e-08 | 2.7e-10, 2.2e-09 |
+| | psi_bnd | image's | 4.0e-09, 1.9e-08 | 7.5e-11, 9.1e-10 |
+
+The source's share alone still misses by 1.5e-02 to 4.8e-02, more than a
+hundred spreads.
+
+### M-781
+
+**MR-4c's RATES IN L2 OVER THE PLASMA BOX AGREE ON BOTH HALF-DISCS WHERE THE
+NODES' RMS DOES NOT; AT k = 1 LEVEL 1 IS NOT ASYMPTOTIC ON EITHER.**
+`RotatingMirrorResolution`, `psiConvergesAtTheRateItsEdgesAllow`, against
+level 2 at k = 4, double, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this
+machine's gmsh and under the image's (`tools/ci/image-gmsh.sh`, M-776).
+"Box" is `boxErrors()`: L2 over R <= 0.75 m, |z| <= 1.5 m, a union of
+elements at every level (2.25 m² to round-off on both); "nodes" is the rms
+over geq's 65 × 65 grid.
+
+Where the error sits, level 0, k = 3: psi_h's error at points 1% of the way
+from each vertex to its element's centroid, the worst vertices against the
+median element's centroid:
+
+| half-disc | worst vertex | psi_h there | q_h there | median centroid: psi_h, q_h |
+|---|---|---|---|---|
+| this machine's | ( 0.2304, -0.1000 ) | 4.14e-04 | 1.19e-02 | 1.61e-07, 1.07e-06 |
+| image's | ( 0.2304, 0.0000 ) | 4.30e-04 | 1.13e-02 | 1.74e-07, 1.37e-06 |
+
+The worst corners on both lie at R = 0.17 to 0.32 m, among the elements
+with the largest reaction (`elementFold()`'s worst ratios, 0.054 at most:
+no fold). On the image's half-disc that vertex is 0.9 mm from geq's node
+( 0.23125, 0 ), whose q_h error is 87% of the nodes' mean square at level 1
+and 57% at level 0.
+
+Rates, pair by pair (box; nodes):
+
+| quantity, k, levels | this machine's | image's | asserted above |
+|---|---|---|---|
+| psi*, 1, 1–2 | 2.844; 2.880 | 2.575; 2.620 | — (not a rung) |
+| psi*, 1, 2–3 | 2.871; 2.880 | 2.956; 2.979 | 2.85 |
+| psi*, 2, 1–2, 2–3 | 4.187, 4.232; 4.231, 4.050 | 4.750, 3.981; 4.620, 4.041 | 3.70 each, 3.85 over |
+| psi_h, 3, 0–1, 1–2 | 3.335, 3.673; 3.463, 3.500 | 3.417, 3.569; 3.313, 3.663 | 3.20 each, 3.35 over |
+| psi*, 3, 0–1, 1–2 | 4.838, 4.996; 4.873, 5.350 | 4.980, 4.793; 4.718, 5.073 | 3.70 each, 3.85 over |
+| q_h, 3, 0–1 | 3.403; 3.563 | 3.492; 2.927 | 3.20 |
+
+The box norms at level 2 and 3, k = 1: psi* 2.168e-07 and 2.965e-08 here,
+2.310e-07 and 2.977e-08 on the image's. The reference's own psi* error,
+bounded from level 1 at rate 4, is 1.69e-10 in the box on both.
+
+### M-782
+
+**THE LABEL TERM AGAINST THE FIELD'S ERROR OVER THE ELEMENT HOLDING EACH
+MIDPLANE LABEL POINT: TRUE OVER e_K 0.16 TO 0.88 PAST THE OPENING MESH, ON
+BOTH HALF-DISCS. AT THE POINT ITSELF IT READS 0.01 TO 0.82, THE ERROR THERE
+A SIGNED DIFFERENCE THAT CROSSES ZERO.**
+`AdaptiveLabelLines`, `theLabelTermRefinesTheLabelsAndTheFieldFollowsIt`,
+double, `OMP_NUM_THREADS=3`, `MKL_NUM_THREADS=1`, on this machine's gmsh and
+under the image's (`tools/ci/image-gmsh.sh`, M-776). "Element" is
+`elementError()`: `‖B_h − B_judge‖/‖B_judge‖` in L2 over the element holding
+(0.1, 0) or (0.35, 0), B as vectors, the judge (the same loop at Target 1e-4
+until its term is under its threshold) sampled at that element's quadrature
+points; "point" is `| |B_h| − |B_judge| |/|B_judge|` at the label point, the
+quantity M-684 measured. Each against `e_K` of that element; the loop at
+Target 1e-3 stopped after n cycles.
+
+| half-disc | k | n | elements | ψ_N 0: element, point | ψ_N 1: element, point |
+|---|---|---|---|---|---|
+| this machine's | 2 | 1 | 1,160 | 1.36, 0.89 | 2.56, 0.98 |
+| | 2 | 2 | 1,324 | 0.34, 0.82 | 0.47, 0.78 |
+| | 2 | 3 | 1,704 | 0.49, 0.25 | 0.29, 0.16 |
+| | 2 | 4 | 2,133 | 0.27, 0.67 | 0.20, 0.55 |
+| | 2 | 5 | 2,671 | 0.27, 0.46 | 0.26, 0.39 |
+| | 3 | 1 | 1,160 | 0.20, 0.36 | 1.09, 0.13 |
+| | 3 | 2 | 1,286 | 0.16, 0.39 | 0.31, 0.55 |
+| | 3 | 3 | 1,497 | 0.18, 0.63 | 0.16, 0.45 |
+| | 3 | 4 | 1,748 | 0.17, 0.60 | 0.24, 0.63 |
+| image's | 2 | 1 | 1,153 | 1.30, 0.69 | 0.45, 0.44 |
+| | 2 | 2 | 1,310 | 0.45, **0.03** | 0.19, 0.37 |
+| | 2 | 3 | 1,636 | 0.32, 0.32 | 0.22, 0.45 |
+| | 2 | 4 | 2,058 | 0.28, 0.34 | 0.20, 0.41 |
+| | 2 | 5 | 2,550 | 0.25, 0.40 | 0.17, 0.39 |
+| | 3 | 1 | 1,153 | 0.61, 0.03 | 0.12, 0.18 |
+| | 3 | 2 | 1,282 | 0.88, 0.27 | 0.25, **0.01** |
+| | 3 | 3 | 1,460 | 0.28, 0.55 | 0.16, 0.46 |
+| | 3 | 4 | 1,733 | 0.23, 0.63 | 0.25, 0.48 |
+
+At the image's k = 2, n = 2, ψ_N 0 the error at the point is 3.9e-05 where
+a cycle earlier it was 1.7e-03, and over the element it is 5.8e-04: the
+point sits beside a zero of a signed difference, which no estimate of the
+element's error bounds from below. Over the element, past the opening mesh,
+the ratio sits a factor of four above `AdaptiveLabelLines`' lower bound 0.04
+and 2.5 below its upper 2.24 on both half-discs. The opening mesh's row
+(printed, not asserted) reads 2.56 at ψ_N 1, k = 2 here, where the field's
+error away from the labels leads (M-684).
+
+### M-783
+
+**GF1-JUMP'S INNER LABEL ON RUNGS THAT ARE ONE MESH REFINED: 5.4 AND THEN
+6.9 A HALVING WITH THE EXTENSION ON BOTH HALF-DISCS, 2.5 AND THEN 2.1 ON THE
+CUT RULE WITHOUT IT. ON RUNGS MESHED BY GMSH AT EACH PlasmaSize THE SAME
+LADDER READS 5.82 AND 4.23 ON ONE HALF-DISC AND 12.1 AND 2.66 ON THE
+OTHER.** `MirrorLabelExtension`'s `theInnerLabelConvergesAtTheExtensionsRate`,
+`k = 3`, the extension at `ℓ = 1`, `InnerWidthFraction` 0.6, the fixed rule,
+double, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this machine's gmsh and
+under the image's (`tools/ci/image-gmsh.sh`, M-776). The case's measure: in
+the strip `|Ψ − 1| < 0.002` of the finest rung, the successive differences'
+largest against the strip's largest `|B|`, and their ratios (4 at rate 2).
+"Meshed" is gmsh at PlasmaSize 0.1, 0.05, 0.025, 0.0125, each
+`Symmetric = true`; "refined" is the PlasmaSize 0.1 mesh refined uniformly
+0 to 3 times (`[mesh] RefinementLevels`), 1,178 to 77,688 elements against
+meshed's 1,178 to 37,804. The two PlasmaSize 0.1 meshes differ: 74 of the
+302 nodes in the plasma box of this machine's have no node of the image's
+within 1 µm.
+
+| rungs | half-disc | differences | ratios | rms over the strip, ratios |
+|---|---|---|---|---|
+| meshed | this machine's | 1.16e-04, 1.99e-05, 4.70e-06 | 5.82, 4.23 | 8.09, 3.62 |
+| meshed | image's | 1.21e-04, 1.00e-05, 3.78e-06 | 12.1, **2.66** | 12.3, **2.72** |
+| refined | this machine's | 1.26e-04, 2.35e-05, 3.42e-06 | 5.37, 6.87 | 4.60, 10.5 |
+| refined | image's | 1.26e-04, 2.37e-05, 3.43e-06 | 5.30, 6.92 | 4.37, 10.9 |
+| refined, cut rule, no extension | this machine's | 1.30e-04, 5.17e-05, 2.49e-05 | **2.52, 2.08** | |
+
+On the meshed rungs the strip's rms scatters as its largest does, so the
+shortfall is not one point's: each rung is its own triangulation, with its
+own error pattern at the label, and the image's 0.025 rung sits nearer the
+0.05 one than this machine's. Refined, the two half-discs agree to two
+digits at every strip the case prints, and the jump's O(h) without the
+extension falls short of 3 at both ratios, where on the meshed rungs its
+second read 7.4 (M-670). Newton 7 steps on every rung. Both enabled cases
+together, two binaries at once at 4 threads each: 712 s; peak RSS 7.3 GB
+(9.2 GB for the cut rule's ladder).
+
+### M-784
+
+**THE RELABELLED PLASMA'S DISTANCE FROM THE ONE IT WAS READ OFF FOLLOWS THE
+KNOTS' INTERPOLATION OF THE ANSWER'S CROSSING ON BOTH HALF-DISCS; HOW MANY
+KNOTS MAKE THAT INTERPOLATION FOUR TIMES BETTER THAN 32 IS THE MESH'S.**
+`RotatingMirror`'s `theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge`,
+level 0, `k = 3`, double, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this
+machine's gmsh and under the image's (`tools/ci/image-gmsh.sh`, M-776),
+whose mesh puts a vertex on z = 0 at R = 0.2304 (M-779). "Gap" is the
+interpolant through n uniform knots of the vacuum-gauge answer's own
+crossing (4096 intervals) against that crossing, over 16384 points; "ψ*" the
+midplane-gauge solve of the relabelled tables at n knots against the answer,
+at geq's nodes.
+
+| case, half-disc | n | 32 | 64 | 128 | 256 | 512 | 1024 |
+|---|---|---|---|---|---|---|---|
+| two species, this machine's | gap (m) | 9.48e-07 | 4.71e-07 | 2.39e-07 | 1.22e-07 | 5.82e-08 | 2.09e-08 |
+| | ψ* | 9.40e-09 | | 3.46e-09 | 3.80e-09 | 3.60e-09 | |
+| two species, image's | gap (m) | 5.24e-06 | 6.88e-06 | 3.40e-06 | 1.70e-06 | 8.18e-07 | 3.05e-07 |
+| | ψ* | 9.14e-08 | | 7.51e-08 | 2.19e-08 | 7.59e-09 | |
+| three species 5e18, this machine's | gap (m) | 4.68e-08 | 2.49e-08 | 1.14e-08 | 8.51e-09 | 3.08e-09 | 2.70e-09 |
+| | ψ* | 2.20e-10 | | 7.84e-11 | 8.21e-11 | 5.68e-11 | |
+| three species 5e18, image's | gap (m) | 4.66e-07 | 6.16e-07 | 2.76e-07 | 1.02e-07 | 3.96e-08 | 2.93e-08 |
+| | ψ* | 4.61e-09 | | 2.90e-09 | 6.71e-10 | 3.19e-10 | |
+
+On the image's half-disc the worst gap sits at R_0 = 0.2304, the vertex, at
+every count from 64, and halves per doubling of the knots: O( h ) beside a
+kink. 128 knots there leave it at 0.65 and 0.59 of 32 knots', and ψ* at 0.82
+and 0.63. The case takes the least of 128, 256, 512 and 1024 knots whose gap
+is a quarter of 32 knots' or less: 256 and 128 here, ψ* at 0.40 and 0.36 of
+32 knots'; 512 and 256 on the image's, at 0.083 and 0.146; asserted under
+0.5. The `vacuum_gauge` suite: 64 s on either.
+
+### M-785
+
+**THE INVERSE DRIVER CASE ON TARGETS READ OFF ITS OWN MESH: MET, AND THE FOUR
+CURRENTS BACK TO THE FORWARD FILE'S WITHIN 1.5e-11, ON BOTH HALF-DISCS.**
+`InverseSolve`, `theDriverSolvesAnInverseProblem`, double,
+`OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this machine's gmsh and under
+the image's (`tools/ci/image-gmsh.sh`, M-776), fresh meshes. The shipped
+`examples/machine-f-diiid-inverse.toml` with its `[inverse]` section re-read
+on the run's mesh: machine-f-diiid solved forward through the library with
+its support sweeps, 24 rays bisected for `ψ_h = ψ_bnd`, two dropped near
+the X-point, 22 points as 21 isoflux rows, and the located X-point.
+
+| half-disc | dofs | sweeps, driver and library | driver against library, ψ_h | currents against the forward file's |
+|---|---|---|---|---|
+| this machine's | 29,088 | 3, 3 | 7.8e-16 | 1.22e-11 |
+| image's | 29,160 | 3, 3 | 1.5e-15 | 1.47e-11 |
+
+On the image's half-disc the shipped targets, read off this machine's mesh,
+leave the best fit a largest target residual of 6.461e-06, and the driver
+exits 4.
+
+### M-786
+
+**TCV SHAPED FROM COLD: THE FIRST ATTEMPT STALLS ON ABOUT HALF OF NEARBY
+MESHES, WHICH HALF MOVES WITH THE THREAD COUNT, AND THE RETRY RUNG CLOSES
+MOST STALLS BUT NOT ALL.** `examples/machine-d-tcv-shaped.toml` through
+`meq-run`, double, `MKL_NUM_THREADS=1`, PlasmaSize 0.95 to 1.05 times the
+file's 0.0429, each its own gmsh mesh, on this machine's gmsh and under the
+image's (`tools/ci/image-gmsh.sh`, M-776). "Rung" is the retry rung, the
+first attempt having stopped moving (8 steps under 1/64 of the Newton step).
+`OMP_NUM_THREADS=3`, threaded PARDISO:
+
+| PlasmaSize scale | this machine's gmsh | image's gmsh |
+|---|---|---|
+| 0.95 | rung, **exit 2** | rung, exit 0 |
+| 0.975 | first attempt, exit 0 | rung, **exit 2** |
+| 1 | rung, exit 0 | first attempt, exit 0 |
+| 1.025 | first attempt, exit 0 | rung, exit 0 |
+| 1.05 | rung, exit 0 | rung, exit 0 |
+
+Every exit 0 lands on the reference's axis, ( 0.9151, −0.0023 ), psi_ax
+within 1.3e-04 of it on the three middle meshes. At `OMP_NUM_THREADS=4`
+(`theTcvShapedSolvesFromColdOnThreeNearbyMeshes`) the image's 1 and 1.025
+solve on the first attempt and its 0.975 stalls and its rung exits 2 again;
+this machine's 0.975, 1, 1.025 read first attempt, rung, first attempt,
+all exit 0. On the shipped mesh the first attempt stops at a merit of
+2.3e-02 of its first after 16 steps, and the rung converges after 209
+iterations, crawling 45 steps in a row below 1/64 of the Newton step; the
+failing rungs stop at 0.41 of their first merit.
+
+**Where the iterations go** (`--profile`, `--trace-solver-reproducible 4`,
+this machine's gmsh; the answer's X-point is ( 0.7502, −0.5495 ), 5e-4 m
+from its seed ( 0.75, −0.55 )). Each iterate's own saddle, located
+independently by `CriticalPointFinder` from the seed and from the X-point
+unknown, against the unknown itself, on the shipped mesh's first attempt:
+
+| step | X-point unknown | `|q|` there | the iterate's saddle |
+|---|---|---|---|
+| 0 | ( 0.750, −0.550 ) | 4.9e-03 | ( 0.743, −0.606 ) |
+| 1 | ( 0.775, −0.738 ) | 5.3e-03 | ( 0.839, −0.757 ) |
+| 3 | ( 0.945, −0.541 ) | 2.1e-02 | ( 0.790, −0.557 ) |
+| 7 | ( 0.890, −0.477 ) | 1.3e-02 | ( 0.783, −0.431 ) |
+| 9–16 | ( 0.857, −0.331 ) | 9.0e-03 | ( 0.780, −0.282 ) |
+
+The first step's X-point move is ( 0.099, −0.752 ), of which the frozen
+field's `−J⁻¹q` is ( −0.013, −0.067 ): the rest is the field's change at
+the point, the first step's full trial multiplying the merit by 16.6. The
+unknown then lags the saddle by 0.08 to 0.16 m, and **the saddle itself
+climbs 0.27 m above the answer's**: from step 9 every step is damped to
+4.9e-4 with successive field residuals parallel to 1e-5. Placing the
+unknown on the located saddle at every trial (a probe, not a route) does
+not close it: three of the ten meshes above still exit 2, the shipped one
+among them, its first attempt following a second saddle to `R = 0`. So
+the X-point is the symptom: the field's iterates drift to a state whose
+null is far above the answer's, and the linear tracking of it is not what
+stalls. The retry rung's failures press the unknown against its 0.1225 m
+relocation cap, 8 to 10 of each step's 12 trials refused there, until no
+damping is finite.
+
+**THE MACHINE HAS AT LEAST THREE DISCRETE EQUILIBRIA, AND THE COLD START
+LIES BETWEEN THEIR BASINS.** Each restarted from its own `.nc` through the
+shipped configuration, with nothing changed, converges in 2 or 3 steps
+and stays:
+
+| | `psi_ax` | `psi_bnd` | X-point | axis |
+|---|---|---|---|---|
+| A, the reference | 2.2505e-02 | 4.038e-03 | ( 0.750, −0.550 ) | ( 0.9151, −0.0023 ) |
+| B (image's gmsh, 1.025) | 2.5042e-02 | 5.689e-03 | ( 0.606, −0.830 ) | ( 0.9300, −0.0019 ) |
+| C (this machine's gmsh, 1.025) | 1.4491e-02 | 6.034e-03 | ( 0.624, −0.837 ) | ( 0.843, ±0.27 ), two maxima |
+
+The cold first step heads for B's and C's lower X-point: its trials put the
+null at ( 0.849, −1.302 ), ( 0.800, −0.926 ), ( 0.775, −0.738 ), and the
+iterate's own saddle reaches ( 0.839, −0.757 ) after it.
+
+**AND WHAT TURNS LEAVING A BASIN INTO A STALL IS THE SOURCE'S JUMP AT THE
+FROZEN EDGE.** The first sweep freezes the support at the guess's flux at
+the seed, 4.884e-03, while `psi_bnd` starts at 0 and `F` is evaluated at
+the live labels, so wherever the live `psi_bnd` is not the frozen edge `F`
+is cut there at `p′( Psi_live )`, a jump nothing in the Jacobian carries
+(M-315's mechanism). `Psi_live` at the frozen edge, against `p′`'s peak of
+8.5e+03:
+
+| | `Psi_live` at the frozen edge | `p′` there |
+|---|---|---|
+| first attempt, step 0 | 0.28 | 1.3e+03 |
+| first attempt, stalled, steps 9–16 | 0.54 | 4.0e+03 |
+| retry rung, crawling, steps 3–199 | 0.20 to 0.21 | 1.0e+03 |
+| retry rung, converged first sweep | 0.046 | 4e+01 |
+
+Every stalled first attempt and crawl on the ten meshes sits at
+`|Psi_live| ≥ 0.09`. At the stall the field block's deviation from the
+linear prediction falls by 1.9 to 2.7 a halving, not 4: a first-order term
+the Jacobian lacks. Three probes on the ten meshes, each through a
+temporary switch:
+
+| probe | exit 0 | via the rung | what it says |
+|---|---|---|---|
+| `psi_bnd` started at the frozen edge | 10 | 4 | the first step still carries `psi_bnd` 0.9e-03 above the edge, `Psi_live` −0.08 to −0.18, and the four stall there |
+| the support live inside Newton (`PlasmaSupportSweeps = 0`) | 0 | — | a moving cut is no better |
+| `F`'s argument zero at the frozen edge, `dF/dpsi_bnd` zero with it (M-315's C) | 10 | 5 | the jump gone: first attempts converge their first sweep, and **two report B and C with exit 0** |
+
+The cut rule, which carries the edge term, is not a probe here: beside a
+one-sided support it refuses the X-point's doubly cut elements and lands
+elsewhere (CE-5). So the stall is a cold diverted solve leaving the
+reference's basin, and the frozen edge's jump is why it crawls instead of
+arriving: remove the jump and the solve arrives, at whichever equilibrium
+the first steps chose. Which one, and whether the stall catches it first,
+moves with the mesh and the thread count.
+
+### M-787
+
+**B FITTED ALONG A LINE HAS ONE WELL ON EVERY LINE SERVED, AND IS CLOSER TO THE
+FIELD THAN THE FIELD READ POINT BY POINT.** `q̃` is continuous across an
+element's face with a slope that jumps there, so `|q̃|` along a line has wells no
+deeper than the mesh's error. GFFP's bounce average refuses a line with a second
+well of any depth (`BounceAverage::requireSingleWell`). The fit
+(`InverseBandFamily.cpp`, `FitRule`): 128 Gauss–Chebyshev points a line, one
+degree for the family, one block of eight past the last whose coefficients
+(summed in the block, rms over the lines) stand above twice the median block of
+degrees 33 to 64. Free, it is in `σ`; `even` below is in `s` with its odd terms
+zero, on lines solved whole. Under `[conductors] UpDownSymmetric` the lines are
+their own images, `σ` is `s`, and the fit is even (M-788).
+
+`mirror-rotating`, 41 lines of 65 nodes on `ψ_N ∈ [0, 1]`, the band at 33 × 2 ×
+33, double. Errors are rms over lines and nodes, of `B` at the midplane, against
+the band map's `B` at `k = 4`, level 2, made even; `throats` are the two end
+nodes alone. Wells count the lines with other than one minimum on their nodes;
+for `q̃` a second count is on 513 points a line.
+
+| k, level | `q̃` point by point: wells | error, throats | the fit's degree, free / even | wells | free: error, throats | even: error, throats |
+|---|---|---|---|---|---|---|
+| 2, 0 | 1, 2 | 3.7e-4, 6.4e-5 | 24 / 24 | 0 | 3.2e-4, 6.7e-5 | 3.2e-4, 6.4e-5 |
+| 3, 0 | 1, 4 | 1.9e-4, 6.6e-5 | 24 / 24 | 0 | 1.7e-4, 6.8e-5 | 1.6e-4, 6.7e-5 |
+| 2, 1 | 0, 1 | 7.1e-5, 9.9e-6 | 32 / 32 | 0 | 6.2e-5, 9.2e-6 | 6.0e-5, 7.5e-6 |
+| 3, 1 | 0, 0 | 1.6e-5, 5.9e-6 | 32 / 32 | 0 | 1.2e-5, 6.3e-6 | 1.2e-5, 6.2e-6 |
+| 2, 2 | 0, 0 | 6.2e-6, 2.3e-6 | 32 / 40 | 0 | 4.3e-6, 3.0e-6 | 4.4e-6, 2.6e-6 |
+| 3, 2 | 0, 0 | 7.9e-7, 3.9e-7 | 40 / 48 | 0 | 5.7e-7, 5.3e-7 | 5.4e-7, 2.9e-7 |
+
+`everyLineServedHasOneWell` (`MirrorGeometryWells`) asserts it as a session is
+served, at Target 1e-3 with the band's counts the ladder's: 65 × 2 × 65 at each
+of its rungs. There `q̃` point by point leaves two lines wrong on their nodes at
+each of the two on the opening mesh. The degree is not delicate: from the last block above the noise to two
+past it no line has a second well on any rung, and wells come back at degree 64
+free and 96 even.
+
+**The coupled GF1 run** (`../baseline/gf1-coupled-2026-12-23`, 301 lines of 65
+nodes, `k = 3`, Target 1e-3), its converged state restarted on its own mesh and
+its last state's `B`:
+
+| | lines whose least `B` is off `s = 0` | odd part, rms | from the band's map, interior lines, rms | gffp-batch, 17 surfaces, two species |
+|---|---|---|---|---|
+| `q̃` point by point | 25 | 3.6e-5 | | refuses `x = 0.44`, both species |
+| the fit, free | 0 | 2.1e-5 | 3.6e-5 | 34 of 34 rows answered |
+| the fit, even | 0 | 0 | 3.4e-5 | 34 of 34 rows answered |
+
+`R` along the lines is within 4.6e-8 m of the first run's, the fit's `B` from `q̃`'s by 2.3e-5 rms
+and 5.5e-4 at worst. A family there costs 0.60 CPU s to read against 1.53, since
+the field is read at 128 points a line and not at every quadrature and status
+point.
+
+**`R` and `φ` along the same 301 lines, at no threshold.** `R` is the band's own
+expansion: on 8001 points a line it has one maximum and one minimum a half, on
+every line, the minima at `|s|` 0.995 to 0.997, by the node where `B` peaks. Its
+maximum is on the node `s = 0` on every line, and off the midplane by at most
+`s = 5.0e-4` between nodes (`x ≤ 0.02`; the first node is at 2.4e-3). Up-down it
+differs by 1.2e-6 of `R_mid` rms, 1.9e-5 at worst. `φ_j - φ_mid` is `c(ψ)( R² -
+R_mid² )` with `c > 0` to 1.2e-15 of its range, so its shape is `R`'s. From the
+midplane to `B`'s peak, `B` and `qφ - mΩ²R²/2` both rise at every node of all 602
+halves for the electrons and for deuterium, so `μB + qφ - mΩ²R²/2` has one well
+at every `μ`; with `q̃`'s `B` point by point 25 halves fail.
+
+**The band's map is the more accurate `B` away from the edge lines**: 3.1e-5,
+1.5e-5, 5.0e-6, 1.3e-6, 4.0e-7 and 1.4e-7 down the table's rows, 4 to 12 times
+under the fit, against a reference that is itself a map's. It is not what is
+served: B is the solved field's (the user, 2026-11-26 and 2026-12-23), and the
+map's carries the data's round-off by about `N²` in single precision (M-585).
+
+**Its kinks as the state or the label moves are more, and smaller.** A sample
+that crosses an element face turns every node of its line. Along `M-593`'s state
+direction, `t ∈ [−128, 128]`, on the session band (25 lines of 49 nodes, `k =
+2`), 36 of the 1225 `B_j` kink, on four lines, by 3.7e-4 of `B_j`'s scale at
+most; point by point 2 do, by 1.0e-3 (`MirrorFamilyTangent`). Between kinks the
+derivative is exact: on the MaNTA adapter's fixture at `k = 3`, `dB_j_dx` is
+Richardson's difference of the served values at the steps clear of a kink, where
+neighbouring extrapolations agree to 3e-9 of its scale, and `x ∓ 1e-3` reads
+across one at two of the three lines, by up to 1.3e-3
+(`test_the_nodes_x_derivatives_are_the_lines_differenced`).
+
+### M-788
+
+**A SYMMETRIC MACHINE'S BAND SOLVED ON ITS UPPER HALF: EVERY LINE ITS OWN IMAGE
+TO THE BIT, THE SAME LINES, AND AN EIGHTH OF THE LU.** Under `[conductors]
+UpDownSymmetric` the band's boundary data, `F` and ends are their even parts
+about `z = 0` (`meq::upDownSymmetricProblem()`: each value the mean of the two
+halves'), and it is solved on `σ ∈ [0, 1]` with `Z = 0` and `R_σ = 0` at `σ = 0`.
+On a line that crosses `z = 0` at a right angle `d/dl` is `d/dz`, and these are
+what the whole band's two interface rows reduce to for a line that is its own
+image. The answer is kept over the whole of `σ`, the lower half the upper's
+image.
+
+**It is the whole band of the same even data.** The circle with an odd error put
+into the flux (`1e-3 R Z`), `F` (`1e-2 Z`) and the lower end (1e-3 m), 17 × 13
+nodes: solved whole on the raw data its odd part is 1.7e-3; the half's is zero,
+and it is the whole band of the even data to 4e-16 m on two `σ` domains and
+6e-16 on four (`aSymmetricBandIsItsUpperHalfAndTheImageToTheBit`). Off the
+ladder it is 1.3e-12 from the closed form.
+
+**The coupled GF1 state** of M-787, restarted on its own mesh with the key set:
+`R`, `B` and `φ` are their own images to the bit on all 301 lines, `R`'s one
+maximum and `B`'s one minimum on the midplane, one well a line. From the whole
+band's lines `R` moves 5.8e-7 of `R_mid` rms and 9.4e-6 at worst, their odd part,
+and `B` 1.0e-9 rms and 2.4e-8 at worst. `gffp-batch`, on
+the baseline's batch file with these `B`, `R` and `φ`, answers 34 of 34 rows.
+
+**The cost**, CPU seconds of a cold solve of the circle at fixed counts in
+double, one thread, five factorisations, on a machine with other work:
+
+| nodes | | unknowns | all | assembly | LU | a kept solve |
+|---|---|---|---|---|---|---|
+| 33 × 2 × 33 | whole | 4356 | 6.11 | 0.11 | 5.52 | 59.8 ms |
+| | upper half | 2178 | 0.81 | 0.03 | 0.68 | 12.9 ms |
+| 65 × 2 × 65 | whole | 16900 | 275.5 | 1.18 | 268.8 | 849 ms |
+| | upper half | 8450 | 38.6 | 0.38 | 36.8 | 221 ms |
+
+**The tangent.** `E'` on the upper half is the frozen state's central difference
+on `mirror-rotating` to 4.7e-8 of each kind's scale at steps 0.5 and 1, the
+difference's round-off, with `B` at the nodes to 3.1e-10 (`MirrorFamilyTangent`,
+the session band, 25 × 25). The adjoint pair is at round-off (M-827).
+
+### M-789
+
+**A DISTRIBUTION'S MOMENTS READ OFF ITS `( E, μ )` CELLS HAVE NO QUADRATURE
+ERROR, AND COST 0.2 TO 0.7 MS A POINT.** `meq::DistributionSurface`
+(`ANISOTROPY-PLAN.md` AN-7a). The error left is `f_s`'s own approximation on its
+mesh. A bi-Maxwellian, `T_∥ = 1`, `T_⊥ = 1.6`, on a wedge to `E = 48 T_∥`
+graded quadratically to the origin, against its closed forms at six `( B, U )`;
+the moments are `n`, `p_∥` and `p_⊥`, the derivatives `n`'s and `p_⊥`'s in `B` and
+`U`, each error relative (`aBiMaxwellianConvergesToItsClosedForm`):
+
+| degree | | 16² cells | 32² | 64² | 128² | order over the ladder |
+|---|---|---|---|---|---|---|
+| 1 | moments | 2.6e-3 | 1.1e-3 | 2.3e-4 | 1.3e-5 | 2.6 |
+| | derivatives | 2.5e-1 | 2.3e-2 | 1.1e-2 | 1.5e-3 | 2.4 |
+| 2 | moments | 3.9e-4 | 4.5e-5 | 9.3e-7 | 1.6e-7 | 3.8 |
+| | derivatives | 1.1e-2 | 1.4e-3 | 1.1e-4 | 8.3e-6 | 3.5 |
+| 3 | moments | 2.7e-5 | 7.8e-7 | 2.3e-8 | 3.3e-10 | 5.4 |
+| | derivatives | 3.7e-4 | 4.4e-5 | 1.1e-6 | 5.9e-8 | 4.2 |
+
+**The quadrature's own share**: 16 more points on every panel move the moments
+by under 1e-12 of themselves and the derivatives by under 1e-10, with the
+turning surface along an edge, through a vertex and 1e-12 to 1e-7 from one
+(`morePointsChangeNothing`, on an `f_s` that jumps across every edge).
+
+**With the factor `e^{−E/T}`** a Maxwellian and its `ψ_N`-slope are their closed
+forms to round-off on cells up to 48 `T` high
+(`aMaxwellianIsItsClosedFormOnCellsManyTemperaturesHigh`), and more points
+change nothing there either.
+
+**The cost** at 432 cells, one of GFFP's own mesh sizes, values and slopes
+together, one core of a machine with other work on it, a point:
+
+| degree | `f_s` a polynomial | times `e^{−E/T}` |
+|---|---|---|
+| 2 | 171 µs | 521 µs |
+| 3 | 278 µs | 714 µs |
+
+A residual reads every surface of a transport cell and every species at 1e5 to
+1e6 points, several times each in `B`'s root, so it cannot read the cells:
+AN-7b tabulates.
+
+### M-790
+
+**A GIVEN DISTRIBUTION'S PRESSURE, TABULATED: 1.7 S ON TEN CORES FOR GF1'S 96
+SURFACES, 1e-3 OF ITS FIRST DERIVATIVES, AND A READ IN 0.32 µS.**
+`meq::DistributionPressure` (`ANISOTROPY-PLAN.md` AN-7b), by
+`tests/performance/DistributionTableScaling`: MaNTA's 24 cells at `k = 3`,
+two species, 432 `( E, μ )` cells a surface at degree 3 with the factor, `B`
+from 1.45 to 6 T, both species 1.45 `T` deep at the throats, `f_s` a Maxwellian
+less its value on the loss boundary: a model, and not GFFP's. The error is
+against the same surfaces' `( E, μ )` cells read point by point, at 480 points
+with `B` moved up to 4.75% off the line's, the largest over all of them: of
+`∂P/∂B` and `∂²P/∂B²`, times `B` and `B²`, over the transport cell's largest
+`P`; of `∂P/∂ψ_N` and `B ∂²P/∂ψ_N∂B` over its largest `∂P/∂ψ_N`. Ten threads:
+
+| nodes, `B` × `U` | build | cores busy | table | `∂P/∂B` | `∂P/∂ψ_N` | `∂²P/∂B²` | `∂²P/∂ψ_N∂B` |
+|---|---|---|---|---|---|---|---|
+| 9 × 5 | 0.53 s | 9.9 | 0.3 MB | 2.5e-3 | 4.0e-3 | 8.5e-2 | 9.4e-2 |
+| 17 × 5 | 0.96 s | 10.0 | 0.7 MB | 1.3e-3 | 3.1e-3 | 6.8e-2 | 9.2e-2 |
+| 17 × 9 | 1.71 s | 9.9 | 1.2 MB | 1.1e-3 | 9.9e-4 | 6.8e-2 | 4.0e-2 |
+| 33 × 9 | 3.29 s | 10.0 | 2.3 MB | 6.4e-4 | 7.6e-4 | 1.0e-1 | 2.0e-2 |
+| 33 × 17 | 6.18 s | 10.0 | 4.3 MB | 1.4e-4 | 4.2e-4 | 5.3e-2 | 1.5e-2 |
+
+* **The table falls slower here than its order**, `f_s` having a corner on the
+  loss boundary and jumps between its cells. On a smooth `f_s` it keeps it, over
+  9 to 65 nodes a side: 8.6e-5 to 2.0e-8 in `P`, 1.2e-3 to 2.3e-6 in the first
+  derivatives, 3.2e-2 to 6.2e-4 in the second, orders 4.0, 3.0 and 1.9
+  (`theTableConvergesToTheCellsItWasMadeFrom`).
+* **A read is 0.32 µs and a field strength from `|q|` 0.56 µs**, one core, both
+  species. The same point off the cells is 6.0 ms.
+* **The ranges** of the 24 transport cells, from 73 872 points, take 0.11 s.
+* The handed values and slopes miss belonging to one function a transport cell
+  by 3.8e-3 of its largest `p_∥`.
+
+### M-791
+
+**THE SOLVER ON ONE PRESSURE FUNCTION `P( ψ_N, R, z, B )` CONVERGES AT `k+1`,
+`k+1` AND `k+2`, AND ITS NEWTON IS QUADRATIC.** `meq::PressureSource`
+(`ANISOTROPY-PLAN.md` AN-7c), on a manufactured solution whose `P` reads `B` as
+`−( c/μ₀ ) ln B`, so that `Δ = −c/B²`, `B` about 1.3, on a fitted box
+(`PressureFunctionConvergence`). `L₂` errors at `h = 0.01875` and the last
+rate:
+
+| `c` | `k` | `ψ_h` | rate | `q_h` | rate | `ψ*` | rate | Newton |
+|---|---|---|---|---|---|---|---|---|
+| +0.25 | 1 | 1.32e-5 | 2.00 | 3.23e-5 | 2.00 | 1.01e-7 | 2.99 | 6 |
+| | 2 | 7.69e-8 | 3.00 | 1.30e-7 | 3.00 | 3.09e-10 | 4.00 | 6 |
+| | 3 | 1.84e-10 | 4.00 | 5.32e-10 | 4.00 | 1.04e-12 | 5.00 | 6 |
+| | 4 | 9.51e-13 | 5.00 | 1.99e-12 | 4.96 | 4.4e-15 | round-off | 6 |
+| −0.25 | 1 | 1.54e-5 | 2.00 | 4.12e-5 | 2.00 | 1.41e-7 | 2.98 | 5 |
+| | 2 | 8.84e-8 | 3.00 | 1.46e-7 | 3.00 | 3.98e-10 | 3.98 | 5 |
+| | 3 | 2.31e-10 | 4.00 | 5.42e-10 | 4.00 | 1.16e-12 | 4.99 | 5 |
+| | 4 | 1.75e-12 | 5.00 | 3.47e-12 | 4.97 | 4.9e-15 | round-off | 5 |
+
+* **With a conductor's field subtracted** the rates are the same at
+  `k = 1, 2, 3`: `q_h` 2.00, 3.00 and 3.99, `ψ*` 2.99, 3.99 and 5.00.
+* **Newton**, restarted from the solved state moved by 1e-2, 1e-3 and 1e-4:
+  `r₁/r₀²` is 5.90e-4 at `c = −0.25` and 6.32e-4 at +0.25, the same to four
+  digits at the last two, split or whole. With both labels unknown it is 0.327
+  and 0.321, and 0.233 and 0.228.
+* **The labels as unknowns** leave `ψ_h` and `q_h` at the same rates and are
+  themselves within 6e-10 at `k = 3` on the finest mesh.
+
+### M-792
+
+**WHAT A KINETIC CODE HANDS OVER, SOLVED ON THE ROTATING MIRROR: THE ROTATING
+SOURCE'S EQUILIBRIUM TO 4e-8, A BI-MAXWELLIAN'S CLOSED FORM TO 1e-9.** geq's
+machine and plasma (MR-4), `k = 2`, `f_s( E, μ )`, `φ( ψ_N, z )` and `ω` through
+`meq::DistributionPressure` (`PressureMirror`). The misses are RMS over a cloud
+in the machine region, in Wb/rad. The mesh's own miss between levels 0 and 1 is
+1.2e-4.
+
+Whole Maxwellians against `meq::NormalisedRotatingSource`, `φ` and `R( ψ_N, z )`
+read on the reference's lines, 3 degrees a transport cell:
+
+| packs | level | 4 transport cells | 32 |
+|---|---|---|---|
+| subtracted | 0 | 3.7e-7 | 4.5e-8 |
+| meshed | 0 | 5.8e-7 | 4.6e-7 |
+| meshed | 1 | 2.1e-7 | 1.6e-8 |
+
+`Δ` is zero to the bit there. The same Maxwellians on `( E, μ )` cells, through
+the table, 16 transport cells, against the whole ones:
+
+| table, `B` × `U` | `ψ` | largest `Δ` |
+|---|---|---|
+| 9 × 5 | 3.0e-9 | 1.9e-11 |
+| 17 × 9 | 4.5e-9 | 4.0e-12 |
+| 33 × 17 | 5.0e-9 | 1.6e-13 |
+
+The table is of `p_s exp( U/T )`, which a Maxwellian makes constant in `U`, so
+`Δ` is round-off on any nodes.
+
+A bi-Maxwellian on cells at four times the density, against its closed form,
+transport cells, cells in `μ` and table refined together:
+
+| `T_⊥/T_∥` | `Δ` | 8 transport cells, 9 × 5 | 16, 17 × 9 | 32, 33 × 17 | leaving `Δ` out |
+|---|---|---|---|---|---|
+| 0.5 | 0 to 0.0536 | 6.3e-6 | 1.9e-7 | 1.0e-9 | 2.0e-4 |
+| 1.3 | −0.0529 to 0 | 5.8e-6 | 5.9e-8 | 1.0e-9 | 1.8e-4 |
+
+* **17 × 9 nodes and 16 transport cells are enough here**: 2e-7 of `ψ`, under
+  the mesh's own miss by three orders.
+* **At `T_⊥/T_∥ = 1.5` the plasma is mirror unstable**, there is no equilibrium,
+  and the solve is refused by name.
+* **The packs subtracted and meshed are one equilibrium**: 1.2e-4, 2.6e-6 and
+  9.5e-7 apart on levels 0, 1 and 2, at each of `T_⊥/T_∥` = 1, 0.5 and 1.3.
+* **On the exact cut rule**, the box's ends meshed: held less rotating 4.5e-8
+  subtracted and 4.4e-7 then 1.3e-8 meshed, as on the fixed rule; at
+  `T_⊥/T_∥ = 0.5` the two rules are 1.2e-7 then 2.2e-9 apart.
+
+### M-793
+
+**A JUMP OF `Δ` AT A LABEL COSTS `q_h` UP TO AN ORDER BESIDE IT AND `ψ_h`
+NOTHING.** `meq::PressureSource` on the exact cut rule, `j = 0`, on a closed
+form between two circular labels on unfitted triangles (`PressureCutRule`):
+`F` jumps at both, and `Δ` by 0.1 at the outer and 0.2 at the inner, or their
+negatives, or not at all. The labels are given. `L₂` errors at `n = 128`, on a
+rule exact for both labels, and the rates of the two refinements from
+`n = 32`; at `k = 3`, `n = 64` and the one:
+
+| `Δ` at the labels | `k` | `ψ_h` | rates | `q_h` | rates | `q_h`, over 0.04 from both |
+|---|---|---|---|---|---|---|
+| none | 1 | 2.5e-5 | 1.80, 1.72 | 5.9e-5 | 1.68, 1.64 | 2.6e-5 |
+| | 2 | 6.9e-6 | 1.44, 1.53 | 2.2e-5 | 1.43, 1.49 | 4.6e-6 |
+| | 3 | 1.1e-5 | 1.50 | 3.8e-5 | 1.47 | 3.7e-6 |
+| 0.1, 0.2 | 1 | 2.6e-5 | 1.80, 1.71 | 2.3e-4 | 0.90, 0.71 | 2.9e-5 |
+| | 2 | 7.3e-6 | 1.43, 1.50 | 9.7e-5 | 0.79, 0.63 | 1.0e-5 |
+| | 3 | 1.1e-5 | 1.45 | 9.0e-5 | 0.80 | 1.8e-5 |
+| −0.1, −0.2 | 1 | 2.6e-5 | 1.79, 1.71 | 2.0e-4 | 1.08, 0.75 | 3.4e-5 |
+| | 2 | 7.8e-6 | 1.41, 1.44 | 8.4e-5 | 0.82, 0.67 | 1.5e-5 |
+| | 3 | 1.2e-5 | 1.47 | 7.9e-5 | 0.95 | 1.9e-5 |
+
+* **Why**: with `F`'s jump alone `q` is continuous with a kink and both fields
+  are at `j + 1.5`. With `Δ`'s, `∇̄ψ` itself jumps at the label, and no
+  polynomial on a cut element follows it: an error of a fixed size over a band
+  one element wide, a half order.
+* **Beyond `k = 1` the degree buys nothing**, as with any unfitted edge at
+  `j = 0`.
+* **The labels as unknowns, read at points on the cut elements**, are within
+  2.8e-4 at `n = 32` and 7.6e-5 at 64, with a jump of `Δ` or without,
+  and `∫F/R` over the cut plasma tends to the closed form's zero, 5e-4 and
+  9e-5 against `∫|F|/R` of 7.9e-2.
+* **Newton with both labels unknown and both edges moving is of order 2.00 to
+  2.02** between restarts at 1e-4 and 1e-5, and of order 1.00 with the edges'
+  terms left out, which leaves 2.2e-2 to 2.6e-2 of `r₀`.
+
+### M-794
+
+**A PLASMA HANDED BACK IS THE ANSWER IT CAME FROM, AND ITS MAXWELLIANS AS `f_s`
+ON CELLS ARE THE SAME PLASMA.** `HeldSession`. Route A's GF1 answer, three
+species, handed back on 32 transport cells of degree 3:
+
+| | `k = 2` | `k = 3` |
+|---|---|---|
+| Newton steps | 2 | 1 |
+| `ψ`, of the span | 8.3e-6 | 4.2e-6 |
+| the labels, of the span | 4.4e-7 | 1.3e-7 |
+| content: carbon | 5.5e-6 | 3.5e-6 |
+| content: deuterium | 2.4e-6 | 1.4e-6 |
+| content: electrons | 1.1e-6 | 1.2e-6 |
+| angular momentum | 2.8e-6 | 5.5e-7 |
+
+Both answers' contents are read on their bands' lines.
+
+* **The charge the grid carries** at route A's own points is 0.105 of the
+  electrons' on 16 cells and 8.8e-3 on 32, worst in the last cell.
+* **As `f_s` on cells, `k = 2`**: 1 Newton step, `ψ` 3.1e-9 of the span from the
+  Maxwellians' and every content within 2.1e-5. The pressure's table carries it
+  on nine nodes in `U`, over a stretch of up to 24 temperatures, where `f_s`
+  ends; carbon's own `U` goes on past a hundred.
+* **On geq's mirror**, 8 cells: 1.05 times the density moves `ψ` by 1.4e-4 of
+  the span, and two starts of it are 4.9e-15 apart; its Maxwellians as `f_s` on
+  cells are 7.7e-7 of the span from theirs in `ψ` and 4.1e-4 in a content,
+  which is what eight transport cells carry.
+
+### M-795
+
+**A BI-MAXWELLIAN IS ITS CLOSED FORM IN THE FILE, AND WHAT A HELD ANSWER
+COSTS.** `HeldSession`, geq's mirror on 16 cells. The `.nc`'s grid against the
+closed form at the file's own `B`, of each quantity's largest, on the pressure's
+table of `B` by `U` nodes, for a tilt of +0.411 T:
+
+| | 17 × 9 | 33 × 17 |
+|---|---|---|
+| `n_s` | 2.7e-6 | 2.4e-6 |
+| `p_∥` | 9.1e-6 | 7.9e-6 |
+| `p_⊥` | 4.8e-5 | 1.2e-5 |
+| `Δ`, absolute | 2.4e-7 | 2.8e-8 |
+| the mirror margin, absolute | 1.7e-5 | 4.4e-6 |
+
+What does not fall is the 16 transport cells'.On the
+lines each one's extremes of `Δ` are the closed form's at its own points to
+1.5e-7 and 3.3e-8, and its least margin to 1.9e-5 and 4.6e-6.
+
+**The cost on GF1**, `k = 2`, 128 lines, three species, 15 threads on 16
+cores, 2 Newton steps from route A's answer: a resolve is 0.26 s as Maxwellians
+and 0.66 s as `f_s` on cells, and its snapshot, the band and the lines read off it, 0.15 to 0.21 s.
+
+### M-796
+
+**A HELD PLASMA'S FIELD LINES ARE ITS FIELD'S.** `HeldSession`, geq's mirror,
+`PlasmaSize` 0.1, a bi-Maxwellian of tilt `t` on 16 transport cells at six times
+the density of route A's answer. The band's lines, at 25 by 25 nodes a
+domain, against the traced contours of the same answer, 13 lines, each
+quantity's largest gap over its largest:
+
+| | `Δ` | `R` | `B` | `V′` | `L` | `∂R/∂V` |
+|---|---|---|---|---|---|---|
+| `k = 2`, `t = 0` | 0 | 4.5e-5 | 6.0e-4 | 4.9e-4 | 8.5e-7 | 7.6e-4 |
+| `k = 2`, `t = +1.542 T` | to −3.6e-2 | 3.3e-4 | 1.9e-3 | 1.3e-3 | 5.6e-6 | 2.3e-3 |
+| `k = 2`, `t = −0.308 T` | to 5.1e-3 | 2.7e-5 | 4.2e-4 | 3.5e-4 | 3.6e-7 | 5.4e-4 |
+| `k = 3`, `t = 0` | 0 | 1.8e-5 | 1.4e-4 | 2.2e-4 | 3.1e-7 | 2.8e-4 |
+| `k = 3`, `t = +1.542 T` | to −3.6e-2 | 6.0e-5 | 4.3e-4 | 6.1e-4 | 1.1e-6 | 7.6e-4 |
+| `k = 3`, `t = −0.308 T` | to 5.1e-3 | 1.1e-5 | 9.7e-5 | 1.5e-4 | 1.9e-7 | 2.0e-4 |
+| `k = 4`, `t = 0` | 0 | 5.1e-6 | 1.0e-4 | 6.8e-5 | 8.7e-8 | 1.9e-4 |
+| `k = 4`, `t = +1.542 T` | to −3.6e-2 | 2.1e-5 | 2.5e-4 | 1.9e-4 | 4.2e-7 | 4.6e-4 |
+| `k = 4`, `t = −0.308 T` | to 5.1e-3 | 3.8e-6 | 7.4e-5 | 4.9e-5 | 5.8e-8 | 1.3e-4 |
+
+* **65 by 65 nodes move none of them**: at `k = 2`, `t = +1.542 T`, `R` is
+  3.2e-4 and `B` 1.9e-3. What is left is the solve's.
+* **Each part of `1 − Δ` left out**, at `k = 3` and the first tilt: out of the
+  band's equation, `R` is 1.9e-3 off and `V′` 7.3e-3; out of `B`'s reading, `B`
+  is 8.5e-3 off and `∂R/∂V` 1.5e-2.
+* **`∂B/∂ψ` at fixed `s`**, summed over the lines from `ψ_N` 1/4 to 3/4, is
+  `B`'s change across them to 2.2e-3, 1.1e-2 and 1.3e-3 of its largest at the
+  three tilts; with `B`'s gradient left as the flux's, the last two are 0.12
+  and 2.5e-2.
+* **Route A's lines come back** (M-794's plasmas): on GF1 within 2.0e-6 at
+  `k = 2` and 3.4e-7 at `k = 3`, and on geq's mirror, 8 cells, within 1.6e-6.
+* **A circle under four laws** (`InverseBandTests`), one domain and two: 4e-5 to
+  5e-5, 2e-6 and 1e-7 at 9, 13 and 17 nodes a direction, within twice the
+  isotropic band's own.
+
+### M-797
+
+**A HELD PLASMA'S LINES CARRY WHAT WAS HANDED, AND A RUN OF THEM REPEATS.**
+`HeldSession`, geq's mirror, `k = 2`, route A's answer handed back, on every
+line the session serves; each quantity's largest gap from route A's over its
+largest. The fixture's profiles have knots at sixteenths, inside eight cells and
+on the faces of sixteen:
+
+| | 8 cells | 16 cells |
+|---|---|---|
+| content | 4.4e-4 | 1.2e-6 |
+| angular momentum | 5.0e-4 | 8.8e-7 |
+| `φ` | 4.5e-4 | 3.0e-6 |
+| `n` | 4.9e-4 | 2.3e-6 |
+| `R_0` | 1.0e-5 | 6.3e-7 |
+| `dφ/dx` | 1.3e-2 | 6.7e-5 |
+| `dn/dx`, Maxwellians; `f_s` on cells | 6.6e-3; 6.6e-3 | 2.5e-5; 8.5e-5 |
+| `dR_0/dψ` | 1.2e-3 | 1.6e-4 |
+
+Four plasmas in turn, density, `φ` and `ω` all changed, 2 Newton steps each: the
+same bits by the same session run again and by a new one, no step at an input
+stated twice, and the last reached by another path within 2.0e-11 of the span.
+`dZ_j/dx` along a direction is the differenced resolve's (`ContentResponse`) to
+5.7e-5 to 5.7e-4 of its scale, 0.24 to 0.32 of the differencing's own error.
+
+### M-798
+
+**A HELD PLASMA HAS MORE THAN ONE EQUILIBRIUM ON GF1.** `meq.manta` at MaNTA's
+first GF1 state (`tests/data/mirror-manta-gf1.toml`), `k = 3`, 3292 elements,
+`τ = 10/max( R, 0.1 m )`: the content-driven answer's own `φ`, `ω`, `R_0` and
+densities handed back, from two starts.
+
+| | 8 cells | 16 cells |
+|---|---|---|
+| warm from that answer: Newton steps | 2 | 2 |
+| `ψ_inner` against its 1.185e-3 | −1.3e-3 | −4.3e-4 |
+| the lines' `R`, of its largest | 9.1e-5 | 3.5e-5 |
+| residual charge, the inmost surface's | 0.13 | 0.03 |
+| from the configuration's tables: Newton steps | 5 | 5 |
+| `ψ_inner` | +9.0e-2 | +9.0e-2 |
+| the lines' `R` | 1.5e-2 | 1.5e-2 |
+| residual charge, the inmost surface's | 0.99 | 1.14 |
+
+Both are converged, and the second does not move with the transport cells: it is
+another equilibrium of the same input. The centrifugal exponent is 6 to 14
+there, measured from the `R_0` given, so a line 3% in from it has lost its
+balance of charge. At `τ₀` = 3, 10 and 30 it is the same one. At the box's own
+`τ₀ = 3` seven elements of the first are past the fold criterion and the answer
+is refused.
+
+### M-799
+
+**THE LOOP ROUND A HELD PLASMA, AT A FIXED TRANSPORT STATE.** `PythonMantaGiven`
+and `PythonMantaGivenGF1`. A line solve in the kinetic code's place finds, on the
+lines MEQ served, the `φ`, `ω` and densities that hold MaNTA's contents and
+angular momentum neutral at every node; MEQ solves that plasma; and so on. What a
+pass moves is the lines' `R`, `B`, `V′` and `L_∥`, against those the plasma was
+computed on, of each one's largest.
+
+| pass | geq's mirror, 8 cells, mixed | GF1, 16 cells, handed straight back | GF1, 16 cells, mixed |
+|---|---|---|---|
+| 1 | 1.7e-3 | 1.6e-4 | 1.6e-4 |
+| 2 | 1.6e-5 | 3.9e-4 | 3.9e-4 |
+| 3 | 3.5e-8 | 9.8e-4 | 1.6e-4 |
+| 4 | 2.0e-10 | 2.9e-3 | 1.2e-4 |
+| 5 | 2.5e-13 | no equilibrium | 4.4e-5 |
+| 6 | | | 5.0e-6 |
+| 7 | | | 1.5e-6 |
+| 8 | | | 8.5e-8 |
+
+* **On GF1 the plain loop runs away along one direction, by 2.2, 3.0 and 2.7
+  a pass** and with one sign, on 8 and 32 cells as on 16. A gain above one is
+  not cured by under-relaxation. Mixed is `LineMixer` at depth 3; at depth 1
+  it stalls near 1e-5 to 1e-4.
+* **What the fixed point misses is the transport cells'**: `φ`, `ω` and the
+  densities are carried between the nodes as MaNTA's polynomials with their own
+  slopes. Of each one's largest, and the largest residual charge:
+
+| | deuterium | electrons | momentum | charge |
+|---|---|---|---|---|
+| geq's mirror, 8 cells | 8.0e-3 | 1.0e-3 | 1.9e-3 | 0.105 |
+| 16 cells | 4.9e-4 | 6.1e-5 | 1.2e-4 | 6.7e-3 |
+| GF1, 8 cells | 2.7e-2 | | | 0.75 |
+| GF1, 16 cells | 2.4e-3 | 3.0e-4 | 6.2e-4 | 0.18 |
+
+* **Its lines are the content-driven answer's** to 2.0e-4 on geq's mirror and
+  4.4e-4 on GF1. On geq's mirror the largest is `V′`'s, and it is MEQ's own
+  mesh and band and not the transport cells': 2.0e-4, 1.1e-4 and 3.8e-5 on 8, 16
+  and 32 cells with 25 band nodes in `ψ` at `k = 2`, and on 16 cells 6.2e-5 with
+  49 nodes and 3.2e-5 with `k = 4` as well. The fixed `τ` a held plasma takes is
+  no part of it.
+* **The band's law at a cell's face**: read on whichever side the last bit of
+  `ψ` falls, a node at `ψ_N = 1/2` moves the lines by 1.2e-4 from pass to pass
+  and the loop stops there; read as the two sides' mean it does not.
+* A pass is 2 to 3 Newton steps.
+
+### M-800
+
+**A mirrorfp CLOSURE ON GF1, IN geq, HELD.** `export_closure.py`: cases/gf1's
+machine, labels and tapered plasma, deuterium's pressures a mirrorfp table's in
+units of the local `n_D T_i`; `B_mid( ψ_N )`, `Z_thr` and the map held off the
+isotropic answer, the `B` in `Δ` live, no filter, the divergence form, Picard to
+1e-9. The tables: A, mirrorfp's `gf1_0p2e20_voltage_closure_iter3.npz`, kinetic
+electrons; B, `p2_closure_gf1.npz`; C, `p3_ba_seed_closure_1e20.npz`. The
+fraction is of the closure, beside the rest as Maxwellian deuterium.
+
+| table | peak `n_e` | fraction | grid | least `μ₀( p_∥ − p_⊥ )`, T² | least `Δ`: isotropic `B` | solved | least `B`, `z = 0`, T |
+|---|---|---|---|---|---|---|---|
+| A | 0.2e20 | 1 | 257² | −0.209 | −0.210 | **−0.413** | 0.704 |
+| A | 0.4e20 | 1 | 129² | −0.418 | −0.473 | no answer | |
+| B | 0.6e20 | 1 | 257² | −0.189 | −0.235 | −0.587 | 0.545 |
+| B | 0.8e20 | 1 | 129² | −0.252 | −0.334 | no answer | |
+| B | 1e20 | 0.25 | 257² | −0.079 | | −0.139 | 0.608 |
+| B | 1e20 | 0.5 | 257² | −0.158 | | −0.374 | 0.571 |
+| B | 1e20 | 0.75 | 257² | −0.237 | | −0.918 | 0.473 |
+| B | 1e20 | 0.8 | 257² | −0.252 | | −1.214, not elliptic | 0.426 |
+| B | 1e20 | 1 | 129², 257² | −0.316 | −0.440 | no answer | |
+| C | 1e20 | 1 | 129² | −0.433 | −0.608 | no answer | |
+
+* **geq's self-convergence**, the largest gap in `ψ` over the label span: A at
+  0.2e20, 2.7e-4 from 129² to 257² and 6.4e-5 from 257² to 513²; B at 1e20 and a
+  half, 1.4e-3 and 3.4e-4. Second order.
+* **"No answer" is geq's field reversal**: the midplane `ψ` stops being
+  monotonic however small the Picard step.
+* **Where the operator is elliptic is `−1 < Δ < 1`** (AN-6a). Picard converges at
+  0.8 of B, past it, and says nothing.
+* **`|Δ|` within 0.02 of a label** is below 3e-4 in every row, and at the box's
+  end below 6e-5.
+* **The held closure as a table**, A at 0.2e20 (`--tables`): `μ₀( p_∥ − p_⊥ )`
+  reaches 0.209 T² and the bracket 3.04e5 Pa. The largest error of a bicubic
+  spline through a uniform `( ψ_N, |z| )` table, of each one's largest:
+
+  | cells each way | `μ₀( p_∥ − p_⊥ )` | bracket |
+  |---|---|---|
+  | 64 | 9.3e-3 | 2.1e-2 |
+  | 128 | 3.4e-4 | 5.3e-3 |
+  | 256 | 3.7e-5 | 4.5e-4 |
+
+* **The closure has a corner across `z = 0`**: it is a function of `|z|` whose
+  spline ends there on a secant's slope and not on zero. Tabulated across
+  `z = 0` instead, the error falls at first order and is 5.4e-3 on 256 cells.
+* A 129² solve is 1 to 2 s, 257² 4 to 8 s, 513² about 75 s, on one busy core.
+
+### M-801
+
+**MEQ ON A mirrorfp CLOSURE, AGAINST geq** (ANISOTROPY-PLAN.md AN-6e). GF1's
+machine, labels and profile shapes at a peak `n_e` of 2e19, deuterium's
+pressures M-800's table A, held; `tools/geq-benchmark/closure_case.py` writes the
+problem and geq's answer, `reference/closure/`. The two closure tables, 257
+knots in `Ψ` by 49 in `|z|`, are read by both codes through one interpolant, so
+their own error, 1.3e-4 of the largest `μ₀( p_∥ − p_⊥ )` and 1.3e-3 of the
+largest bracket, is in neither side. `RotatingMirrorClosure`, on `builds/one-well`.
+
+**The two sources**, MEQ's at geq's own answer, no solver, at the 625 nodes of
+the shared 65 × 65 grid inside the plasma with `z ≥ 0`:
+
+| geq's grid | `F` differs, of its largest | with the Maxwellian bracket | `Δ` differs |
+|---|---|---|---|
+| 129² | 3.1e-3 | 0.45 | 5e-16 |
+| 257² | 2.3e-4 | 0.45 | 4e-16 |
+| 513² | 6.6e-5 | 0.45 | 3e-16 |
+
+**The two answers.** MEQ in the midplane gauge, `τ = 3/max( R, 0.1 m )`, `k = 3`, a
+mesh with faces along `z = 0`, from the vacuum, read by `ψ*` at geq's shared
+nodes but its corners; in Wb/rad, where the closure moves geq's answer by
+4.9e-3 and the label span is 5.7e-2:
+
+| | largest | rms |
+|---|---|---|
+| MEQ − geq 129² | 1.80e-5 | 3.09e-6 |
+| MEQ − geq 257² | 4.15e-6 | 6.19e-7 |
+| MEQ − geq 513² | 8.52e-7 | 9.73e-8 |
+| geq 257² − geq 513² | 3.30e-6 | 5.43e-7 |
+| MEQ's own error, level 1 against 2, bounded | 1.31e-7 | 1.06e-8 |
+
+* **They close on each other at geq's rate**: 2.12 then 2.29 a doubling at the
+  largest and 2.32 then 2.67 rms, where geq's three grids give 2.07 and 2.19.
+* **`Δ` reaches −0.413**, and Newton takes 4 steps at level 1 and 5 at level 2,
+  its tail quadratic.
+* **None of the closure is the Maxwellian plasma**: an empty bracket to the bit,
+  and an empty `Δ` beside it, whose flux law is another integrator, to 6e-15 of
+  a state of 0.134.
+
+### M-802
+
+**THE MIDPLANE GAUGE UNDER A `Δ` THAT READS `B`.** `μ₀Δp = −0.1 T²` of M-335's
+shape, geq's two species, level 0, `k = 3`, 16 knots:
+`RotatingMirrorAnisotropicMidplane`. The gauge's row at a crossing against a
+difference ladder of the field's own sum, of the derivative:
+
+| derivative of `ψ( R_0k, 0 )` in | largest miss | least ladder spread | without `Δ`'s terms |
+|---|---|---|---|
+| the state | 2.1e-11 | 4.3e-11 | 7.1e-3 to 7.7e-2 |
+| `ψ_inner` | 7.3e-12 | 2.4e-11 | 1.9e-2 to 7.0e-2 |
+| `ψ_bnd` | 4.3e-12 | 1.6e-11 | 3.2e-3 to 3.8e-2 |
+
+* **The labels' columns**, source and flux law together, miss the residual's own
+  differences by 7e-11 to 9e-11, inside the ladder's spread; on M-801's closure,
+  bracket and `Δ`, by 1.6e-10.
+* **Newton is quadratic**: 5.5e-1, 6.9e-5, 1.8e-8, 4.8e-15 from the vacuum.
+
+### M-803
+
+**A mirrorfp CLOSURE FROM A FILE** (ANISOTROPY-PLAN.md AN-6f): M-801's case as
+`tools/geq-benchmark/cases/closure/meq.toml`, `k = 2`, `PlasmaSize` 0.1 on 1178
+elements, the exact cut rule and the following `τ`, cold.
+`RotatingMirrorDriver`'s `theClosureThroughTheDriverIsTheLibrarys` and
+`ClosureMirror`, on `builds/one-well`.
+
+| | |
+|---|---|
+| driver against library, `ψ_h` over 7068 dofs of largest 9.6e-3 | 4.4e-16 |
+| the closure's effect on it | 4.9e-3 |
+| Newton steps, each | 5, the last orders 1.61 and 2.02 |
+
+**What the `.nc` says**, at the grid's 519 plasma nodes with the whole
+deuterium's closure, and at 529 with half of it:
+
+| | whole | half |
+|---|---|---|
+| `Δ` down to | −0.409 | −0.135 |
+| largest `p_∥`, Pa | 8.7e4 | 6.2e4 |
+| least `1 − Δ` | 0.99997 | 0.99998 |
+| **least mirror margin** | **−1.39** | 0.37 |
+| `Δ`, and the mirror margin, from the tables and geq's formulae | 4e-16, 2e-15 | 4e-16, 3e-14 |
+
+* **The whole closure is past the mirror limit** at `z = 0`, `ψ_N = 0.50`; at
+  `k = 3` its margin is −1.31. The equation stays elliptic, and both codes solve it.
+* **The drawn `B`**, against the grid's at the elements' centres: `Δ` moves it by
+  0.22 T of 4.0 T, and the two agree to 8.9e-3 T, the difference of `q_h` and
+  the grid's own flux.
+
+### M-804
+
+**`B` ALONG A LINE UNDER A CLOSURE HAS A CORNER AT THE MIDPLANE.** M-803's case,
+13 lines, 65 or fewer band nodes. One Chebyshev series across the corner misses
+`B` beside it by an amount no mesh reduces, and rings at the throats; a series on
+each half, the two meeting at the midplane, misses it by the mesh's error
+(`BandFamilyOptions::midplaneCorner`). Largest `field_fit_residual`, T:
+
+| `PlasmaSize`, `k` | one series | one a half |
+|---|---|---|
+| 0.1, 3 | 3.4e-3 | 1.7e-3 |
+| 0.05, 2 | 3.0e-3 | 6.8e-4 |
+| 0.05, 3 | 2.9e-3 | 1.9e-4 |
+
+On a closed form with such a corner, `aCornerAtTheMidplaneIsFittedOnItsHalves`:
+2.9e-3 of `B` and 1.8e-15.
+
+**The band's lines against the traced ones**, 33 nodes, the largest difference
+over the slot's largest:
+
+| | `R` | `Z` | `B` | `V'` | `L` | `dR/dV` |
+|---|---|---|---|---|---|---|
+| the closure, `k = 2` | 1.0e-3 | 1.0e-5 | 6.3e-3 | 7.8e-4 | 1.2e-5 | 1.6e-2 |
+| `k = 3` | 3.2e-4 | 3.1e-6 | 2.1e-3 | 1.7e-4 | 2.5e-6 | 5.7e-3 |
+| `Δ = −0.3 f h`, `k = 2` | 6.0e-4 | 1.0e-5 | 2.9e-3 | 5.2e-4 | 1.2e-5 | 3.3e-3 |
+| `k = 3` | 1.5e-4 | 4.5e-6 | 1.0e-3 | 1.7e-4 | 3.8e-6 | 9.5e-4 |
+
+**Second wells.** From `ψ_N = 0.67` outward `B` has its least at `|z|` from 0.03
+to 0.13 m, up to 2% below the midplane's: the same at both degrees, on both
+meshes and with either fit, and the isotropic plasma on the same coils has none.
+It is the equilibrium's. Further in, some lines have a second well within 0.011 m
+of `z = 0`, `B` there below the midplane's by up to 1.3e-3 T at `PlasmaSize` 0.1,
+`k = 3`, 7e-4 at 0.05, `k = 2`, and 3e-5 at 0.05, `k = 3`: the mesh's error at the
+corner, which the one series smooths over.
+
+
+
+### M-805
+
+**THE PATCH'S QUADRATIC PART FROM THE LOCATED X-POINT'S HESSIAN IS
+CONSISTENT AT `k+1`, ITS THREE COLUMNS ARE THE RESIDUAL'S DERIVATIVE, AND
+THE BORDERED STEP CARRYING THEM IS NEWTON'S: WITHOUT THEM THE MODEL'S MISS
+STAYS PUT AS THE DAMPING FALLS.** `CutBorderJacobian`, double.
+`CutPlasmaEdge::xPointLocatedHessian`: on every element of the anchored
+patch `Λ = ψ_b + ½ ΔxᵀHΔx + ( ψ_h − T₂ )`, `Δx = x − x_X`, `T₂` the
+element polynomial's second-order Taylor part at `x_X` and
+`H = R_X sym( ∇q_h( x_X ) )` three border unknowns, each row `H − h( U, x_X )`
+re-read at every refresh; the corner carries `∂h/∂x_X`, the rows `∂h/∂U`
+on the X-point element's `q` dofs, the columns
+`−s ∫ [F] φ_i ( ∂Λ/∂H )/( R |∇Λ| ) ds`. `x_X`'s columns take
+`∂Λ/∂x_X = −HΔx − ∇P₃`, `P₃` the polynomial's cubic Taylor part.
+
+The patch's area against the exact cut, the quartic saddle, summed over the
+13 elements about `x_X` at the saddle (`thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder`,
+`H` read from `∇ψ/R` projected at degree `k`, as the solver reads `q_h`):
+
+| `k` | n = 8 | 16 | 32 | 64 | orders | the element's own Hessian, orders | control: `H_Rz` moved by 5% of `√|H_RR H_zz|`, orders |
+|---|---|---|---|---|---|---|---|
+| 2 | 1.137e-03 | 1.255e-04 | 1.280e-05 | 1.061e-06 | 3.18, 3.29, 3.59 | 3.04, 3.30, 3.81 | 2.41, 1.85, 2.14 |
+| 3 | 4.338e-04 | 2.569e-05 | 1.267e-06 | 4.609e-08 | 4.08, 4.34, 4.78 | 4.10, 4.38, 4.80 | 2.32, 2.32, 2.35 |
+
+Scaling `H` is no control: at `k = 2` the remainder is zero and the patch's
+level set is `H`'s own, so `1.05 H` reads the same areas to every digit.
+
+Element by element (`thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives`,
+x_X 0.015 m off the saddle, 7 cut elements on one ring and 11 on two),
+relative to a central difference:
+
+| | `k = 2` | `k = 3` | `k = 2`, two rings |
+|---|---|---|---|
+| along the dofs | both sides zero, ≤ 1.1e-10 of the residual per unit `ψ` | 4.2e-10 to 3.0e-07 | zero, ≤ 1.1e-10 |
+| the current row, along the dofs | zero, ≤ 1.0e-11 | 5.2e-11 to 4.8e-09 | zero, ≤ 1.0e-11 |
+| `x_X`'s columns | 1.0e-06 to 7.2e-06 | 1.2e-06 to 1.4e-05 | 1.0e-06 to 7.2e-06 |
+| `H`'s columns | 5.6e-09 to 7.8e-08 | 4.9e-09 to 8.5e-08 | 5.6e-09 to 3.0e-07 |
+| the current row against `H` | 4.8e-09 to 7.8e-08 | 4.0e-09 to 5.8e-08 | 4.8e-09 to 7.8e-08 |
+| `H`'s column times `|H|`, of the residual | 7.4e-02 to 2.0 | 6.3e-02 to 1.6 | 7.3e-02 to 2.0 |
+
+At `k = 2` the patch's cut does not move with its own dofs at all: it moves
+with them only through `H` and `x_X`, in the rows.
+
+On the diverted machine at pedestal 0.02 from A's root at 0.01, 2642
+elements (`theLocatedHessiansCouplingIsTheResidualsDerivativeAlongTheStep`,
+`setDirectionCheck()`): the Newton model's miss
+`‖( R( t ) − R₀ )/t + R₀‖/‖R₀‖`, `H` and every border re-read at the moved
+state, at `t` = 1e-2, 1e-3, 1e-4:
+
+| step | `‖R₀‖` | with `H`'s columns | `H`'s columns weighted 0 (the control) |
+|---|---|---|---|
+| 0 | 1.55e-04 | 6.26e-03, 6.27e-04, 6.27e-05 | 6.62e-03, 2.18e-03, 2.09e-03 |
+| 1 | 8.05e-05 | 6.13e-03, 6.19e-04, 6.19e-05 | 6.41e-03, 1.81e-03, 1.70e-03 |
+| 2 | 5.10e-05 | 2.65e-04, 2.65e-05, 2.65e-06 | 9.17e-04, 8.72e-04, 8.71e-04 |
+| 3 | 1.34e-06 | 1.35e-04, 1.35e-05, 1.53e-06 | 2.36e-03, 2.36e-03, 2.36e-03 |
+| 4 | 1.81e-08 | 5.47e-07, 5.30e-06, 5.12e-05 | 1.17e-03, 1.17e-03, 1.17e-03 |
+
+With the columns the miss falls as `t` until step 4, whose `R₀` is low
+enough that the difference's round-off, `ε‖R‖/( t ‖R₀‖ )`, rises as `t`
+falls; without them it stays at the missing term. The case asserts the
+ratio from 1e-3 to 1e-4 on steps 0 and 1: 0.100 and 0.100 with, 0.958 and
+0.938 without. Both arms converge to the same root (`ψ_ax` 8.303787555e-02),
+in 6 steps with the columns and 7 without, the field 1.34e-06, 1.81e-08,
+1.69e-13 against 1.35e-06, 1.87e-08, 2.18e-11, 1.12e-13. Peak resident
+memory 0.72 GB.
+
+Not covered: a curved X-point or patch element (refused by name), the
+conductor split (refused), `k = 1` (refused: `T₂` needs `k ≥ 2`), a Device
+(refused, TODO's CE-6 list); `j ≥ 1`, where `[F] = 0` and the columns are
+zero (M-806).
+
+
+### M-806
+
+**THE THREE `j ≥ 1` ROOTS STAND UNDER THE LOCATED HESSIAN, EACH CONVERGING
+WARM, QUADRATICALLY, IN 3 TO 5 STEPS, NONE CRAWLING, AND NONE MOVING BY MORE
+THAN 1e-9 IN `ψ_ax`.** `CutBorderJacobian`'s
+`theThreeRootsStandUnderTheLocatedHessian`, double. A from the shipped
+mesh's cold solve as built, B and C from one refinement's (M-449), each
+carried to the shipped mesh; each solved warm on its mesh under the patch,
+its quadratic part each element's own and the located Hessian's, one change:
+
+| root | elements | steps | field residual, the located Hessian | best tail orders: field, axis, current | `ψ_ax`, the located Hessian | its own | apart |
+|---|---|---|---|---|---|---|---|
+| A | 2642 | 3 | 1.99e-05, 4.53e-08, 2.63e-13 | 1.98, 1.99, 1.84 | 8.266113589e-02 | 8.266113492e-02 | 9.6e-10 |
+| B | 2642 | 5 | 1.05e-03, 7.21e-05, 5.18e-07, 1.16e-09, 1.1e-15 | 2.28, 2.37, 2.72 | 8.486740190e-02 | 8.486740175e-02 | 1.5e-10 |
+| B | 10701 | 5 | 5.28e-04, 3.76e-05, 3.09e-07, 2.41e-10, 1.5e-16 | 2.00, 2.53, 2.66 | 8.487063576e-02 | 8.487063576e-02 | 1.4e-14 |
+| C | 2642 | 5 | 1.07e-03, 7.26e-05, 3.36e-07, 1.11e-09, 2.6e-16 | 2.67, 2.55, 2.52 | 8.052104213e-02 | 8.052104204e-02 | 9.3e-11 |
+| C | 10701 | 5 | 5.25e-04, 3.48e-05, 1.80e-07, 5.11e-10, 3.7e-16 | 2.41, 4.15, 3.03 | 8.057057426e-02 | 8.057057426e-02 | 7.4e-13 |
+
+`ψ_b`'s and XP-3's rows, linear and met at a warm root, read their
+evaluation round-off on A (7e-15) and are not read for an order there. At
+`j ≥ 1` `[F] = 0`, so the coupling's columns vanish and the roots move only
+through the patch's volume integrals near `x_X`; the coupling's control is
+M-805's, at `j = 0`. The shipped mesh's cold `j ≥ 1` solve from `ψ_b = 0`
+under the patch still ends at the relocation cap at step 11, the field
+residual parked at 6.17e-03 (M-455's).
+
+
+### M-807
+
+**UNDER THE LOCATED HESSIAN A CONVERGES AT EVERY LEVEL TO 172583 ELEMENTS
+AT PEDESTALS 0.02 AND 0.03, IN 4 OR 5 STEPS, NONE CRAWLING: THE 172583
+STALL AT 0.03 IS GONE. AT 0.03 THE DIFFERENCES' LAST PAIR READS 1.76, 1.73,
+1.47; AT 0.02 THE LAST PAIR DOES NOT FALL.** `CutBorderJacobian`'s
+`theDivertedMachineUnderRefinementWithTheLocatedHessian`, double, run by
+name: A as built at `j ≥ 1` on the shipped mesh, continued in the pedestal
+in stages of 0.01, then each level from the one below (M-454's study), the
+patch's quadratic part the located X-point's Hessian (M-805) and, one change,
+each element's own (`xPointLocatedHessian = false`). Peak resident memory
+6.8 GB with 172583 elements.
+
+| pedestal | quadratic part | steps: 2642's stage, 10701, 43026, 172583 | `ψ_ax` | `ψ_b` | scale |
+|---|---|---|---|---|---|
+| 0.02 | located | 6, 4, 4, 4 | 8.303787555e-02, 8.300274806e-02, 8.300237630e-02, 8.300207546e-02 | 3.348839305e-02, 3.348061972e-02, 3.348062978e-02, 3.348063541e-02 | 0.998117, 0.998186, 0.998191, 0.998204 |
+| 0.03 | located | 6, 5, 5, 5 | 8.330117103e-02, 8.328482096e-02, 8.328691508e-02, 8.328753519e-02 | 3.413086906e-02, 3.412810505e-02, 3.413130423e-02, 3.413226772e-02 | 1.001745, 1.002431, 1.002564, 1.002612 |
+| 0.02 | its own | 6, 4, 5, **not in 201** | 8.303886174e-02, 8.300312909e-02, 8.300234469e-02 | 3.348904422e-02, 3.348086728e-02, 3.348059766e-02 | 0.998136, 0.998193, 0.998190 |
+| 0.03 | its own | 6, 5, 5, stalls (M-458) | 8.330177146e-02, 8.328502101e-02, 8.328664233e-02 | 3.413127344e-02, 3.412822485e-02, 3.413107396e-02 | 1.001758, 1.002435, 1.002556 |
+
+Differences between levels, and the orders of neighbouring pairs:
+
+| pedestal | quadratic part | `ψ_ax` | orders | `ψ_b` | orders | scale | orders |
+|---|---|---|---|---|---|---|---|
+| 0.02 | located | −3.513e-05, −3.718e-07, −3.008e-07 | 6.56, 0.31 | −7.773e-06, +1.006e-08, +5.635e-09 | 9.59, 0.84 | +6.898e-05, +5.888e-06, +1.227e-05 | 3.55, −1.06 |
+| 0.03 | located | −1.635e-05, +2.094e-06, +6.201e-07 | 2.96, 1.76 | −2.764e-06, +3.199e-06, +9.635e-07 | −0.21, 1.73 | +6.859e-04, +1.326e-04, +4.785e-05 | 2.37, 1.47 |
+| 0.02 | its own | −3.573e-05, −7.844e-07 | 5.51 | −8.177e-06, −2.696e-07 | 4.92 | +5.671e-05, −2.729e-06 | 4.38 |
+| 0.03 | its own | −1.675e-05, +1.621e-06 | 3.37 | −3.049e-06, +2.849e-06 | 0.10 | +6.769e-04, +1.215e-04 | 2.48 |
+
+Each element's own rows reproduce M-454's and M-460's to every printed
+digit on this branch. Under each element's own Hessian 172583 at 0.02 does
+not converge in 201 steps and crawls, as at 0.03 (M-458): the field residual
+3.56e-02, 3.69e-07, 1.44e-08, 1.36e-08, 4.06e-09, then 2.7e-09 down to
+2.3e-09 for the remaining steps at dampings 5e-04 to 0.5, the longest crawl
+46 steps; 30 minutes' wall, peak 6.3 GB. Where it stops, `ψ_ax`
+8.300212486e-02, it is 4.9e-08 from the located Hessian's answer. `ψ_b`'s order 0.10 at 0.03 over three levels is
+−0.21 under the located Hessian over the same three; the fourth level's
+pair reads 1.73. Every level's Newton tail at 172583 under the located
+Hessian: at 0.02 the field 3.56e-02, 3.65e-07, 9.23e-09, 2.99e-13; at 0.03
+3.59e-02, 1.25e-06, 1.51e-07, 4.20e-11, 3.1e-16. Wall time 2 minutes for
+both pedestals to 172583 at OMP 8.
+
+Not covered: a fifth level (above the 8 GB a run may take); `k = 3`; B and
+C at `j = 0`; why the 0.02 ladder's last pair does not fall.
+
+
+### M-808
+
+**ON CE-5'S LIVE SUPPORT, psi_bnd STARTED AT THE STARTING STATE'S FLUX AT THE
+X-POINT SEED TAKES EVERY DIVERTED EXAMPLE BUT ONE TO EXIT 0, FOUR OF THEM
+WHERE MAIN FAILS; THE ROWS CE-5 MOVED TO B COME BACK TO MAIN'S, TWO MOVE TO
+ANOTHER EQUILIBRIUM, AND TCV SHAPED REACHES A COLD ON ALL SIX OF ITS THREE
+NEARBY MESHES UNDER BOTH GMSH BUILDS.** Every shipped `examples/*.toml`
+through `meq-run`, one run each, double, OMP 4, `--trace-solver-reproducible
+4`, two runs at once on an otherwise idle machine. Main is the gate's build of
+94d24f2a (the sweeps and the freeze; main's later commits change no tokamak
+row); CE-5 is `feature/ce5-on-main` at 635356b (main with CE-5 merged, `psi_bnd`
+from zero); the seed is the same with `psi_bnd` started at the starting
+state's total flux at the X-point seed wherever the X-point is an unknown.
+`r` is 1 where the first attempt failed and the bordered Picard rung
+converged. Rows not listed exit 0 on all three with the same `ψ_ax` to every
+printed digit, or exit 1 on all three (`manufactured`, the same refusal).
+
+| example | main: exit, `ψ_ax` | CE-5 | CE-5 with the seed: exit, `ψ_ax`, `r` |
+|---|---|---|---|
+| diverted-tokamak (the limiter point, no X-point unknown) | 0, 8.266089e-02 | 0, 8.486310e-02 | 0, 8.486310e-02, 0 |
+| diverted-tokamak-generated | 0, 8.266115e-02 | 0, 8.486705e-02 | 0, 8.266117e-02, 1 |
+| diverted-tokamak-xpoint | 0, 8.266089e-02 | 0, 8.486740e-02 | 0, 8.266114e-02, 1 |
+| limited-tokamak-filament-curve | 0, 9.273847e-02 | 2 | 2 (two multi-arc elements where the Newton stopped) |
+| machine-a-testtokamak | 0, 8.068041e-02 | 0, 8.484914e-02, crawl 170 | 0, 8.068206e-02, 1, crawl 9 |
+| machine-a-testtokamak-shaped | 0, 8.073564e-02 | 0, 8.484510e-02, crawl 169 | 0, 8.073751e-02, 0 |
+| machine-b-ffprime | 2 | 2 | 0, 9.724036e-02, 1, crawl 195 |
+| machine-b-ffprime-shaped | 2 | 2 | 0, 9.724867e-02, 1, crawl 195 |
+| machine-c-mast | 0, 5.896471e-02 | 2 | 0, 5.896444e-02, 1 |
+| machine-c-mast-shaped | 2 | 0, 9.019574e-02 | 0, 9.019574e-02, 0 |
+| machine-d-tcv | 2 | 2 | 0, 2.254950e-02, 1 |
+| machine-d-tcv-shaped | 0, 2.250492e-02, crawl 45 | 2 | 0, 2.250491e-02, 0 |
+| machine-e-diamagnetic | 0, 8.369145e-02 | 2 | 0, 8.903975e-02, 0: **another equilibrium** |
+| machine-e-diamagnetic-shaped | 0, 8.369947e-02 | 2 | 2: a multi-arc element where the branch stage stopped, then the retry at the cap |
+| machine-g-mastu | 0, 8.804161e-02 | 0, 8.395715e-02 | 0, 8.395715e-02, 0 |
+| machine-g-mastu-shaped | 2 | 0, 9.353423e-02 | 0, 9.381323e-02, 1, crawl 62 |
+| mastu-nke | 0, 9.162569e-02 | 2 (M-708's double root on `R = 0`) | 0, 9.162619e-02, 0 |
+
+The rows that converge on both main and the seed and agree, agree to 2e-05
+relative or better: the cut rule against the fixed. `mastu-nke`'s double root
+is gone because `ψ_h − ψ_b` is no longer zero along `R = 0` at the start.
+
+**TCV shaped from cold** on the meshes of `PlasmaSize` 0.95 to 1.05, this
+machine's gmsh (`g0`) and the CI image's (`g1`), OMP 2, reproducible at 2:
+
+| PlasmaSize | g0 | g1 |
+|---|---|---|
+| 0.95 | exit 2: the branch stage and the retry at the cap | 0, A |
+| 0.975 | 0, A | 0, A |
+| 1.0 | 0, A | 0, A, `r` |
+| 1.025 | 0, A, `r` | 0, A |
+| 1.05 | exit 2: a multi-arc element, then the cap | 0, C (`ψ_ax` 1.359e-02, two maxima) |
+
+A is `ψ_ax` 2.2505e-02 at ( 0.9151, −0.0023 ), X ( 0.7502, −0.5495 ), on
+every mesh it is reached. On CE-5 without the seed, of the six meshes of
+0.975 to 1.025 four exit 2 (g0 and g1 at 0.975 and at 1.0) and
+two reach A.
+
+Probes, not built (one change each, the seed on): the cap off reaches the
+machine's other null or loses the axis (`machine-c-mast` exits 1 with its axis
+at `R = −0.0035`); the trial's X-point projected onto the cap instead of
+rejected closes `machine-e-diamagnetic-shaped`, `machine-g-mastu-shaped` and
+TCV at g0 0.95, and crawls without end in the retry rung, which has no stall
+limit, on four others; the branch stage skipped closes
+`machine-e-diamagnetic-shaped` and fails `machine-b-ffprime` twice and
+`mastu-nke`.
+
+Not covered: repeat runs (one each); thread counts other than these; why
+`machine-e-diamagnetic` moves; the crawls.
+
+
+### M-809
+
+**limited-tokamak-filament-curve ON CE-5: THE FIRST ATTEMPT STOPS BESIDE TWO
+MULTI-ARC ELEMENTS, AND THE RETRY RUNG FROM THE SAME START CONVERGES IN 20
+STEPS TO MAIN'S ANSWER; STARTING psi_bnd AT THE CONTACT INSTEAD TRADES THIS
+CASE FOR ITS SIBLING.** `feature/ce5-on-main` at 982f3de plus one change per
+row, `meq-run`, double, OMP 4, reproducible at 4, one run each.
+
+| change | limited-tokamak-filament-curve | limited-tokamak-filament |
+|---|---|---|
+| none | exit 2: elements 6 and 255 cut into two arcs where the Newton stopped, refused, no rung | 0, 9.309088e-02, 31 steps |
+| the multi-arc stop goes to the bordered Picard rung | **0, 9.273845e-02**, the rung 20 steps, no crawl, 34 to 44 s | 0, unchanged (no stop) |
+| `psi_bnd` started at the starting state's located contact (`max ψ` over the limiter, `ψ_c` included) | 0, 9.273845e-02, 5.7 s, no rung | exit 2: a full step at iteration 19 multiplies `‖r‖` by 32 (the least-bad damping, a decision jump), then a crawl to a multi-arc stop; with the rung as well, the rung crawls to its cap, 370 s |
+
+Main's answer is 9.273847e-02 (M-808): 2e-07 relative, the cut rule against
+the fixed. With the contact start `diverted-tokamak` (the limiter point at the
+X-point, no X-point unknown) reaches 8.266114e-02, A, where from zero it
+reaches B; no other limited row moves. So the contact start is not taken, and
+the rung is: the driver's stop for a tokamak that cannot refine goes to the
+rung before it is refused.
+
+Not covered: why the contact start jumps on the filament sibling; repeat runs.
+
+
+### M-810
+
+**PSEUDO-TRANSIENT CONTINUATION AS THE THIRD RUNG CLOSES MACHINE E SHAPED AND
+NOTHING ELSE MOVES.** `meq::PseudoTransientPolicy`: Newton's linearisation
+with `σ ∫ φ_i φ_j/( R |K| )` on the field block of every element, `σ` from 1
+following the merit (switched evolution relaxation), handed to Newton below
+1e-3 after a whole step; the driver runs it only where the bordered Picard
+rung has failed too, under the same X-point relocation cap. Every shipped
+example through `meq-run`, double, `OMP_NUM_THREADS=4`,
+`--trace-solver-reproducible 4`, against the same tree without the rung:
+
+| | without | with |
+|---|---|---|
+| exit 0 | 46 of 48 | 47 of 48 (`manufactured` exits 1 by design) |
+| machine-e-diamagnetic-shaped | exit 2 | exit 0 through the rung, 9 iterations, `psi_ax` 8.3699e-02 (main's 8.3699e-02) |
+| every other row | | the same rung and digits |
+
+TCV shaped from cold, PlasmaSize 0.95 to 1.05 of the file's on both gmsh
+builds (M-786's ten meshes), `OMP_NUM_THREADS=2`: eight exit 0 as without
+it; g0 at 0.95 and 1.05 exit 2 in the rung. At 0.95 the rung brings the merit
+from 6.3e-02 to 2.66e-03 in four steps and stops there: every halving down
+to 4.9e-04 refused, the step's cosine against the last 1.000, and it ends at
+the cap. A first-order defect of the residual, not of the model: with a
+nonmonotone allowance of 1 or 10 times the merit (`LinearisationChoice::slack`)
+both meshes still exit 2. M-811 is one cause.
+
+The shift moves the direction and not the answer, but a large shift's step
+`−V⁻¹F/σ` descends `‖F‖` only where `JV⁻¹` is positive, which the reaction
+`−dF/dψ` makes false exactly where a machine has several discrete
+equilibria; the rung's fallback is Newton.
+
+### M-811
+
+**THE BORDERED LINE SEARCH READ THE CURRENT ROW OVER THE LAST TRIAL'S PLASMA
+COMPONENT.** Each trial computed `∫F/R − μ₀I_p` before `fieldResidual()`, which
+is what re-makes XP-1's fill at the trial, and the least-bad fallback and the
+restore did the same; so where one damping's fill joined a region the next
+smaller damping's current row still carried it. TCV g0 at 0.95, the first
+attempt's steps 2 to 7: at dampings 1.95e-03 and 9.77e-04 the merit reads
+7.6e-02 against the iterate's 4.6e-02, the current row 1.06e-01 against
+−3.72e-02, while the per-element current taken over the trial's own
+component changes by 4.3e-05; the deviation from the linear prediction
+halves by 0.8 to 1.0 a halving, a jump. With the row read after the
+residual, same configurations as M-810:
+
+| | before | after |
+|---|---|---|
+| shipped examples, exit 0 | 47 of 48 | 47 of 48 |
+| TCV, ten meshes, exit 0 | 8 | 9: g0 at 1.05 through the Picard rung |
+| TCV exits 0 on A ( 0.9151, −0.0023 ) | 7 | 9: g1 at 1.05 now A, not C |
+
+Rows whose answer moves, `psi_ax` (main's in brackets): machine-e-diamagnetic
+8.904e-02 to 8.369e-02 (8.369e-02); diverted-tokamak-xpoint 8.266e-02 to
+8.487e-02 (8.266e-02), diverted-tokamak's own 8.486e-02 beside it;
+machine-a-testtokamak 8.068e-02 to 9.157e-02 (8.068e-02), its shaped twin
+8.074e-02; machine-g-mastu-shaped 9.381e-02 to 9.353e-02, now through the
+pseudo-transient rung (main exit 2); machine-c-mast-shaped's answer unmoved,
+now through the Picard rung after crawling 96 steps.
+
+TCV g0 at 0.95 still exits 2: the pseudo-transient rung reaches a merit of
+1.2e-03 with the X-point at ( 0.750, −0.553 ), and every halving to 4.9e-04
+there still changes the plasma component by 8 to 18 elements, a region
+joining through a second saddle near `ψ_bnd`.
+
+### M-812
+
+**THE PLASMA COMPONENT STOPS AT EVERY SADDLE IT REACHES.** XP-1's fill joins
+whatever is face-connected to the axis's element, so on a near double null the
+iterate's component runs over the second saddle into the far private region
+and back, a region that each halving of the step can add or drop. The fill now
+finds the field's saddles with `ψ_N > −0.5` (`CriticalPointFinder` on the
+iterate), and, nearest the axis first, takes each one the component reaches as
+a line through the saddle normal to the bisector of its private sector (the
+Hessian's positive eigenvector, pointing away from the axis). No interior
+traversal edge crosses a line and the axis component's watershed takes no band
+element beyond one; the elements beyond stay candidates, so their own
+components still contest the band at the pinch (`PlasmaComponent::setBarrier()`).
+Removing them instead hands the axis component the far half of the band:
+machine-f-diiid-inverse's component grew from 392 to 396 elements and its
+targets stopped at 4.2e-08, exit 4.
+
+**AND THE COLD REFERENCE LEFT THE COLD STATE'S COMPONENT BEHIND.** The bordered
+solve's cold residual re-makes the fill on the Dirichlet datum alone; a stage
+that meets its target at iteration 0, as `solveChoosingBranch()`'s patch stage
+does, then kept that support, which where `ψ_bnd < 0` is every element. The
+driver's axis check read it and refused machine-c-mast's converged answer as a
+plasma containing `R = 0`. The iterate's component, saddle lines and candidates
+are restored after the cold reference, not re-made, because the cold state's
+`peakAt()` has cleared the axis seed.
+
+**AND THE PSEUDO-TRANSIENT SHIFT HALVES AFTER A WHOLE STEP** rather than
+doubling after a damped one. On the two TCV meshes the rung reaches, the rung's
+own iterations:
+
+| | doubled when damped (M-810) | neither | halved when whole |
+|---|---|---|---|
+| g0 at 0.95 | 137 | 77, crawling 8 | 7 |
+| g1 at 0.975 | exit 2, multi-arc stop at 330 | 93, crawling 8 | 7 |
+
+All three together, same configurations as M-811:
+
+| | main | M-811 | now |
+|---|---|---|---|
+| shipped examples, exit 0 | 42 of 48 | 47 of 48 | 47 of 48 |
+| TCV, ten meshes, exit 0 | — | 9 | 10, all on A ( 0.9151, −0.0023 ) |
+| table wall, s | 479 | 1038 | 305 |
+
+The slow rows were crawls: machine-b-ffprime 236 s to 6 s, its shaped twin
+199 s to 16 s, machine-c-mast-shaped 141 s to 8 s, machine-g-mastu-shaped
+162 s to 12 s, machine-d-tcv 18 s to 5 s, now all on the first attempt; TCV g0
+at 0.95 and g1 at 0.975 through the pseudo-transient rung, three more through
+the Picard rung.
+
+Rows whose answer moves, `psi_ax` (main's in brackets): diverted-tokamak-xpoint
+8.487e-02 to 8.052e-02 and diverted-tokamak-generated 8.266e-02 to 8.052e-02
+(both 8.266e-02), while diverted-tokamak stays at 8.486e-02 through the Picard
+rung, so the three spellings of one machine reach two answers;
+machine-a-testtokamak 9.157e-02 to 8.068e-02 (8.068e-02), now through the
+Picard rung; machine-g-mastu-shaped 9.353e-02 to 9.541e-02 (exit 2);
+machine-g-mastu 8.396e-02 (8.804e-02) unmoved. Every other row is unmoved to
+the printed digit, the fixed-boundary rows included.
+
+### M-813
+
+**XPOINTBORDER'S BRANCH STAGE UNDER M-812'S SADDLE LINES.**
+`theXPointBorderClosesOnTheSaddle`'s first case, at the library with no retry
+rung. On the stage's iterates `CriticalPointFinder` finds saddles at `ψ_N`
+0.3 to 1.0 inside `ψ > ψ_bnd`: coil humps near ( 1.07, 0.81 ) and
+( 1.4, 0.72 ), and at the start three round-off saddles about the X-point at
+`ψ_N` 0.4. A straight line at each cuts 300 to 1200 of the component's
+about 2270 elements the step the saddle appears; the merit rises at steps 14
+and 18, the axis runs from ( 1.36, 0.00 ) to ( 1.72, 0.12 ) and
+( 2.2, 0.19 ), and the stage stops at the relocation cap or on no finite
+damping. Without the lines (988dca65) it crawls 20 steps and converges on
+freegs4e's answer. The lines that make the slow examples fast are at saddles
+with `ψ_N` in about [−0.01, 0.19] on their iterates.
+
+Four narrower rules, same fixture and the examples table:
+
+| saddle stops the component when | XPointBorder, first case | machine-b-ffprime, s |
+|---|---|---|
+| M-812: the component reaches it | stops at the cap | 6 |
+| `ψ_N ≤ 0` | crawls 20, converges | 258 |
+| no plasma-polarity axis lies beyond its line | stops, 21 steps | 6 |
+| far lobe of `ψ > ψ_saddle`, saddles inside the X-point's cap skipped | stops at the cap | — |
+| that lobe, where `ψ_N = 0` crosses its element or a face neighbour | 200 steps, no convergence | 244 |
+
+Under the last, machine-c-mast-shaped takes 172 s and machine-g-mastu-shaped
+167 s, through the pseudo-transient rung.
+
+### M-814
+
+**THE SHIPPED FREE-BOUNDARY EXAMPLES AGAINST freegs4e**, each file's own
+reference header against the driver at main (0945f1e3) and at M-812, shipped
+meshes, `psi_ax` and the reported X-point. Rows within 0.2% of the reference
+wherever they converge are left out: DIII-D's four, E's two, TCV (no answer
+at main), TCV shaped and limited-tokamak-filament; limited-tokamak-filament-curve
+is 0.37% off in both, and machine-a-testtokamak-shaped is machine A's row to
+three figures in both.
+
+| example | freegs4e | main | M-812 |
+|---|---|---|---|
+| diverted-tokamak | 8.2718e-02, ( 1.0931, −0.6040 ) | 8.2661e-02 | 8.4863e-02 |
+| diverted-tokamak-xpoint | same | 8.2661e-02, ( 1.0931, −0.6035 ) | 8.0521e-02, ( 1.0822, −0.5973 ) |
+| machine-a-testtokamak | same | 8.0680e-02, ( 1.0828, −0.5978 ) | 8.0682e-02, ( 1.0828, −0.5978 ) |
+| machine-b-ffprime | 9.7238e-02, ( 1.0921, −0.6053 ) | exit 2 | 9.7240e-02, ( 1.0922, −0.6052 ) |
+| machine-c-mast | 5.7958e-02, ( 0.6999, 1.1002 ) | 5.8965e-02, ( 0.7085, −1.0958 ) | 5.8964e-02, same |
+| machine-c-mast-shaped | 9.0089e-02, ( 0.6999, 1.1001 ) | exit 2 | 9.0196e-02, ( 0.7004, −1.0994 ) |
+| machine-g-mastu | 8.3895e-02, ( 0.6200, 1.1300 ) | 8.8042e-02, ( 0.4254, −1.9307 ) | 8.3957e-02, ( 0.6214, −1.1298 ) |
+| machine-g-mastu-shaped | 9.3639e-02, ( 0.6191, 1.1304 ) | exit 2 | 9.5414e-02, ( 0.5167, −1.2173 ) |
+
+**THE DIVERTED MACHINE HAS TWO ROOTS AT ITS CURRENT, AND BOTH STAND.**
+Restarted from main's answer, M-812 converges in 2 steps to 8.2661e-02,
+quadratic. The driver's `d I_p/d scale` is −0.31 of `I_p` there, past the
+current limit, and +0.76 at M-812's 8.0521e-02, whose X-point and slope are
+machine A's own root on its own mesh (+0.69). freegs4e's answer is the root
+past the limit. `diverted-tokamak`, posed by the limiter point, reaches a
+third, B (+0.48).
+
+**AT EACH ANSWER, THE SADDLES THE COMPONENT STOPS AT** (M-812's lines, with
+the saddle's `Psi_N`): only the pinned X-point and its mirror at
+`Psi_N = 0` on A, B, TCV, DIII-D, MAST-U and mastu-nke, the interior saddles
+at `Psi_N` 0.06 to 0.40 beyond them. Two answers hold a saddle above
+`psi_bnd`: machine-e-diamagnetic, the upper null at `Psi_N` 0.0016, which
+is freegs4e's active one, `psi_ax` still within 8e-4 of it; and
+machine-g-mastu-shaped.
+
+**MACHINE-G-MASTU-SHAPED IS UNRESOLVED ON ITS SHIPPED MESH.** Through the
+whole solve `psi_h` has two saddle pairs within 0.03 of `psi_bnd` in flux,
+about ( 0.62, ±1.13 ) and ( 0.52, ±1.22 ), 0.13 m apart, 1.3 elements at
+PlasmaSize 0.0994; freegs4e's next saddle is at ( 0.24, ±1.54 ). The X-point
+unknown ends on the second pair, the first 3e-4 above it in `Psi_N`. At
+PlasmaSize 0.05 (8755 elements, the Picard rung) it reaches 9.3617e-02 at
+( 0.6198, −1.1307 ), 2.3e-4 of freegs4e's `psi_ax`. At `k = 3` on the
+shipped mesh every rung stops on a multi-arc element, exit 2.
+
+**THE SADDLES ABOVE psi_bnd AT EVERY ANSWER**, `Psi_N` of each saddle the
+component stops at other than the pinned X-point, every shipped example with
+an X-point border: the mirror null of an up-down symmetric machine at
+−3.1e-05 to 2.1e-05 (MAST, MAST shaped, DIII-D's four, MAST-U, mastu-nke,
+MAST-U shaped at PlasmaSize 0.05 4.2e-07); machine-e-diamagnetic and its
+shaped twin 1.59e-03; MAST-U shaped at 0.0994 2e-04 to 3e-04. The driver
+warns above 1e-04.
+
+**XPOINTOUTER'S BOOTSTRAP** on the live support, pinned 0.05 m off the
+reference null in R and z, converges in 14 steps to `psi_ax` 7.5483e-02, neither
+A nor B; its highest saddle off the axis is the upper null
+( 1.183, 0.792 ). Pinned there, the solve stops at 4.4e-04 of its first
+residual after 200 steps.
+
+### M-815
+
+**MACHINE-C-MAST AGAINST freegs4e, AND WHERE THE DIFFERENCE WAS.** Driver at
+24cb9386 (k = 2, the file's own mesh unless named); freegs4e regenerated with
+today's checkout, 5.7945e-02 at 129² and 5.7929e-02 at 257². Each row adds one
+change to the row above it.
+
+| MEQ run | `psi_ax` | against 129² |
+|---|---|---|
+| the shipped file, P1 HalfHeight 1.45 | 5.8964e-02 | +1.76% |
+| PlasmaSize 0.0617 | 5.8902e-02 | +1.65% |
+| P1 HalfHeight 1.45 × 100/99 (shipped mesh) | 5.8096e-02 | +0.26% |
+| and every PF coil 0.02 m square, CoilSize 0.01 | 5.8086e-02 | +0.24% |
+| P1 × 100/99 at PlasmaSize 0.0617, 0.0309 | 5.8091e-02, 5.8088e-02 | +0.25% |
+| and the regenerated reference's coil currents | 5.8078e-02 | +0.23% |
+| and the reference's spline-fitted p′, ff′ (not the analytic shape) | 5.7969e-02 | +0.04% |
+
+**freegs4e's `Solenoid( Rs, Zsmin, Zsmax, Ns )` is `linspace( Zsmin, Zsmax, Ns )`
+filaments, ends included**: the midpoint rule for a winding Ns/( Ns − 1 ) of
+`Zsmax − Zsmin` tall, which `conductors.py` now writes. MAST's P1 carries
+7.03 MA, 0.35 m from the X-points at `z = ±1.1`, and its 1% of height is
+1.5% of `psi_ax`. The spline fit of the profile, the deviation every
+generated machine's header names, is −0.19%; the rest is at freegs4e's own
+129² to 257² change, 2.8e-04. With the last row's changes the X-point is
+( 0.7018, −1.1000 ) against freegs4e's ( 0.6999, ±1.1002 ), its target.
+
+The examples regenerated with the winding height are compared against
+freegs4e's forward answers in M-816.
+
+### M-816
+
+**fgsref.py's INVERSE SOLVE IS NOT A REFERENCE: ON MAST-U ITS CURRENTS ARE SET
+BY ROUND-OFF.** `G_mastu_simple` asks `SyncConstrain` for two X-points and four
+isoflux pairs, six conditions on thirteen supplies, at Tikhonov
+`gamma = 1e-12`. The same `fgsref.py`, at 129²:
+
+| freegs4e, `gamma` | `psi_axis` | `Pc` |
+|---|---|---|
+| local fork `v0.12.0-60-gcf2b7a3`, 1e-12 | 9.948e-02 | +6.5 MA |
+| PyPI 0.16.0, 1e-12 | 7.69e-02 | −1.35 MA |
+| local fork, 1e-10 | 9.247e-02 | |
+| local fork, 1e-8 | 9.247e-02 | |
+| the shipped `machine-g-mastu.toml` | 8.3895e-02 | −0.19 MA |
+
+`fgsref.py` at a2230c93, under today's fork and under the fork at `3b18292`,
+gives 9.948e-02 as well, so neither script nor solver moved; C and D move by
+2e-04 and 5e-04. The shipped currents are a freegs4e equilibrium all the same:
+forward from them, freegs4e gives 8.3876e-02, 2.3e-04 from the shipped header.
+
+**THE FORWARD REFERENCES**, `tools/freegs4e-benchmark/forward_reference.py`
+from `inputs/`: each example's currents frozen, `I_p` prescribed, the analytic
+shape interpolated on 256 points, Newton-Krylov on freegs4e's Picard map to
+1e-10 of the flux span, then one Picard pass under 1e-9. The two freegs4e
+versions agree on every `psi_axis` and `psi_bndry` to 2.3e-11 of the span.
+MEQ (`builds/ce5`, the CE-5 branch at 6276468f plus the regenerated files,
+k = 2, each file's own mesh, from cold):
+
+| example | freegs4e `psi_axis` | MEQ `psi_axis` | | route |
+|---|---|---|---|---|
+| machine-a-testtokamak | 8.25876e-02 | 8.06821e-02 | −2.31% | retry rung |
+| machine-a-testtokamak-shaped | 8.25745e-02 | 6.76336e-02 | −18.1% | branch stage crawled; saddle warning |
+| machine-b-ffprime | 9.72377e-02 | 9.72404e-02 | +0.003% | first attempt |
+| machine-b-ffprime-shaped | 9.72341e-02 | 9.72487e-02 | +0.015% | first attempt |
+| machine-c-mast | 5.80590e-02 | 5.80649e-02 | +0.010% | retry rung |
+| machine-c-mast-shaped | 9.01992e-02 | 9.01564e-02 | −0.047% | retry rung |
+| machine-d-tcv | 2.25258e-02 | 2.25456e-02 | +0.088% | first attempt |
+| machine-d-tcv-shaped | 2.25160e-02 | 2.25161e-02 | +0.000% | retry rung |
+| machine-e-diamagnetic | 8.37655e-02 | 8.36912e-02 | −0.089% | first attempt |
+| machine-e-diamagnetic-shaped | 8.37678e-02 | 8.36992e-02 | −0.082% | first attempt |
+| machine-f-diiid | 3.75845e-01 | 3.75985e-01 | +0.037% | first attempt |
+| machine-f-diiid-shaped | 3.75883e-01 | 3.75892e-01 | +0.002% | first attempt |
+| machine-g-mastu | 8.38758e-02 | 8.39192e-02 | +0.052% | first attempt |
+| machine-g-mastu-shaped | 9.36055e-02 | 9.36029e-02 | −0.003% | first attempt (PlasmaSize 0.05) |
+
+Machine A's −2.3% is its own root (M-814). A shaped reaches a third
+equilibrium, bounded at the upper saddle 0.43 in `Psi_N` above the `psi_bnd`
+its lower X-point closes on; from 6276468f's files, whose tables differ by
+1e-03 of their amplitude, it reaches 8.0738e-02 through the retry rung.
+
+**THREE COLD SOLVES THAT A 1e-03 CHANGE OF INPUT MOVES**, DriverAcceptance on
+6276468f's files and on these:
+
+| case | 6276468f's files | these |
+|---|---|---|
+| aSaddleAbovePsiBndIsReported, MAST-U shaped at PlasmaSize 0.0994 | exit 0, the saddle warned | exit 2 through the first attempt, the retry and the pseudo-transient rung |
+| theDriverSolvesACoilSubtractedMachine | branch stage 13 steps, no crawl | 21 steps, a crawl of 4; `psi_ax` 5.5e-05 from freegs4e |
+| theColdStartFindsTheAxisWithoutTheRetryRung | A and E take the retry rung | A takes it |
+
+### M-817
+
+**THE RACE ON A mirrorfp CLOSURE** (ANISOTROPY-PLAN.md AN-6g): M-803's case and
+geq's own script on the same tables (`race_geq.py --case closure --threads 1,4,8
+--orders 2,3,4`): fresh processes, interleaved, the median of three. The machine is
+shared, 1 to 5.5 of its 16 cores busy with another program throughout, and the
+takes of each rung lie within 9% but for two at eight threads (0.43 s at L0 and
+6.5 s at L2, `k = 2`). Error is the largest `|ψ − ψ_ref|` at
+geq's 65² nodes less the corners, `ψ_ref` MEQ's L2 `k = 4`, which resolves no
+better than the 7.3e-7 of its nearest rung. "Solve" is each code's own clock around
+its solve; the wall is the whole process, reading and writing included.
+
+| | wall, s, 1 thread | 4 | 8 | solve, s, 1 thread | 4 | 8 | largest error |
+|---|---|---|---|---|---|---|---|
+| geq 65² | 0.67 | 0.68 | 0.68 | 0.13 | 0.13 | 0.13 | 5.4e-5 |
+| geq 129² | 1.05 | 1.06 | 1.10 | 0.39 | 0.39 | 0.39 | 1.8e-5 |
+| geq 257² | 2.82 | 2.86 | 2.93 | 1.54 | 1.55 | 1.58 | 4.5e-6 |
+| geq 513² | 12.8 | 12.8 | 12.8 | 6.38 | 6.37 | 6.38 | 1.3e-6 |
+| MEQ L0, `k = 2` | 1.78 | 0.63 | 0.62 | 1.42 | 0.47 | 0.43 | 2.0e-4 |
+| MEQ L0, `k = 3` | 2.34 | 0.79 | 0.60 | 1.84 | 0.59 | 0.43 | 1.1e-4 |
+| MEQ L0, `k = 4` | 3.69 | 1.19 | 0.83 | 2.96 | 0.93 | 0.63 | 2.3e-5 |
+| MEQ L1, `k = 2` | 4.41 | 1.56 | 1.10 | 3.55 | 1.23 | 0.87 | 6.5e-5 |
+| MEQ L1, `k = 3` | 6.82 | 2.29 | 1.53 | 5.46 | 1.85 | 1.23 | 4.8e-6 |
+| MEQ L1, `k = 4` | 10.4 | 3.41 | 2.22 | 8.17 | 2.72 | 1.80 | 2.1e-6 |
+| MEQ L2, `k = 2` | 15.2 | 5.49 | 3.70 | 12.4 | 4.59 | 3.08 | 9.9e-6 |
+| MEQ L2, `k = 3` | 23.4 | 8.13 | 5.33 | 18.8 | 6.73 | 4.47 | 7.3e-7 |
+
+geq at `--rtol` 1e-6; tighter does not lower its errors. It does not thread.
+
+* **To 5e-6 and below MEQ is first at four threads and eight**: 2.29 and 1.53 s
+  against geq's 2.86 at 4.5e-6 to 4.8e-6, and 3.41 and 2.22 s at 2.1e-6, where geq
+  takes 12.8 at 1.3e-6. Only MEQ is under 1e-6. On one thread geq is first to 5e-6.
+* **To 2e-5 they are level**: MEQ 1.19 and 0.83 s at 2.3e-5, geq 1.06 at 1.8e-5. To
+  1e-4 geq's 65² is first, 0.68 s at 5.4e-5 against MEQ's 1.56 and 1.10 at 6.5e-5.
+* **In the solve alone geq is first to 2e-5**, 0.39 s against 0.93 and 0.63, its
+  process being mostly start-up there; at 5e-6 it is 1.55 s against 1.85 and 1.23.
+* **A read of the midplane's flux costs one rule however many pieces the panel has**
+  (`GradShafranovSolver::midplaneFieldOf()`): `Δ` is read 7 times a read, where
+  summing every piece again reads it 1537 times.
+  `aReadOfTheMidplanesFluxCostsOneRuleHoweverManyPieces` holds it.
+
+### M-818
+
+**mirrorfp's DISTRIBUTION ITSELF, HELD** (ANISOTROPY-PLAN.md AN-6h):
+`tools/geq-benchmark/distribution_case.py`, the deuterium's `f` on 330 cells in
+`( E, μ )` with their upper edge on the loss boundary, polynomials of degree 3;
+14 transport cells of degree 3; Maxwellian electrons and carbon; `φ` made neutral
+on the lines of the answer before, pass by pass; `k = 2`, `PlasmaSize` 0.1,
+`τ = 10/max( R, 0.1 m )`; band 17 by 2 × 17. No test holds these.
+
+**The moments on the reference surface.** At the midplane `n`, `p_∥`, `p_⊥` are
+mirrorfp's own sums over its cells to 6e-5, 4e-4 and 2e-4. Along the line, over the
+closure table's columns:
+
+| `B/B_mid` | `n` | `p_∥` | `p_⊥` |
+|---|---|---|---|
+| 1.09 | 1.000 | 0.995 | 0.993 |
+| 1.50 | 0.998 | 0.992 | 0.990 |
+| 2.15 | 0.996 | 0.986 | 0.986 |
+| 3.07 | 0.988 | 0.966 | 0.979 |
+| 4.04 | 0.913 | 0.819 | 0.927 |
+| 4.42 | 0.754 | 0.587 | 0.772 |
+
+The table is made from cells the loss boundary cuts, and this `f` ends on it: they
+part at the throat, where `n` is under a hundredth of the midplane's.
+
+**The equilibrium**, by the peak electron density:
+
+| `n_e`, m⁻³ | passes to 1e-6 m | `ψ_inner`, Wb/rad | `ψ_bnd` | `Δ` down to | least mirror margin |
+|---|---|---|---|---|---|
+| 2e18 | 9 | 5.58102e-3 | 6.53760e-2 | −0.0187 | 0.65 |
+| 3e18 | 9 | 5.55297e-3 | 6.50132e-2 | −0.0282 | 0.46 |
+| 4e18 | not in 12 | | | −0.042 | 0.21 to 0.25, alternating |
+| 5e18 | a pass fails | | | −0.05 | −0.14 to 0.16 |
+
+At 2e18, `f`'s mesh halved moves `ψ_inner` and `ψ_bnd` by 1.3e-5 and 3e-6 of
+themselves and the margin to 0.60; the transport cells halved, by 2e-6 and 9e-6,
+and the margin to 0.61. The largest residual charge for `0.05 < ψ_N < 0.95` is 0.18
+of the local density on the first grid and 0.049 on the second, both at the
+throat.
+
+**Beside AN-6e's frozen tables**, scaled to 2e18:
+
+| | tables in `ẑ` | `f` at the answer's own `B` |
+|---|---|---|
+| `Δ` down to | −0.0182 | −0.0177 |
+| largest `p_⊥`, Pa | 2.40e4 | 2.37e4 |
+| largest `p_∥`, Pa | 8.26e3 | 8.22e3 |
+| least mirror margin | 0.89, a bi-Maxwellian's | 0.65, `f`'s own |
+
+both on the grid but the second margin, which is on the lines. `ψ` differs by
+6.7e-5 Wb/rad at most, 1.1e-3 of the plasma's flux; `Δ` by 2.8e-3 at most.
+
+* **The race's plasma, 2e19, is out of this mode's reach, and that is `f`'s.**
+  `f`'s injected ring at `v = 4.4 v_t` is 0.1 wide in `ξ₀` about `ξ₀ = 0`, so `p_⊥` falls
+  by a third in 5% of `B`: `d ln p_⊥/d ln B` is about −16 at the midplane over the
+  first 0.5%, from mirrorfp's cells as from the polynomials. The mirror limit is then
+  met near a fifth of that density. The tables have no `∂p_⊥/∂B` in the equation, so
+  AN-6e and geq solve past it.
+
+### M-819
+
+**`Δ( Ψ )` TOWARDS THE FIREHOSE LIMIT: FAST FROM THE VACUUM TO `δ₀ = 0.75`, AND
+IN SMALL STEPS TO 0.95.** `AnisotropicMirror`, the meshed mirror, level 0,
+`k = 2`, double, 2 threads, the EC2 node's mesh.
+
+From the vacuum: 4 Newton steps at `δ₀ = 0.5` and 0.7, 5 at 0.75, 11 at 0.9 and 22 at
+0.95, the last two damped. From the last answer (its potential, `ψ_ax` and
+`ψ_bnd`), starting at 0.75:
+
+| ladder | steps | damped |
+|---|---|---|
+| 0.80, 0.85, **0.90**, 0.91, 0.92, 0.93, 0.94, 0.95 | 4, 5, **13**, 5, 6, 5, 6, 8 | to 1/4 at 0.90 |
+| 0.80, 0.84, 0.87, **0.90**, 0.92, 0.94, 0.95 | 4, 6, 5, **15**, 5, 6, 8 | to 1/64 at 0.90 |
+| 0.775, 0.80, 0.82, 0.84, 0.86, 0.88, 0.90, 0.91, 0.92, 0.93, 0.94, 0.945, 0.95 | 4, 4, 5, 6, 5, 5, 6, 5, 6, 5, 6, 5, 6 | none |
+
+The third is `theDeltaInPsiReachesTheFirehoseLimitInSmallSteps`. `ψ_bnd` at 0.90 and
+0.95 is the same by every ladder that reaches it, 9.892322e-02 and 1.055963e-01.
+
+### M-820
+
+**THE SHIPPED MIRROR'S BAND FROM LABEL TO LABEL IS AT HDG'S ERROR FROM 21 NODES
+IN `ψ`.** `examples/mirror-rotating.toml`, `Run::inverseBand()` on `ψ_N` in
+`[ 0, 1 ]`, 25 nodes a half in `σ`, double, the EC2 node's meshes. "Apart" is the
+largest distance from the 49-node band over fixed `( ψ, σ )` points; "gap" the
+worst node's from `ψ̃`'s contour of its level. Metres.
+
+| `ψ` nodes | apart, PlasmaSize 0.02 `k = 2` | gap, 0.04 | gap, 0.02 | gap, 0.014 | gap, 0.02 `k = 3` |
+|---|---|---|---|---|---|
+| 13 | 9.50e-6 | 9.10e-6 | 8.64e-6 | 8.59e-6 | 8.59e-6 |
+| 17 | 9.31e-7 | 1.87e-6 | 4.06e-7 | 3.52e-7 | 3.57e-7 |
+| 21 | 9.59e-8 | 2.13e-6 | 1.22e-7 | 4.44e-8 | 2.88e-8 |
+| 25 | 6.78e-9 | 2.14e-6 | 1.28e-7 | 4.54e-8 | 1.05e-8 |
+| 33 | 1.35e-9 | 2.13e-6 | 1.36e-7 | 2.93e-8 | 1.37e-8 |
+
+"Apart" is the same to three figures on every mesh and at `k = 3` down to 25
+nodes: the expansion's own error, tenfold or more a step. At 17 it is most of the
+gap below PlasmaSize 0.04; from 21 the gap is the field's. The worst node is
+between the labels at every rung, and the nodes within 0.08 of either label lie
+closer than it: the labels are not where the band is worst here, `F` being
+continuous at them. M-580's 17 nodes were on `[ 0.08, 0.92 ]`.
+
+### M-821
+
+**FOUR TESTS THAT ASKED FOR SOMETHING OTHER THAN THEIR CLAIM.** Double, the EC2
+node, 2 threads.
+
+*`MirrorFamilyTangent`.* The four-step difference over `s` in `[ 32, 64 ]` amplifies
+the round-off by its weights; on the session band (25 by 25) two steps do not need
+the `s⁴` term removed. Worst kind read at the large steps, of its scale, against 2e-9:
+
+| steps | weights' sizes | worst |
+|---|---|---|
+| 64, 160/3, 128/3, 32 | 15.1 | 4.5e-9 (`L_lower`) |
+| 64, 32 | 1.67 | 5.9e-10 (`L_lower`) |
+| 48, 24 | 1.67 | 7.4e-10 (`Z_j`) |
+| 96, 48 | 1.67 | 4.2e-10 (`L_lower`) |
+
+And 12 of 12 nodes counted as crossing a face at `s = 1`, and 8 of 11 at `s = 64`,
+were lines' end nodes on the throat planes, sliding along the planes' own faces with
+`z = ±1.5` to the last bit. With an end within round-off of a face's line taken as
+on it, none crosses at `s = 1` and 3, on 3 of 25 lines, at `s = 64`.
+
+*`everyPlasmaConsumerReadsTheCutRule`.* At the default accuracy target the cut
+rule's own quadrature error is a share of the target (M-599), and the consumers read
+7.4e-11 (`n = 8`) and 1.1e-11 (`n = 16`) from the closed forms. With the rule built at a
+target of 1e-12: 3.0e-15 and 9.8e-16 (current), 1.6e-15 and 4.8e-16 (area),
+9.9e-16 and 2.1e-15 (`η₁`).
+
+*`PythonDriverParity`, the anisotropic mirror.* `B` against `ψ*`'s differences on
+`z = 0` at `Ψ` = 0.4, 0.45, 0.5, 0.55 and 0.6, the larger component, of `|B|`:
+
+| PlasmaSize | 0.4 | 0.45 | 0.5 | 0.55 | 0.6 |
+|---|---|---|---|---|---|
+| 0.1 | 1.3e-3 | 7.0e-3 | 8.2e-3 | 3.9e-4 | 8.8e-4 |
+| 0.07 | 7.4e-4 | 4.6e-3 | 2.1e-3 | 7.9e-4 | 1.9e-3 |
+| 0.05 | 6.3e-5 | 1.1e-4 | 1.1e-4 | 2.0e-4 | 5.0e-5 |
+
+*The same, the element fold.* GF1's L1 `k = 3` at `τ₀ = 3` stalls at 7.0e-6 on this node's
+mesh, so it is not refused for the fold. `free-boundary-halfdisc` at `τ = 1` is (M-560),
+on MFEM's own mesh.
+
+### M-822
+
+**SESSIONSMOOTHNESS'S RED AT 2 THREADS IS ONE RAY THAT STOPS A STEP EARLY.**
+`theGeometryIsContinuousWhereANodeCrossesAFace`'s box, the same tables solved from
+the base and from six states `Ω` × (1 + 5e-5 to 1e-3) away, geometry against the first:
+
+| threads | trace | `q_h` | geometry |
+|---|---|---|---|
+| 1 | 8e-16 to 1.4e-14 | 1.6e-14 to 2.1e-14 | 4.5e-15 to 3.7e-14 |
+| 2 | 9e-16 to 1.4e-14 | 1.7e-14 to 2.1e-14 | 2.0e-13 to 2.2e-13 |
+| 3 | 1.1e-15 to 1.5e-14 | 1.7e-14 to 2.6e-14 | 1.5e-13 to 1.7e-13 |
+
+At 2 threads the states reached from away agree among themselves to 1.4e-14 and part
+from the base's by the same 2.0e-13, on surface 1 of 24 (`ψ_N` 0.0657). Between the two
+its node 19 of 128 took 2 iterations and 3, moved 1.00e-12 m, and no other node of the
+first three surfaces moved more than 1e-14. No node changed element. The tracer's
+tolerance is 1e-12 of `ψ_h`'s scale, 1.0e-13 here, and the surface's worst residual reads
+1.0e-13 with 2 iterations and 8.0e-14 with 3. At 3 threads the worst is on the same surface; its nodes
+were not compared.
+
+### M-823
+
+**THE CUT RULE'S GAUSS COUNT FROM ITS TOLERANCE** (`meq::cutGaussPointsWithin()`,
+EDGE-NEWTON-PLAN.md): `⌈( q + m + 1 )/2⌉` points a direction, 8, 9 and 11 at `k` = 2,
+3 and 4 at the default target, against the 25 to 56 of `cutGaussPoints()`, which
+integrate degree `q` exactly through the order-`m` map. M-817's case, the largest
+change of `ψ` from the exact count's answer over the box, relative to its span:
+
+| | L0, `k = 2` | L1, `k = 3` | L0, `k = 4` |
+|---|---|---|---|
+| the derived count | 3.5e-7 | 3.4e-8 | 4.3e-7 |
+| 10 to 12 points | 1.5e-7 to 3.7e-7 | 2e-8 to 3.5e-8 | 1.5e-7 to 3.1e-7 |
+| the uncut neighbours' own rule, against a finer one | 3.7e-6 | 2.0e-7 | 3.6e-7 |
+
+So the cut elements' error is that of the neighbours' rule or below it, and a
+fiftieth or less of the rung's error in M-817. The Newton steps are the same.
+`theGaussCountWithinTheTolerance` holds the element's area and moments to R5's
+budget, and two points fewer fail it.
+
+Wall at four threads, one take each, s:
+
+| | L0, `k = 2` | L1, `k = 2` | L1, `k = 3` | L0, `k = 4` |
+|---|---|---|---|---|
+| exact count | 3.20 | 5.18 | 10.2 | 10.8 |
+| derived count | 1.20 | 2.42 | 3.63 | 1.93 |
+| and M-824 | 0.63 | 1.56 | 2.29 | 1.19 |
+
+**`CutRuleMultiArc`'s box is within the change of its fold**: on the derived count the
+unrefined mesh converges, in 37 steps with a crawl of 7, and names no element; on the
+exact count the element crosses its label four times at the root and is named. The
+test gives `VolumeDegree` 8, which is the exact count.
+
+### M-824
+
+**WORK A BORDERED MIDPLANE STEP DOES ONCE**, on M-817's case. Each leaves `ψ` as it was,
+to the bit or to 3e-16 of its largest value; the last moves the residual by 3e-20 where
+the load is 7e-4. Instructions at one thread, L1 `k = 3`: 109e9 before all but the
+first, 85e9 after all but the last.
+
+* The midplane's points, shapes and conductor flux are tabulated once a run, and a
+  state's whole panels summed once, not once for each of the 32 knots.
+* The flux law's reference shapes are tabulated (`FluxLawIntegrator`): an L2
+  triangle's `CalcShape()` is a dense back-substitution, a fifth of the run.
+* `ψ_c`'s interpolant at the face points is held, and an element that can carry no
+  plasma takes its floor `τ` without reading the source.
+* The flux law's share of a label's column is threaded; it ran on one core.
+* A closure's crossing derivatives take the dual pass alone.
+* The elements along `z = 0` are located in two batches, the second only near faces.
+* An accepted step moves the residual to the re-based exterior load by the loads'
+  difference, one residual a step fewer.
+
+### M-825
+
+**THE RACE TO THE FIELD LINES AND THEIR DERIVATIVES: geq IS FIRST TO THE ACROSS-LINE
+DERIVATIVES, BUT FOR `dV′/dψ` TO 3e-4 ON AN ISOTROPIC PLASMA.** `tools/geq-benchmark/race_lines.py`, nine lines of 129 points on
+`ψ_n` in `[ 0, 1 ]`: the whole process, median of three, on an idle EC2 node. geq runs on
+one thread, not threading. `band25` is a session's lines as MaNTA reads them, 25 by 25;
+`field` the extraction geq is given (`field_lines.py`), on MEQ's field. Errors against
+`field` on MEQ's L2, `k = 4`: `B` relative to the line's midplane, the rest relative to
+their largest over the family.
+
+| `skew`, an isotropic plasma | 1 thread, s | 4 | 8 | `B` | `V′` | `dV′/dψ` | `dR/dψ` | `dB/dψ` |
+|---|---|---|---|---|---|---|---|---|
+| geq 65² | 0.65 | | | 8e-5 | 2e-6 | 5e-4 | 5e-6 | 9e-3 |
+| geq 129² | 0.87 | | | 3e-5 | 3e-7 | 5e-5 | 2e-6 | 4e-3 |
+| geq 257² | 2.01 | | | 6e-6 | 7e-8 | 1e-5 | 6e-7 | 2e-3 |
+| MEQ L0, `k = 2`, `band25` | 1.52 | 0.57 | 0.40 | 5e-4 | 3e-6 | 3e-4 | 5e-4 | 5e-2 |
+| MEQ L0, `k = 4`, `band25` | 2.98 | 1.17 | 1.17 | 3e-5 | 2e-7 | 1e-4 | 4e-4 | 1e-2 |
+| MEQ L1, `k = 4`, `band25` | 7.42 | 2.67 | 2.12 | 5e-6 | 2e-7 | 1e-4 | 4e-4 | 1e-3 |
+| MEQ L0, `k = 4`, `field` | 2.09 | 0.85 | 0.63 | 1e-4 | 1e-5 | 9e-3 | 2e-4 | 2e-1 |
+| MEQ L1, `k = 4`, `field` | 5.72 | 2.11 | 1.42 | 1e-5 | 3e-7 | 2e-4 | 2e-6 | 2e-2 |
+
+| the closure of M-817 | 1 thread, s | 4 | 8 | `B` | `V′` | `dV′/dψ` | `dR/dψ` | `dB/dψ` |
+|---|---|---|---|---|---|---|---|---|
+| geq 65² | 0.74 | | | 7e-3 | 1e-3 | 2e-2 | 3e-3 | 3e-2 |
+| geq 129² | 1.09 | | | 2e-3 | 4e-4 | 1e-2 | 1e-3 | 1e-2 |
+| geq 257² | 2.88 | | | 5e-4 | 1e-4 | 1e-2 | 2e-4 | 2e-2 |
+| MEQ L0, `k = 2`, `band25` | 2.88 | 0.99 | 0.67 | 2e-2 | 6e-4 | 2e-2 | 2e-3 | 9e-2 |
+| MEQ L0, `k = 4`, `band25` | 4.89 | 1.74 | 1.54 | 2e-3 | 2e-4 | 9e-3 | 6e-4 | 6e-2 |
+| MEQ L1, `k = 3`, `band25` | 8.07 | 2.73 | 1.74 | 4e-4 | 7e-5 | 9e-3 | 3e-4 | 2e-2 |
+| MEQ L0, `k = 4`, `field` | 3.91 | 1.39 | 0.97 | 8e-3 | 1e-4 | 1e-2 | 4e-3 | 3e-1 |
+| MEQ L1, `k = 3`, `field` | 6.90 | 2.49 | 1.67 | 3e-3 | 3e-5 | 7e-3 | 1e-3 | 1e-1 |
+
+* **What is resolved**: geq's 513² and the reference differ by 9e-6 (`dV′/dψ`) and 6e-4
+  (`dB/dψ`) on `skew`, by 1.3e-2 and 2.0e-2 on the closure, so there no arm's error
+  in those two is resolved below that.
+* **`band25`'s `dR/dψ` and, on `skew`, `dV′/dψ` stop at 4e-4 and 1e-4 whatever the
+  mesh**: the band's 25 nodes. On the closure its `dV′/dψ` is at the references' own
+  difference. `field`'s are the solved field's roughness across element faces, `dB/dψ`
+  above all.
+* `dV′/dψ` was read under other load, which moves no error, and the seconds before it was
+  the equation's (M-826), which adds one evaluation of `F` at the band's nodes.
+* **The lines cost MEQ as much as the solve** under `band25`, 0.29 s of 0.67 on the
+  closure at eight threads and L0, `k = 2`; geq's cost 0.06 s.
+* The closure's outer lines have two wells of `B` in the answer, 2% deep, in both codes.
+
+### M-826
+
+**THE INVERSE BAND'S `dV′/dψ` ON ITS TWO LABEL LINES IS READ FROM ITS EQUATION: THE
+BAND'S POLYNOMIAL DOES NOT DETERMINE IT THERE, AND A `1 − Δ` READ AS ONE ON THE LABEL
+MAKES IT WORSE WITH THE COUNT.** `dV′/dψ` in m³ rad²/Wb², M-825's cases, L1, `k = 3`:
+
+| | inner label | mid-band | outer label |
+|---|---|---|---|
+| `skew`: geq 129² to 513² | 7.084 | 3.996 | 8.771 |
+| MEQ, `field` | 7.084 | 3.995 | 8.771 |
+| polynomial, 13, 25, 41 `ψ` nodes | 18.68, 7.109, 7.084 | 4.028, 3.995, 3.995 | −3.96, 8.744, 8.770 |
+| equation, 13, 25, 41 | 7.081, 7.084, 7.084 | 3.994, 3.995, 3.995 | 8.767, 8.771, 8.771 |
+| the closure: geq 129², 257², 513² | 9.84, 9.96, 9.96 | −53.2, −53.5, −53.6 | 8.31, 8.21, 8.02 |
+| MEQ, `field`, `k = 3` and 4 | 9.13, 9.52 | −54.2, −53.6 | 8.50, 8.56 |
+| polynomial, 13, 25, 41 | 44.3, 9.455, 10.51 | −41.2, −52.15, −53.53 | −5.83, 8.949, 7.187 |
+| equation, 13, 25, 41 | 9.245, 9.290, 9.290 | −52.48, −53.57, −53.61 | 8.117, 8.148, 8.146 |
+
+* **The equation is imposed at the interior nodes.** A label's rows hold its flux and arc
+  length, so `X_ψψ` there is what the interior's polynomial leaves: at 13 nodes the
+  equation's residual on a label is 3 where `F` is 5e-2. The equation gives `( R D )_ψ`,
+  whose integral `V″` is, in `X`'s first `ψ`-derivatives (`LineCurvature`,
+  `InverseBandFamily.cpp`).
+* **`Δ` is zero off the open interval between the labels, and the closure's tables do not
+  end at zero**: on a label node `1 − Δ` was one, and 8.5e-5 off that just inside, a jump
+  the `ψ`-derivatives amplify. It is read as the plasma's limit
+  (`ClosureMirror`'s `theLabelsDeltaIsThePlasmasLimit`). Both rows above have it.
+* **On the closure's labels geq's and `field`'s are one-sided differences** over 0.008 of
+  `ψ_N`, across which `V″` moves from 9.29 to 8.98: they resolve no more than that.
+* `V″` is then not the slope of the `V′` served but nearer the truth than it: on the circle
+  band 2.2e-8 and 9.6e-8 against 3.4e-7 and 2.0e-6; on the adapter's session, 25 by 25,
+  it is the nearer at each of three lines to a 49 by 49 band's, the two 7e-4 apart.
+* On the vacuum ladder of M-605 its error is 4.9e-5 at `k = 1`, level 3, and it converges
+  at 2.06, 3.74 and 4.69 for `k = 1, 2, 3`.
+* **The label lines' `B` has the same jump, off `q̃`**: `ψ̃` on a label's line falls to
+  either side of the label by the band's distance from its contour, and past it `q̃` was
+  divided by one and `B`'s gradient lost `Δ`'s `ψ`-slope, so `dB/dψ` on the closure's two
+  label lines was 0.10 and 0.12 of its largest off its limit from inside. Read as the plasma's
+  (`insideTheLabels()`), it is 6.6e-5 and 1.1e-5 off at `k = 2`, `B` 2.4e-8 and 7.9e-9
+  (`theLabelLinesFieldIsThePlasmasLimit`), and the outer label's `dB/dψ` moves by 9.3e-6 from
+  41 by 41 nodes to 65 by 65, not 8.5e-3.
+* **The closure's derived counts still end at the cap, 65 by 65, on its tables' own structure
+  in `Ψ`.** The bracket's slope holds 2e-3 of its size in modes 64 to 96 of a Chebyshev
+  series; `T` and `ω` hold round-off past 32. Change of each from 57 to 65
+  nodes, of its largest, with the tables as shipped and with their `Ψ`-dependence cut at 16
+  modes (`n_e` moved by 3e-3):
+
+| | `R` | `B` | `V″` | `dB/dψ` | `dZ/dψ` |
+|---|---|---|---|---|---|
+| shipped | 1.1e-5 | 9.5e-6 | 1.2e-3 | 2.6e-4 | 2.7e-4 |
+| cut at 16 modes | 2.0e-6 | 5.5e-7 | 2.9e-5 | 1.6e-5 | 1.4e-4 |
+
+  It is how the closure's maps in `Ψ` were fitted, not the plasma. `V″`'s change from 57 to
+  65 `ψ` nodes at 33 `σ` nodes, of its largest, at 21 lines on `ψ_n` in [ 0.19, 0.81 ]:
+
+| tables | change | mid-plasma `V″` from the shipped tables' |
+|---|---|---|
+| shipped | 1.4e-3 | |
+| `n_e`, `n_C` cut at 16 modes | 1.4e-3 | |
+| the pressure cut at 16 modes | 7e-4 | |
+| `B_mid( ψ_n )` by a quintic spline | 9.6e-4 | 3.7e-4 |
+| that, and `n_D T` and the potential's gauge by quintic splines | 1.8e-4 | 1.2e-3 |
+
+  `export_closure.py`'s `held()` interpolates `B_mid` linearly between geq's rows at `z = 0`, and
+  the bracket reads its logarithm's slope; geq's `KineticClosure` fits `n_D T` by a cubic spline
+  on 15 knots, whose slope, in `Δ_ψ`, kinks at each. Both codes read the same tables, so
+  neither is in their comparison.
+
+  What is left with the tables cut is `σ`'s: 33 by 57 to 33 by 65 on the shipped tables moves
+  the same amounts. `skew`, whose profiles are smooth, ends at the cap as well, on `dV′/dψ` moving
+  by 6.0e-6, against the target's share, 5e-8.
+
+### M-827
+
+**`MirrorFamilyTangent`'s ADJOINT PAIR, `V″` WITH THE OTHER SLOTS, IS AT ROUND-OFF.**
+Session band 25 by 25, one cotangent `cos( 0.37 n )`, over 1, 2, 4, 6 and 8 OpenMP
+threads, against `3 κ_est ε × size`:
+
+| band | `κ_est` | gap | bound |
+|---|---|---|---|
+| whole | 8.9e3 | 2.3e-18 to 1.9e-17 | 4.4e-14 |
+| upper half | 1.1e3 | 3.0e-18 to 3.2e-17 | 4.9e-15 |
+
+`V″` is the equation's (M-826), in one `ψ`-derivative of the band's motion. Two of them
+have weights that cancel, and through them the band solves' round-off is 1e3 times the
+other slots' together, past this bound for some cotangents.

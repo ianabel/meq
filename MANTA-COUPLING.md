@@ -138,7 +138,7 @@ so neither side needs to know the other's internals.
 
 ## 3. The interface, hook by hook
 
-Nine pure virtuals and six with defaults. Deriving from `FieldModel`:
+Five pure virtuals and seven with defaults. Deriving from `FieldModel`:
 
 ### Required
 
@@ -157,6 +157,7 @@ Nine pure virtuals and six with defaults. Deriving from `FieldModel`:
 | `updateFieldJacobian(dRdpsi, dRddpsidt, alpha)` | forms $B$ densely, partial-pivot LU | MEQ's block is large and structured; do not form it |
 | `applyB` / `applyBTranspose` | dense matvec | ditto |
 | `solveB` / `solveBTranspose` | dense LU solve | **this is MEQ's existing hybridized solve** |
+| `dFieldResidual_dt` | zero | the rows' explicit time dependence, a programmed coil current say |
 | `resetForRun()` | no-op | mandatory if MEQ caches anything; see §8 |
 
 **MaNTA never needs $B$ itself — only the ability to apply and invert it, in
@@ -193,20 +194,32 @@ $P_\phi$ the canonical toroidal angular momentum, proportional to $\psi$ when
 $\rho/a$ is small. MEQ does not take moment tables along the line. It maps
 $f_s$ along each field line by conservation of $E$ and $\mu$, and takes its
 moments at its own iterate's $|B|$ and at the potential MaNTA hands over
-(`ANISOTROPY-PLAN.md`, AN-7). **MaNTA hands MEQ $\phi(l)$ along each field
-line**, so MEQ does no line solve in the tight coupling: as $\phi(\psi_N, s)$,
-$s \in [-1, 1]$ each half's normalised arc length, $0$ at the midplane and
-$\pm 1$ at the throats, at the nodes of the geometry MEQ serves
-(`MANTA-EQUILIBRIUM-PLAN.md` §8.3, DM4 and DM6).
+(`ANISOTROPY-PLAN.md`, AN-7). **For the isotropic case route A supersedes the
+handover of $\phi$**: MEQ solves the line's quasineutrality inside its own Newton
+from MaNTA's contents (`MANTA-EQUILIBRIUM-PLAN.md` §8.5). **With $f_s$ the
+potential and the rotation are inputs, GFFP's** (the user, 2026-12-26):
+$\phi(\psi_N, z)$ on uniform $z$ nodes common to every surface and fixed for a
+session, with $\partial\phi/\partial\psi_N$ at fixed $z$; $\omega(\psi_N)$ and
+the midplane radius $R_0(\psi_N)$ that $E$ is measured from, with their
+slopes. $z$ and not a line's arc length, because a point's $z$ is its own; the
+nodes of the lines MEQ serves carry their $Z$, which is what the conversion
+needs.
 
 What MEQ needs with $f_s$:
 
-* **$\partial f_s/\partial\psi$ at fixed $(E, \mu)$**, or enough surfaces to
-  differentiate across. The equilibrium's source cannot be formed without it.
-* **The $(E, \mu)$ grid and its quadrature weights**, by the rule above: MEQ
-  integrates on MaNTA's weights and not on a rule of its own.
-* **Which species are kinetic** and which stay Boltzmann.
-* **The accessible region's bound**: each surface's throat $B_\max$.
+* **$f_s$ and $\partial f_s/\partial\psi_N$ at fixed $(E, \mu)$ at each of
+  MaNTA's radial nodes** (the user, 2026-12-26), the slope on the same
+  $(E, \mu)$ cells, at the same degree and with the same factor $e^{-E/T}$,
+  the motion of the mesh and of $T$ included. The equilibrium's source cannot
+  be formed without it, and MEQ does not differentiate across surfaces for it.
+  MEQ reads the nodes as MaNTA's own discontinuous polynomials, cell by cell,
+  so it needs the cells' faces and the degree.
+* **The $(E, \mu)$ cells**: their vertices, each cell's coefficients in a
+  stated basis, and which edges stand for $v_\parallel = 0$ at the midplane.
+  MEQ integrates each cell exactly at each point's own $|B|$ and $\phi$, so no
+  quadrature weights cross.
+* **The whole population**, on the mesh, with any whole Maxwellians beside it:
+  $f_s$ is zero off the mesh, the loss region included.
 
 ### The mirror's domain: the whole plasma, $\psi_N \in [0, 1]$
 
@@ -475,19 +488,9 @@ directions are built.
 
 Honest list, so none of these arrive as surprises:
 
-* **`nScalars > 0` alongside a field model is refused** at `setFieldModel`. The
-  reason is a branch disagreement rather than a missing feature (one
-  `dSources_dScalars` path builds a `State` with no geometry rows), so it is
-  fixable, but it is refused today. If MEQ coupling needs global scalars — a
-  total current constraint, a plasma current control loop — this needs doing
-  first.
 * **A field model cannot be written in Python.** `FieldModel` has no pybind11
   class, and `FieldModel` is a `ProblemSelection` key, so a coupled run is a
   config-file run. Not a problem for MEQ, which is C++.
-* **An objective whose integrand reads geometry directly loses its
-  $\mathrm{d}G/\mathrm{d}\psi$ term** — `AdjointProblem` reports derivatives with
-  respect to $u$, $q$, $\sigma$ and $\phi$, and geometry is not among them. Zero
-  by construction today rather than by assumption.
 * **A field model cannot depend on an adjoint parameter**, so
   $\partial R/\partial p$ is zero. Relevant the moment anyone wants to optimise a
   coil current.
@@ -586,13 +589,11 @@ Things this note could not settle, listed so they are not lost:
 3. **Who owns the $p(\psi)$ mapping** — the MaNTA physics case or the MEQ field
    model? This determines which side owns which half of the $A_2$ chain rule
    (§7).
-4. **Does `nScalars > 0` need unblocking first?** A current constraint or a
-   control loop would need it (§11).
-5. **The distribution function's form** (§3, *The distribution function MEQ
+4. **The distribution function's form** (§3, *The distribution function MEQ
    receives*): $f_s(\psi, E, \mu)$ or $f_s(P_\phi, E, \mu)$? On what
    $(E, \mu)$ grid? Does MaNTA pass $\partial f_s/\partial\psi$, or surfaces
    dense enough to difference? Which species are kinetic?
-6. **Tier 1 with a distribution function.** MEQ's response becomes one to
+5. **Tier 1 with a distribution function.** MEQ's response becomes one to
    $f_s$, chained through the Fokker–Planck solver's own response to
    $(n_s, U_s)$. MEQ would owe $\partial R/\partial f_s$ as a linear
    functional. Whether MaNTA's side owns the chain through the Fokker–Planck

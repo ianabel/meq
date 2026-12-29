@@ -423,6 +423,14 @@ namespace meq
 			}
 		}
 
+		/// Whether every argument is finite, in line: the loop kernels ask it
+		/// once a filament a point, and name the culprit only on a no.
+		template <typename... Values>
+		inline bool allFinite( Values... values )
+		{
+			return ( std::isfinite( values ) && ... );
+		}
+
 		/// The refusal for a field point off the half-plane, WITH THE POINT IN
 		/// IT. A caller who reaches this has extrapolated an evaluation past
 		/// the axis, and the one thing they need to know is by how much: a
@@ -1200,12 +1208,15 @@ namespace meq
 	double filamentPsi( double radius, double z, double loopRadius,
 	                    double loopHeight, double current, double mu0 )
 	{
-		requireFinite( radius, "the field point radius", "meq::filamentPsi" );
-		requireFinite( z, "the field point height", "meq::filamentPsi" );
-		requireFinite( loopRadius, "the loop radius", "meq::filamentPsi" );
-		requireFinite( loopHeight, "the loop height", "meq::filamentPsi" );
-		requireFinite( current, "the current", "meq::filamentPsi" );
-		requireFinite( mu0, "mu0", "meq::filamentPsi" );
+		if ( !allFinite( radius, z, loopRadius, loopHeight, current, mu0 ) )
+		{
+			requireFinite( radius, "the field point radius", "meq::filamentPsi" );
+			requireFinite( z, "the field point height", "meq::filamentPsi" );
+			requireFinite( loopRadius, "the loop radius", "meq::filamentPsi" );
+			requireFinite( loopHeight, "the loop height", "meq::filamentPsi" );
+			requireFinite( current, "the current", "meq::filamentPsi" );
+			requireFinite( mu0, "mu0", "meq::filamentPsi" );
+		}
 
 		if ( !( loopRadius > 0.0 ) )
 			throw std::invalid_argument(
@@ -1234,12 +1245,15 @@ namespace meq
 	                      double loopHeight, double current,
 	                      double &dPsiDr, double &dPsiDz, double mu0 )
 	{
-		requireFinite( radius, "the field point radius", "meq::filamentGradPsi" );
-		requireFinite( z, "the field point height", "meq::filamentGradPsi" );
-		requireFinite( loopRadius, "the loop radius", "meq::filamentGradPsi" );
-		requireFinite( loopHeight, "the loop height", "meq::filamentGradPsi" );
-		requireFinite( current, "the current", "meq::filamentGradPsi" );
-		requireFinite( mu0, "mu0", "meq::filamentGradPsi" );
+		if ( !allFinite( radius, z, loopRadius, loopHeight, current, mu0 ) )
+		{
+			requireFinite( radius, "the field point radius", "meq::filamentGradPsi" );
+			requireFinite( z, "the field point height", "meq::filamentGradPsi" );
+			requireFinite( loopRadius, "the loop radius", "meq::filamentGradPsi" );
+			requireFinite( loopHeight, "the loop height", "meq::filamentGradPsi" );
+			requireFinite( current, "the current", "meq::filamentGradPsi" );
+			requireFinite( mu0, "mu0", "meq::filamentGradPsi" );
+		}
 
 		if ( !( loopRadius > 0.0 ) )
 			throw std::invalid_argument(
@@ -1319,6 +1333,14 @@ namespace meq
 		double const scale = mu0*coil.currentDensity();
 		dPsiDr = scale*gradR;
 		dPsiDz = scale*gradZ;
+	}
+
+	void coilQuadratureRule( int order, std::vector<double> &abscissa, std::vector<double> &weight )
+	{
+		requireOrder( order, "meq::coilQuadratureRule" );
+		GaussRule const &rule = gaussRule( order );
+		abscissa = rule.abscissa;
+		weight = rule.weight;
 	}
 
 	void coilFlux( Coil const &coil, double radius, double z,
@@ -2101,6 +2123,11 @@ namespace meq
 		return plasmaSource->normalisation();
 	}
 
+	PressureSource const *CoilAugmentedNormalisedSource::pressureSource() const
+	{
+		return plasmaSource->pressureSource();
+	}
+
 	double CoilAugmentedNormalisedSource::boundaryNormalisation() const
 	{
 		return plasmaSource->boundaryNormalisation();
@@ -2221,25 +2248,6 @@ namespace meq
 		// wrapper's own shape has been touched, so the two cannot disagree.
 		plasmaSource->setPlasmaSupportShape( shape, axialEdge );
 		NormalisedSource::setPlasmaSupportShape( shape, axialEdge );
-	}
-
-	void CoilAugmentedNormalisedSource::freezePlasmaEdge( double axis,
-	                                                     double boundary )
-	{
-		// ON THE WRAPPED SOURCE FIRST, for the reason setPlasmaSupport() is:
-		// the plasma term is evaluated through plasmaSource, so it is that
-		// object's insidePlasma() that decides where F is switched off. The
-		// base call after it keeps this wrapper's own plasmaEdgeIsFrozen() and
-		// supportAxis() honest, which is what the solver's connected-component
-		// fill reads.
-		plasmaSource->freezePlasmaEdge( axis, boundary );
-		NormalisedSource::freezePlasmaEdge( axis, boundary );
-	}
-
-	void CoilAugmentedNormalisedSource::thawPlasmaEdge()
-	{
-		plasmaSource->thawPlasmaEdge();
-		NormalisedSource::thawPlasmaEdge();
 	}
 
 	double CoilAugmentedNormalisedSource::fOutsidePlasma( double radius, double z ) const

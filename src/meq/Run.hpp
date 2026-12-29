@@ -17,6 +17,8 @@
  * have.
  */
 
+#include <array>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -87,12 +89,22 @@ namespace meq
 
 		/// A .nc a previous run of this configuration wrote, to start from in
 		/// place of the configuration's [initialguess]: on the same mesh that
-		/// is the exact restart, the whole iterate ( q, psi, psihat ), labels
-		/// and exterior coefficients, which is how a front end re-solves warm
-		/// (PYTHON-PLAN.md, PY-3). A configuration with [adaptivity] is
-		/// refused beside it: its mesh would be rebuilt from the file and
-		/// re-adapted, not the one the state was solved on.
+		/// is the exact restart, the whole iterate ( q, psi, psihat ), labels,
+		/// gauge knots, content unknowns and exterior coefficients, which is
+		/// how a front end re-solves warm (PYTHON-PLAN.md, PY-3). Under
+		/// [adaptivity] the run resumes on the file's mesh, cut from the
+		/// refined background the file carries, and solves once there; a file
+		/// without one (the fitted path) is refused beside it.
 		std::string restartFrom;
+
+		/// The inputs a session OPENS at, beside restartFrom only: a
+		/// content-driven session's contents, angular momentum and species
+		/// tables, taken as resolve() takes them, so that the first solve is
+		/// at a transport code's state and, from the .nc it wrote there, the
+		/// exact restart -- no Newton step at a matching fingerprint
+		/// (ADAPTIVE-SESSION-PLAN.md section 2.4). A cold content-driven
+		/// first solve is the transport code's continuation's, and refused.
+		SessionInput opening;
 
 		/// R_0( Psi ), the midplane crossing an `RMidplane` table is mapped
 		/// through, HELD for the whole solve: a front end hands in the last
@@ -325,28 +337,211 @@ namespace meq
 			 * at the limiter, are border unknowns of the one bordered Newton,
 			 * started at the warm snapshot's; the coils are held.
 			 *
+			 * A RESOLVE NEVER REMESHES: under [adaptivity] it solves once, on
+			 * the mesh the run holds, and only adapt() moves the mesh.
+			 *
 			 * REFUSED, as ConfigurationError with the run untouched, where a
-			 * re-solve cannot restart on the state it holds: [adaptivity],
-			 * whose mesh is the loop's; an R_midplane table, mapped through a
+			 * re-solve cannot restart on the state it holds: an R_midplane table, mapped through a
 			 * crossing held for one solve and iterated across solves (PY-2b);
 			 * [inverse], whose coil set is shared state; and an mfem::Device,
 			 * since a session is MaNTA's and MaNTA is double and host (the
 			 * plan's D5).
 			 *
 			 * @throws std::logic_error before a successful solve.
-			 * @throws std::invalid_argument for a snapshot of another run.
+			 * @throws std::invalid_argument for a snapshot of another run, or
+			 *         of another mesh generation of this one (adapt()).
 			 */
 			int resolve( SessionInput const &input,
 			             std::shared_ptr<EquilibriumSnapshot const> const &warm = nullptr );
+
+			/**
+			 * MEQ ADAPTS ITS MESH, AT A SAFE POINT A TRANSPORT CODE CHOOSES
+			 * (ADAPTIVE-SESSION-PLAN.md section 2): a state it has accepted,
+			 * where no answer evaluated before the call is still in use. The
+			 * estimate E of the state the run holds is read first. At or below
+			 * the target the run is returned UNCHANGED: one estimate, no solve,
+			 * the mesh, the answer and every bit as they were. Above it, the
+			 * run's [adaptivity] loop runs again FROM THE OPENING MESH, its
+			 * first cycle warm from the held answer, to the target: the answer
+			 * at the SAME INPUTS on the new mesh, in the next mesh generation.
+			 * The mesh is so a function of the accepted state, and refinement a
+			 * label line leaves behind as it moves does not accumulate.
+			 *
+			 * E AND THE TARGET ARE THE LOOP'S OWN. With [accuracy] Target and
+			 * no [adaptivity] TargetError, E is the served slots' estimate in
+			 * Target's units, max( the interior term, the label term )
+			 * (docs/adaptivity.rst, Adapting to [accuracy] Target): the run
+			 * is unchanged while E is at or below Target, and an adapt runs
+			 * the loop to SessionMargin x Target, so a state that drifts
+			 * slowly does not adapt at every safe point (section 2.1's
+			 * hysteresis). With TargetError, E is eta and both are TargetError.
+			 *
+			 * TRANSACTIONAL, mesh included: an adapt whose solve fails, or whose
+			 * E does not reach the target within MaxIterations, leaves the run
+			 * byte for byte as it was, on the old mesh, and says why (Failed).
+			 * One that succeeds drops the spare solver, the old mesh's.
+			 *
+			 * A SNAPSHOT IS OF ONE GENERATION: its state is numbered by that
+			 * generation's mesh, so resolve() and a hold refuse one of another
+			 * generation by name. The lines a transport code reads keep their
+			 * meaning: meq::MirrorDecisions is the run's, frozen across
+			 * generations.
+			 *
+			 * REFUSED (Refused, the run untouched) where the configuration has
+			 * no [adaptivity], on the fitted path, whose mesh refines in place
+			 * and has no opening mesh held, and wherever resolve() is refused
+			 * but for [adaptivity] itself: an R_midplane table, [inverse] and
+			 * an mfem::Device (the session is MaNTA's, double and host, D5).
+			 *
+			 * @throws std::logic_error before a successful solve.
+			 */
+			struct AdaptReport
+			{
+				enum class Outcome
+				{
+					Unchanged,  ///< E at or below the target: nothing moved
+					Adapted,    ///< a new mesh, the next generation, the same inputs
+					Failed,     ///< the attempt failed and was undone: the run is as it was
+					Refused     ///< this run cannot adapt; nothing was attempted
+				};
+				Outcome outcome = Outcome::Unchanged;
+				std::string reason;
+				/// E of the held state, against the target, and of the answer
+				/// the run holds after, against the aim: Target and
+				/// SessionMargin x Target, or TargetError for both.
+				double estimateBefore = -1.0;
+				double estimateAfter = -1.0;
+				double target = 0.0;
+				double aim = 0.0;
+				/// The loop's cycles, the opening mesh's solve the first: zero
+				/// when nothing was solved.
+				int cycles = 0;
+				int elementsBefore = 0;
+				int elementsAfter = 0;
+				/// The generation the run holds after the call.
+				std::uint64_t generation = 0;
+			};
+			AdaptReport adapt();
+
+			/// THE MESH GENERATION the run holds: zero for the first solve's
+			/// mesh, one more for each adapt that changed it.
+			std::uint64_t generation() const;
+
+			/**
+			 * WHERE THE HELD STATE'S TIME WENT: the legs of the solve or
+			 * resolve that made it, and of its snapshot once taken, each as
+			 * wall and process-CPU seconds (CPU over wall is a leg's busy
+			 * cores). A resolve starts every leg at zero, and a failed one
+			 * leaves the held state's as they were, so they are the held
+			 * state's alone. The band's legs and `post` accrue whenever the
+			 * state's lines are read, which snapshot() does: so `snapshot`
+			 * CONTAINS `post`, `bandSolve` and `bandRead`, and `newtonTotal`
+			 * and its legs are inside `solve`. Timings, not answers: on a
+			 * contended machine they are not a measurement.
+			 */
+			struct StateTimings
+			{
+				struct Clock
+				{
+					double wall = 0.0;
+					double cpu = 0.0;
+				};
+				int newtonIterations = 0;
+				Clock solve, build, check, post, estimate;
+				Clock bandSolve, bandRead, bandTangent, snapshot;
+				/// GradShafranovSolver::stepProfile() of the state's solve.
+				Clock newtonTotal, residual, gradient, traceFactor, traceSolve, npcTraversal, constraint,
+				      borderAssembly, borderSolve, prepare, component;
+				/// GradShafranovSolver::contentState() of the state's solve,
+				/// Route A's content rows, in none of the legs above: the
+				/// steps' preparation (its CPU the sum of its parts'), the
+				/// refreshes and the elimination. Zero without content rows.
+				Clock contentStep, contentRefresh, contentElimination;
+				/// contentStep's parts, which tile it but for its set-up:
+				/// the columns C, their face terms under a following tau,
+				/// the moments' rows, the moments' point sums, and the rows
+				/// through the moments with their LU. With the steps
+				/// prepared and the refreshes made, the counts the legs are
+				/// spent over.
+				std::array<Clock, 5> contentStepParts{};
+				int contentStepsPrepared = 0, contentRefreshes = 0;
+				/// Newton steps that took the held content step instead
+				/// (setContentChord()).
+				int contentStepsHeld = 0;
+				/// Locating the moments' points, the cut's included: the
+				/// builds without the motion (a refresh's the cache did not
+				/// serve) and with it (each step's moment rows, inside
+				/// contentStepParts[ 2 ], whose rest is the rows' scatter).
+				Clock contentPointBuild, contentMotionBuild;
+				int contentPointBuilds = 0, contentMotionBuilds = 0;
+				/// Refreshes the moment cache did not serve whose points
+				/// were the held set's (GradShafranovSolver::HeldMomentPoints)
+				/// rather than a build: the first residual's, where a solve
+				/// starts where the session's last solver ended.
+				int contentPointServes = 0;
+				/// The coil field's gradient inside the motion builds:
+				/// seconds summed over threads (against contentMotionBuild's
+				/// cpu, not its wall) and calls.
+				double contentConductorGradientThreadSeconds = 0.0;
+				long contentConductorGradientCalls = 0;
+				/// The points the builds without and with the motion laid,
+				/// summed over the builds.
+				long contentPointBuildPoints = 0, contentMotionBuildPoints = 0;
+				/// Of those, the points laid above the base order, and the
+				/// last build's base order and highest order on an interval.
+				long contentPointBuildRaisedPoints = 0, contentMotionBuildRaisedPoints = 0;
+				int contentMomentOrder = 0, contentMomentRaisedOrder = 0;
+				/// The moments' order chosen per knot interval
+				/// (GradShafranovSolver::MomentOrderSelection), where one is held.
+				struct MomentSelection
+				{
+					int floor = 0, top = 0, reference = 0;
+					std::vector<int> orders;
+					double budget = 0.0, estimateAtFloor = 0.0, estimateSelected = 0.0, seconds = 0.0;
+					std::vector<double> atFloor, atTop, wholeAtFloor, cutAtFloor;
+				};
+				std::optional<MomentSelection> contentMomentSelection;
+				/// The entries of the content rows B the elimination
+				/// multiplied, and what the full rows would have had
+				/// (ContentState::eliminationEntries).
+				long contentEliminationEntries = 0, contentEliminationDenseEntries = 0;
+			};
+			StateTimings stateTimings() const;
 
 			/**
 			 * DROP THE SPARE SOLVER: the last state's solver, which the next
 			 * resolve reuses as its first rather than build one. The next
 			 * resolve builds a fresh solver, as the first after solve() does.
 			 * It frees the spare's memory; the answer is the same either way
-			 * (RunSession's aResolveThroughTheSpareIsAFreshOnesToTheBit).
+			 * (RunSession's aResolveThroughTheSpareIsAFreshOnesAndAHoldItsSnapshotsToTheBit).
 			 */
 			void releaseSpareSolver();
+
+			/**
+			 * THE CONTENT STEP HELD ACROSS NEWTON STEPS, for this session's
+			 * solves from the next on (GradShafranovSolver::setContentChord(),
+			 * CONTENT-CHORD-PLAN.md): each solver takes @a theta and @a uses,
+			 * and a resolve's solver starts from the step the session's last
+			 * solver held. The answer is the stopping test's either way. Off
+			 * by default; a @a theta that is not positive or @a uses below 2
+			 * turns it off.
+			 */
+			void setContentChord( double theta, int uses );
+
+			/**
+			 * THE CONTENT MOMENTS' ORDER CHOSEN PER KNOT INTERVAL at the held
+			 * answer (GradShafranovSolver::MomentOrderSelection), for this
+			 * session's solves from the next on, on this mesh: each interval at
+			 * contentMomentFloor or at the order the run asks, whichever keeps
+			 * what its quadrature delivers to the profiles within
+			 * contentMomentShare of [accuracy] Target; the order asked on every
+			 * interval where no choice does (meq::chooseMomentOrders()). A
+			 * solve on another mesh
+			 * runs at the order asked. False, and nothing chosen, where the
+			 * order asked is the floor or there is no content source.
+			 * @throws std::logic_error before a solved state.
+			 */
+			bool selectContentMomentOrders();
 
 			/**
 			 * THE SOLVED STATE AS A VALUE: meq::EquilibriumSnapshot, with its
@@ -435,9 +630,8 @@ namespace meq
 			};
 			/// @throws std::logic_error before a successful solve, or for a
 			///         support that is not a box.
-			/// @throws std::runtime_error for an anisotropic run, whose operator
-			///         carries ( 1 - Delta ), not yet posed here; and as
-			///         meq::solveInverseBand() and meq::inverseBandWarmStart() do.
+			/// @throws std::runtime_error as meq::solveInverseBand() and
+			///         meq::inverseBandWarmStart() do.
 			InverseBandResult inverseBand( InverseBandRequest const &request );
 
 			/**
@@ -519,7 +713,7 @@ namespace meq
 			///         a support that is not a box.
 			InverseBandFamilyTangent const &mirrorFamilyTangent();
 			/// What a state direction moves of what the band and the family
-			/// read: the band's data and q_h's direction at the tangent's
+			/// read: the band's data and the field's direction at the tangent's
 			/// read points.
 			struct MirrorDataDirection
 			{
@@ -630,10 +824,10 @@ namespace meq
 				/// dV'/dx and each half's dL/dx, each the psi-derivative
 				/// times dpsi/dx.
 				double vPrimeX = 0.0, lengthLowerX = 0.0, lengthUpperX = 0.0;
-				/// At the s nodes, R's and B's x-derivatives at fixed s, the
-				/// band map's motion (E'' of MirrorFieldLine::radiusPrime and
-				/// fieldPrime, times dpsi/dx).
-				std::vector<double> radiusX, fieldX;
+				/// At the s nodes, R's, Z's and B's x-derivatives at fixed s,
+				/// the band map's motion (E'' of MirrorFieldLine::radiusPrime,
+				/// zPrime and fieldPrime, times dpsi/dx).
+				std::vector<double> radiusX, zX, fieldX;
 				double rThroatLower = 0.0, rThroatUpper = 0.0;
 				double bThroatLower = 0.0, bThroatUpper = 0.0;
 				std::vector<double> radius, z, field;

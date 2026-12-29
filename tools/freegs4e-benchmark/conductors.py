@@ -43,9 +43,13 @@ HIDDEN.
     filament and 0.05 m is the default, because that is the half-extent of the
     ShapedCoils in the same machine.
   * A SOLENOID IS A STACK OF FILAMENTS in freegs4e and one tall rectangle here.
-    At Ns = 100 to 324 turns the stack is very nearly the uniform winding, so
-    this is the direction where MEQ's model is the BETTER one; the difference
-    is again confined to the conductor.
+    The stack is `linspace( Zsmin, Zsmax, Ns )`, its END filaments ON Zsmin and
+    Zsmax, so the winding it is the midpoint rule for is Ns/( Ns - 1 ) of
+    Zsmax - Zsmin tall, and that is the rectangle written. At Ns = 100 to 324
+    the stack is then the uniform winding to second order in the spacing, and
+    the difference is confined to the conductor. Zsmax - Zsmin itself is 1%
+    short at Ns = 100, and on MAST, whose solenoid carries 7 MA, that alone
+    moved psi_ax 1.5% (MEASUREMENTS.md M-815).
 
 CONDUCTORS MUST NOT OVERLAP, and on two of these machines they would.  TCV's T2
 and T3 sit 0.037 m apart at the same height, so the default 0.05 m half-width
@@ -154,8 +158,14 @@ def flatten(machine, half=DEFAULT_HALF):
 			rs = float(item.Rs)
 			width = min(SOLENOID_HALF_WIDTH, 0.25*rs)
 			current = float(item.current) if scale is None else scale
+			# THE WINDING THE STACK SAMPLES, NOT ITS END FILAMENTS' SPAN: Ns
+			# points from Zsmin to Zsmax inclusive are the cell centres of Ns
+			# cells of ( Zsmax - Zsmin )/( Ns - 1 ). See the header.
+			ns = int(item.Ns)
+			span = abs(item.Zsmax - item.Zsmin)
+			half_height = 0.5*span*(ns/(ns - 1.0) if ns > 1 else 1.0)
 			out.append(_rect(label, rs, 0.5*(item.Zsmin + item.Zsmax),
-			                 width, 0.5*abs(item.Zsmax - item.Zsmin),
+			                 width, half_height,
 			                 float(item.Ns)*current, "solenoid"))
 			return
 

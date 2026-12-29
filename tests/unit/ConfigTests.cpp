@@ -2844,19 +2844,14 @@ BOOST_AUTO_TEST_CASE( the_free_boundary_borders_refuse_what_they_cannot_honour )
 }
 
 /*
- * THE SUPPORT'S OUTER LOOP, AND THE ONE THING IT IS INERT WITHOUT.
- *
- * [solver] PlasmaSupportSweeps freezes the plasma support within each solve and
- * re-decides it between them -- docs/free_boundary.rst, The plasma support -- the one
- * discrete state XP-3's border structurally cannot carry. What makes it worth a
- * refusal rather than a default is that
- * meq::NormalisedSource::freezePlasmaEdge is documented INERT unless
- * setPlasmaSupport() is on: on an unconfined source the key buys a loop that
- * re-solves the identical problem until the cap, which converges, costs a
- * multiple of the run, and reports an equilibrium nobody can tell from the
- * right one.
+ * THE REMOVED KEYS ARE REFUSED BY NAME (EDGE-NEWTON-PLAN.md section 9):
+ * [solver] PlasmaSupportSweeps, PicardSweeps and PicardBlend asked for stages
+ * the driver no longer has -- the support frozen within a solve and re-decided
+ * between sweeps, and a Picard on the normalisation before the border. A file
+ * that still sets one is refused at its own key, whatever its value, with a
+ * message naming why and what replaces it, confined source or not.
  */
-BOOST_AUTO_TEST_CASE( the_plasma_support_loop_needs_a_support_to_freeze )
+BOOST_AUTO_TEST_CASE( the_removed_sweep_keys_are_refused_naming_what_replaces_them )
 {
 	std::string const head =
 		"[mesh]\nRMin = 0.0\nRMax = 1.7\nZMin = -1.7\nZMax = 1.7\n\n"
@@ -2873,29 +2868,105 @@ BOOST_AUTO_TEST_CASE( the_plasma_support_loop_needs_a_support_to_freeze )
 		"PPrimeFile = \"" + exampleData( "fb-pprime.dat" ) + "\"\n"
 		"GGPrimeFile = \"" + exampleData( "fb-ggprime.dat" ) + "\"\n";
 
-	Configuration const looped =
-		parse( head + confined + "\n[solver]\nPlasmaSupportSweeps = 4\n" );
-	BOOST_TEST( looped.getSolver().plasmaSupportSweeps == 4 );
+	// The control: the same files without the keys parse.
+	BOOST_CHECK_NO_THROW( parse( head + confined ) );
+	BOOST_CHECK_NO_THROW( parse( head + unconfined ) );
 
-	// ZERO IS THE DEFAULT AND IS TODAY'S BEHAVIOUR -- the support moving inside
-	// Newton -- so every file without the key is bit-unchanged.
-	BOOST_TEST( parse( head + confined ).getSolver().plasmaSupportSweeps == 0 );
-
-	// AND ZERO IS ACCEPTED ON AN UNCONFINED SOURCE, which is the control: the
-	// refusal below has to be about the loop and not about the key existing.
-	BOOST_CHECK_NO_THROW(
-		parse( head + unconfined + "\n[solver]\nPlasmaSupportSweeps = 0\n" ) );
-
-	auto const refuses = []( std::string const & text, std::string const & key )
+	struct Case
 	{
-		BOOST_CHECK_EXCEPTION( parse( text ), ConfigError,
-			[&]( ConfigError const & e ) { return e.getKey() == key; } );
+		char const *key;
+		char const *line;
+		char const *why;
+		char const *replacement;
 	};
+	std::vector< Case > const cases = {
+		{ "solver.PlasmaSupportSweeps", "PlasmaSupportSweeps = 4", "is removed", "cut rule" },
+		{ "solver.PlasmaSupportSweeps", "PlasmaSupportSweeps = 0", "is removed", "cut rule" },
+		{ "solver.PicardSweeps", "PicardSweeps = 2", "is removed", "chooses its branch" },
+		{ "solver.PicardBlend", "PicardBlend = 0.5", "removed Picard pre-stage", "CE-5" } };
+	for ( Case const &c : cases )
+		for ( std::string const *source : { &confined, &unconfined } )
+		{
+			std::string const text = head + *source + "\n[solver]\n" + c.line + "\n";
+			bool refused = false;
+			try
+			{
+				parse( text );
+			}
+			catch ( ConfigError const &e )
+			{
+				refused = true;
+				std::string const what = e.what();
+				BOOST_TEST( e.getKey() == c.key, c.line << ": refused at " << e.getKey() );
+				BOOST_TEST( what.find( c.why ) != std::string::npos, c.line << ": " << what );
+				BOOST_TEST( what.find( c.replacement ) != std::string::npos, c.line << ": " << what );
+			}
+			BOOST_TEST( refused, c.line << " was accepted" );
+		}
+}
 
-	refuses( head + unconfined + "\n[solver]\nPlasmaSupportSweeps = 4\n",
-	         "solver.PlasmaSupportSweeps" );
-	refuses( head + confined + "\n[solver]\nPlasmaSupportSweeps = -1\n",
-	         "solver.PlasmaSupportSweeps" );
+/*
+ * [solver] CurrentContinuationStart, Growth and Retries: the cold solve's
+ * continuation in [source] PlasmaCurrent, off unless one is given, read
+ * beside a prescribed current, refused out of range at its own key and
+ * refused without a current, since it would be read and do nothing.
+ */
+BOOST_AUTO_TEST_CASE( the_current_continuation_keys_are_read_beside_a_prescribed_current )
+{
+	std::string const head =
+		"[mesh]\nRMin = 0.0\nRMax = 1.7\nZMin = -1.7\nZMax = 1.7\n\n"
+		"[discretisation]\nPolynomialDegree = 2\n\n";
+	std::string const sourceHead =
+		"[source]\nType = \"mhd\"\nNormalised = true\nConfineToPlasma = true\n"
+		"PsiAxis = 0.1\n"
+		"PPrimeFile = \"" + exampleData( "fb-pprime.dat" ) + "\"\n"
+		"GGPrimeFile = \"" + exampleData( "fb-ggprime.dat" ) + "\"\n";
+	std::string const current = sourceHead + "PlasmaCurrent = 2.0e5\n";
+
+	{
+		Configuration const plain = parse( head + current );
+		BOOST_TEST( !plain.getSolver().continuationGiven );
+		BOOST_TEST( plain.getSolver().continuationStart == 0.125 );
+		BOOST_TEST( plain.getSolver().continuationGrowth == 2.0 );
+		BOOST_TEST( plain.getSolver().continuationRetries == 6 );
+	}
+	{
+		Configuration const given = parse( head + current + "\n[solver]\nCurrentContinuationStart = 0.25\n"
+		                            "CurrentContinuationGrowth = 1.5\nCurrentContinuationRetries = 3\n" );
+		BOOST_TEST( given.getSolver().continuationGiven );
+		BOOST_TEST( given.getSolver().continuationStart == 0.25 );
+		BOOST_TEST( given.getSolver().continuationGrowth == 1.5 );
+		BOOST_TEST( given.getSolver().continuationRetries == 3 );
+	}
+	struct Case
+	{
+		std::string source;
+		char const *line;
+		char const *key;
+		char const *why;
+	};
+	std::vector< Case > const cases = {
+		{ current, "CurrentContinuationStart = 0.0", "solver.CurrentContinuationStart", "( 0, 1 ]" },
+		{ current, "CurrentContinuationStart = 1.5", "solver.CurrentContinuationStart", "( 0, 1 ]" },
+		{ current, "CurrentContinuationGrowth = 1.0", "solver.CurrentContinuationGrowth", "greater than one" },
+		{ current, "CurrentContinuationRetries = -1", "solver.CurrentContinuationRetries", "cannot be negative" },
+		{ sourceHead, "CurrentContinuationStart = 0.25", "solver.CurrentContinuationStart", "prescribes no current" },
+		{ sourceHead, "CurrentContinuationRetries = 2", "solver.CurrentContinuationRetries", "prescribes no current" } };
+	for ( Case const &c : cases )
+	{
+		bool refused = false;
+		try
+		{
+			parse( head + c.source + "\n[solver]\n" + c.line + "\n" );
+		}
+		catch ( ConfigError const &e )
+		{
+			refused = true;
+			BOOST_TEST( e.getKey() == c.key, c.line << ": refused at " << e.getKey() );
+			BOOST_TEST( std::string( e.what() ).find( c.why ) != std::string::npos, c.line << ": " << e.what() );
+		}
+		BOOST_TEST( refused, c.line << " was accepted" );
+	}
 }
 
 /*
@@ -4731,12 +4802,14 @@ BOOST_AUTO_TEST_CASE( a_box_support_defaults_to_the_mirrors_stabilisation )
 }
 
 /// [discretisation] CutRule: the exact cut rule at the plasma edge, TRUE BY
-/// DEFAULT BESIDE A BOX SUPPORT and false beside a one-sided one, where true
-/// is refused, naming EDGE-NEWTON-PLAN.md CE-5, until the driver runs with no
-/// sweeps. Each on both source types that carry a support, for the reserved-key
-/// trap's reason. The shipped mirrors take the default. (Its refusal under
-/// --device is the driver's: RotatingMirror's device suite.)
-BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_beside_a_box_and_is_refused_elsewhere )
+/// DEFAULT WHEREVER THE PLASMA HAS AN EDGE TO CUT -- a box support, and a
+/// normalised source confined to the plasma on a one-sided support, which the
+/// driver solves with no sweeps (EDGE-NEWTON-PLAN.md CE-5) -- false where the
+/// source is not confined, and refused there, naming why. Each on both source
+/// types that carry a support, for the reserved-key trap's reason. The shipped
+/// mirrors and confined tokamaks take the default. (Its refusal under --device
+/// is the driver's: RotatingMirror's device suite.)
+BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_wherever_the_plasma_has_an_edge_and_is_refused_elsewhere )
 {
 	auto withDiscretisation = []( std::string text, std::string const & lines )
 	{
@@ -4755,13 +4828,20 @@ BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_beside_a_box_and_is_refused_els
 		BOOST_TEST( !parse( withDiscretisation( box, "CutRule = false\n" ) ).getDiscretisation().cutRule,
 		            source.name );
 
+		std::string const confined = source.build( oneSided + "ConfineToPlasma = true\n", "" );
+		BOOST_TEST( parse( confined ).getDiscretisation().cutRule, source.name << ": a confined one-sided default" );
+		BOOST_TEST( parse( withDiscretisation( confined, "CutRule = true\n" ) ).getDiscretisation().cutRule,
+		            source.name );
+		BOOST_TEST( !parse( withDiscretisation( confined, "CutRule = false\n" ) ).getDiscretisation().cutRule,
+		            source.name );
+
 		std::string const tokamak = source.build( oneSided, "" );
-		BOOST_TEST( !parse( tokamak ).getDiscretisation().cutRule, source.name << ": a one-sided default" );
+		BOOST_TEST( !parse( tokamak ).getDiscretisation().cutRule, source.name << ": an unconfined default" );
 		BOOST_TEST( !parse( withDiscretisation( tokamak, "CutRule = false\n" ) ).getDiscretisation().cutRule,
 		            source.name );
 		BOOST_TEST( refusedKey( withDiscretisation( tokamak, "CutRule = true\n" ) ) == "discretisation.CutRule",
 		            source.name );
-		BOOST_TEST( refusalMessage( withDiscretisation( tokamak, "CutRule = true\n" ) ).find( "CE-5" )
+		BOOST_TEST( refusalMessage( withDiscretisation( tokamak, "CutRule = true\n" ) ).find( "no edge to cut" )
 		            != std::string::npos, source.name );
 		BOOST_TEST( refusedKey( withDiscretisation( box, "CutRule = 1\n" ) ) == "discretisation.CutRule",
 		            source.name << ": a number is not a boolean" );
@@ -4933,13 +5013,10 @@ BOOST_AUTO_TEST_CASE( the_mirrors_labels_compose_with_the_boundary_blocks )
 	}
 }
 
-/// WHAT THE BOX HAS NO STATE FOR: the support loop judges a sweep settled by
-/// the connectivity fill's component, which the box switches off; the closed
-/// family's four sizes have no closed surface to size -- FluxSurfaces itself
-/// is the mirror's open lines (PY-5), sized by its own keys; the X-point border's
-/// own controls have no X-point. And PicardSweeps, refused beside any
-/// [source.axis] for a measured reason -- asserted on a tokamak's prescribed
-/// axis too, below, so the refusal is not read as the box's.
+/// WHAT THE BOX HAS NO STATE FOR: the closed family's four sizes have no
+/// closed surface to size -- FluxSurfaces itself is the mirror's open lines
+/// (PY-5), sized by its own keys; the X-point border's own controls have no
+/// X-point.
 BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 {
 	struct Case
@@ -4949,9 +5026,6 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		char const * key;  ///< "" for accepted
 	};
 	std::vector< Case > const cases = {
-		{ "PlasmaSupportSweeps", "\n[solver]\nPlasmaSupportSweeps = 1\n", "solver.PlasmaSupportSweeps" },
-		{ "PicardSweeps", "\n[solver]\nPicardSweeps = 2\n", "solver.PicardSweeps" },
-		{ "PlasmaSupportSweeps = 0", "\n[solver]\nPlasmaSupportSweeps = 0\n", "" },
 		{ "FluxSurfaces", "\n[output]\nFluxSurfaces = true\n", "" },
 		{ "FluxSurfaceCount", "\n[output]\nFluxSurfaceCount = 8\n", "output.FluxSurfaceCount" },
 		{ "FluxAngleCount", "\n[output]\nFluxAngleCount = 8\n", "output.FluxAngleCount" },
@@ -5021,20 +5095,41 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 			+ "\n[[inverse.isoflux]]\nR1 = 0.3\nZ1 = 0.0\nR2 = 0.3\nZ2 = 1.0\n" ) )
 			.find( "SupportShape" ) != std::string::npos, source.name );
 
-	for ( NamedBuilder const & source : normalisedSources() )
-	{
-		BOOST_TEST( refusedKey( source.build( "Normalised = true\nPsiAxis = 1.0\n",
-			axisTable + limiterTable + "\n[solver]\nPicardSweeps = 2\n" ) )
-			== "solver.PicardSweeps", source.name << ": PicardSweeps beside a prescribed axis" );
-		BOOST_TEST( refusedKey( source.build( "Normalised = true\nPsiAxis = 1.0\n",
-			limiterTable + "\n[solver]\nPicardSweeps = 2\n" ) ).empty(),
-			source.name << ": PicardSweeps beside a located axis" );
-	}
-
 	// The controls refused beside the box stay legal beside an X-point, where
 	// the driver applies them: the refusal is about the box, not the keys.
 	BOOST_TEST( refusedKey( rotatingSource( "Normalised = true\nPsiAxis = 1.0\n",
 		"\n[boundary.xpoint]\nR = 0.5\nZ = -1.0\n[solver]\nTopologyRetry = 1\n" ) ).empty() );
+}
+
+/*
+ * [conductors] UpDownSymmetric: THE COIL SET MARKED ITS OWN IMAGE ABOUT z = 0,
+ * which makes B along a mirror's lines even. The mark is checked against the
+ * coils it is about -- each has a partner at -CentreZ with its size, current
+ * and filaments -- and refused where nothing reads it.
+ */
+BOOST_AUTO_TEST_CASE( a_coil_set_is_marked_up_down_symmetric )
+{
+	auto const coil = []( double z, double current, std::string const & more = "" )
+	{
+		return "\n[[coils]]\nCentreR = 0.8\nCentreZ = " + std::to_string( z )
+		       + "\nHalfWidth = 0.03\nHalfHeight = 0.2\nCurrent = " + std::to_string( current ) + "\n" + more;
+	};
+	std::string const marked = "\n[conductors]\nModel = \"filament\"\nUpDownSymmetric = true\n";
+	auto const boxed = [ & ]( std::string const & coils, std::string const & table )
+	{ return rotatingSource( boxScalars, electrodeTable + limiterTable + coils + table ); };
+
+	std::string const pair = coil( -1.5, 1.0e6 ) + coil( 1.5, 1.0e6 );
+	BOOST_TEST( parse( boxed( pair, marked ) ).getConductors().upDownSymmetric );
+	BOOST_TEST( parse( boxed( pair + coil( 0.0, 2.0e5 ), marked ) ).getConductors().upDownSymmetric );
+	BOOST_TEST( !parse( boxed( pair, "\n[conductors]\nModel = \"filament\"\n" ) ).getConductors().upDownSymmetric );
+
+	std::string const key = "conductors.UpDownSymmetric";
+	BOOST_TEST( refusedKey( boxed( coil( -1.5, 1.0e6 ), marked ) ) == key, "a coil with no partner" );
+	BOOST_TEST( refusedKey( boxed( coil( -1.5, 1.0e6 ) + coil( 1.5, 1.1e6 ), marked ) ) == key, "unequal currents" );
+	BOOST_TEST( refusedKey( boxed( coil( -1.5, 1.0e6 ) + coil( 1.5, 1.0e6, "FilamentsR = 1\nFilamentsZ = 10\n" ),
+	                               marked ) ) == key, "unequal filament stacks" );
+	BOOST_TEST( refusedKey( rotatingSource( "Normalised = true\nPsiAxis = 1.0\n", limiterTable + pair + marked ) )
+	            == key, "a run with no mirror lines" );
 }
 
 /*
@@ -5536,7 +5631,7 @@ BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
 		{ "beside a one-sided support", normalisedOnly + "ConfineToPlasma = true\n",
 		  anisotropyTable + axisTable + limiterTable, "", "source.anisotropy" },
 		{ "with no Type", boxScalars, anisotropyWith( "Type" ) + boxTail, "", "source.anisotropy.Type" },
-		{ "a Type that is not prescribed", boxScalars,
+		{ "a Type that is neither", boxScalars,
 		  anisotropyWith( "Type", "Type = \"kinetic\"\n" ) + boxTail, "", "source.anisotropy.Type" },
 		{ "with no FluxShapeFile", boxScalars, anisotropyWith( "FluxShapeFile" ) + boxTail, "",
 		  "source.anisotropy.FluxShapeFile" },
@@ -5560,11 +5655,7 @@ BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
 		{ "beside PlasmaCurrent", boxScalars + "PlasmaCurrent = 1.0e5\n", anisotropyTable + boxTail, "",
 		  "source.PlasmaCurrent" },
 		{ "beside [adaptivity]", boxScalars, anisotropyTable + boxTail, "\n[adaptivity]\nEnabled = true\n",
-		  "adaptivity.Enabled" },
-		{ "beside [output] VTK", boxScalars, anisotropyTable + boxTail, "\n[output]\nVTK = true\n",
-		  "output.VTK" },
-		{ "beside [output] FluxSurfaces", boxScalars, anisotropyTable + boxTail,
-		  "\n[output]\nFluxSurfaces = true\n", "output.FluxSurfaces" } };
+		  "adaptivity.Enabled" } };
 
 	for ( Refusal const & r : refusals )
 		for ( NamedBuilder const & source : normalisedSources() )
@@ -5576,14 +5667,15 @@ BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
 				<< ( key.empty() ? " -- it PARSED" : "" ) );
 		}
 
-	// The two the message has to carry: what MEQ lacks, and where it is open.
+	// The two the message has to carry: that a prescribed Delta has no source
+	// term, and the type that has one.
 	for ( NamedBuilder const & source : normalisedSources() )
 		for ( char const * key : { "DpParDpsin", "FastFraction" } )
 		{
 			std::string const message = refusalMessage( source.build( boxScalars,
 				anisotropyWith( key, std::string( key ) + " = 0.25\n" ) + boxTail ) );
-			BOOST_TEST( ( message.find( "no counterpart" ) != std::string::npos
-			              && message.find( "AN-6e" ) != std::string::npos ),
+			BOOST_TEST( ( message.find( "source" ) != std::string::npos
+			              && message.find( "Type = \"closure\"" ) != std::string::npos ),
 			            source.name << ", " << key << ": " << message );
 		}
 
@@ -5607,12 +5699,118 @@ BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
 		            != std::string::npos );
 	}
 
-	// AND WITHOUT THE TABLE NONE OF THE THREE IT REFUSES IS REFUSED.
+	// THE OUTPUTS THAT DRAW B AND ITS LINES PARSE BESIDE IT.
+	for ( NamedBuilder const & source : normalisedSources() )
+		for ( char const * after : { "\n[output]\nVTK = true\n", "\n[output]\nFluxSurfaces = true\n" } )
+			BOOST_TEST( refusedKey( source.build( boxScalars, anisotropyTable + boxTail ) + after ).empty(),
+			            source.name << ": " << after );
+
+	// AND WITHOUT THE TABLE NONE OF THE THREE IS REFUSED.
 	for ( NamedBuilder const & source : normalisedSources() )
 		for ( char const * after : { "\n[adaptivity]\nEnabled = true\n", "\n[output]\nVTK = true\n",
 		                             "\n[output]\nFluxSurfaces = true\n" } )
 			BOOST_TEST( refusedKey( source.build( boxScalars, boxTail ) + after ).empty(),
 			            source.name << ": " << after );
+}
+
+namespace
+{
+	/// `Type = "closure"` with every key it has, on rotatingSource()'s species.
+	std::string const closureKeys =
+		"\n[source.anisotropy]\n"
+		"Type = \"closure\"\n"
+		"Species = \"deuterium\"\n"
+		"PinnedSpecies = \"electrons\"\n"
+		"Fraction = 0.5\n"
+		"PressureFile = \"closure/pressure.dat\"\n"
+		"BracketFile = \"closure/bracket.dat\"\n"
+		"ParallelPressureFile = \"closure/parallel.dat\"\n";
+
+	std::string closureWith( std::string const & key, std::string const & extra = "" )
+	{
+		std::string text = closureKeys;
+		std::size_t const at = text.find( "\n" + key + " = " );
+		if ( at != std::string::npos )
+			text.erase( at + 1, text.find( '\n', at + 1 ) - at );
+		return text + extra;
+	}
+}
+
+/// A KINETIC CLOSURE'S KEYS: the two species by name as their indices, the
+/// tables against the file's directory, the fraction and the parallel
+/// pressure optional.
+BOOST_AUTO_TEST_CASE( the_closure_keys_parse_as_given )
+{
+	meq::Configuration const c = meq::Configuration::fromString(
+		rotatingSource( boxScalars, closureKeys + boxTail ), "test.toml", "/runs/case" );
+	meq::AnisotropyConfig const & a = c.getSource().anisotropy;
+	std::vector<meq::SpeciesParameters> const & species = c.getSource().getRotating().species;
+	BOOST_TEST( a.given );
+	BOOST_TEST( ( a.type == meq::AnisotropyType::Closure ) );
+	BOOST_TEST( species[ a.species ].name == "deuterium" );
+	BOOST_TEST( species[ a.pinnedSpecies ].name == "electrons" );
+	BOOST_TEST( a.fraction == 0.5 );
+	BOOST_TEST( a.pressureFile == "/runs/case/closure/pressure.dat" );
+	BOOST_TEST( a.bracketFile == "/runs/case/closure/bracket.dat" );
+	BOOST_TEST( a.parallelPressureFile == "/runs/case/closure/parallel.dat" );
+
+	meq::AnisotropyConfig const least = parse( rotatingSource( boxScalars,
+		closureWith( "ParallelPressureFile" ) + boxTail ) ).getSource().anisotropy;
+	BOOST_TEST( least.parallelPressureFile.empty() );
+	BOOST_TEST( parse( rotatingSource( boxScalars, closureWith( "Fraction" ) + boxTail ) )
+	            .getSource().anisotropy.fraction == 1.0 );
+	BOOST_TEST( ( parse( rotatingSource( boxScalars, anisotropyTable + boxTail ) ).getSource().anisotropy.type
+	              == meq::AnisotropyType::Prescribed ) );
+}
+
+BOOST_AUTO_TEST_CASE( the_closure_is_refused_where_it_cannot_be_posed )
+{
+	struct Refusal
+	{
+		char const * what;
+		std::string tail;
+		std::string after;
+		char const * key;
+	};
+	std::vector< Refusal > const refusals = {
+		{ "with no Species", closureWith( "Species" ), "", "source.anisotropy.Species" },
+		{ "a Species there is none of", closureWith( "Species", "Species = \"tritium\"\n" ), "",
+		  "source.anisotropy.Species" },
+		{ "with no PinnedSpecies", closureWith( "PinnedSpecies" ), "", "source.anisotropy.PinnedSpecies" },
+		{ "a PinnedSpecies there is none of", closureWith( "PinnedSpecies", "PinnedSpecies = \"e\"\n" ), "",
+		  "source.anisotropy.PinnedSpecies" },
+		{ "with no PressureFile", closureWith( "PressureFile" ), "", "source.anisotropy.PressureFile" },
+		{ "with no BracketFile", closureWith( "BracketFile" ), "", "source.anisotropy.BracketFile" },
+		{ "an empty ParallelPressureFile", closureWith( "ParallelPressureFile", "ParallelPressureFile = \"\"\n" ), "",
+		  "source.anisotropy.ParallelPressureFile" },
+		{ "Fraction = nan", closureWith( "Fraction", "Fraction = nan\n" ), "", "source.anisotropy.Fraction" },
+		{ "Fraction = 1.5", closureWith( "Fraction", "Fraction = 1.5\n" ), "", "source.anisotropy.Fraction" },
+		{ "the prescribed Delta's Amplitude", closureWith( "", "Amplitude = 1.0\n" ), "", "source.anisotropy.Amplitude" },
+		{ "the prescribed Delta's table", closureWith( "", "FluxShapeFile = \"f.dat\"\n" ), "",
+		  "source.anisotropy.FluxShapeFile" },
+		{ "geq's fast_fraction", closureWith( "", "FastFraction = 0.0\n" ), "", "source.anisotropy.FastFraction" },
+		{ "beside [source.extension]", closureKeys + "\n[source.extension]\nType = \"smooth\"\n", "",
+		  "source.anisotropy.Type" },
+		{ "beside [adaptivity]", closureKeys, "\n[adaptivity]\nEnabled = true\n", "adaptivity.Enabled" } };
+	for ( Refusal const & r : refusals )
+	{
+		std::string const key = refusedKey( rotatingSource( boxScalars, r.tail + boxTail ) + r.after );
+		BOOST_TEST( key == r.key, r.what << ": refused at '" << key << "' where the refusal belongs at '" << r.key << "'" );
+	}
+	// The prescribed Delta takes none of the closure's keys.
+	for ( char const * line : { "Species = \"deuterium\"\n", "BracketFile = \"b.dat\"\n", "Fraction = 1.0\n" } )
+		BOOST_TEST( refusedKey( rotatingSource( boxScalars, anisotropyTable + line + boxTail ) )
+		            .rfind( "source.anisotropy.", 0 ) == 0u, line );
+	// A generated mesh has to have faces on z = 0, where the tables' corner is.
+	{
+		std::string const table = closureWith( "PinnedSpecies", "PinnedSpecies = \"electron\"\n" ) + "\n[boundary]\n";
+		BOOST_TEST( refusedKey( shippedMirrorWith( "[boundary]", table ) ) == "mesh.generate.Symmetric" );
+		std::string symmetric = shippedMirrorWith( "[boundary]", table );
+		symmetric.insert( symmetric.find( "\nAlignPlasma = true" ) + 1, "Symmetric = true\n" );
+		BOOST_TEST( refusedKey( symmetric ).empty(), refusalMessage( symmetric ) );
+	}
+	// A source with no species has no bracket to replace.
+	BOOST_TEST( refusedKey( mhdSource( boxScalars, closureKeys + boxTail ) ) == "source.anisotropy.Type" );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -5781,6 +5979,50 @@ BOOST_AUTO_TEST_CASE( adaptivity_keys_are_refused_at_their_own_key )
 	BOOST_TEST( refusedKey( adaptive ).empty() );
 	BOOST_TEST( refusedKey( with( adaptive, "MaxIterations = 3", "MaxIterations = 0" ) ) == "adaptivity.MaxIterations" );
 	BOOST_TEST( refusedKey( with( adaptive, "TargetError = 1.0e-4", "TargetError = 0.0" ) ) == "adaptivity.TargetError" );
+	// SessionMargin, rho: in ( 0, 1 ], its default derived (Config.hpp), read
+	// off it.
+	BOOST_TEST( refusedKey( adaptive + "SessionMargin = 0.0\n" ) == "adaptivity.SessionMargin" );
+	BOOST_TEST( refusedKey( adaptive + "SessionMargin = 1.5\n" ) == "adaptivity.SessionMargin" );
+	BOOST_TEST( refusedKey( adaptive + "SessionMargin = 1\n" ).empty() );
+	BOOST_TEST( parse( adaptive ).getAdaptivity().sessionMargin == meq::AdaptivityConfig::defaultSessionMargin );
+	BOOST_TEST( parse( adaptive + "SessionMargin = 0.25\n" ).getAdaptivity().sessionMargin == 0.25 );
+	// LabelRate, p: positive and finite, its default the label term's own
+	// form (Config.hpp), read off it.
+	BOOST_TEST( refusedKey( adaptive + "LabelRate = 0.0\n" ) == "adaptivity.LabelRate" );
+	BOOST_TEST( refusedKey( adaptive + "LabelRate = -1.0\n" ) == "adaptivity.LabelRate" );
+	BOOST_TEST( refusedKey( adaptive + "LabelRate = inf\n" ) == "adaptivity.LabelRate" );
+	BOOST_TEST( parse( adaptive ).getAdaptivity().labelRate == meq::AdaptivityConfig::defaultLabelRate );
+	BOOST_TEST( parse( adaptive + "LabelRate = 2\n" ).getAdaptivity().labelRate == 2.0 );
+	// OneShot: a boolean, off by default (the user's decision, M-685).
+	BOOST_TEST( refusedKey( adaptive + "OneShot = 1\n" ) == "adaptivity.OneShot" );
+	BOOST_TEST( !parse( adaptive ).getAdaptivity().oneShot );
+	BOOST_TEST( parse( adaptive + "OneShot = true\n" ).getAdaptivity().oneShot );
+}
+
+/// WHAT THE ADAPTIVE LOOP STOPS ON is read off which keys the file gives
+/// (ADAPTIVE-SESSION-PLAN.md section 1): TargetError when given, whatever
+/// [accuracy] says; [accuracy] Target when it is given and TargetError is
+/// not; TargetError's default when neither is.
+BOOST_AUTO_TEST_CASE( the_adaptive_stop_follows_the_keys_given )
+{
+	std::string const adaptive = minimal() + "\n[adaptivity]\nEnabled = true\n";
+	std::string const target = "\n[accuracy]\nTarget = 1.0e-4\n";
+	{
+		Configuration const c = parse( adaptive );
+		BOOST_TEST( !c.getAdaptivity().targetErrorGiven );
+		BOOST_TEST( !c.getAccuracy().targetGiven );
+	}
+	{
+		Configuration const c = parse( adaptive + target );
+		BOOST_TEST( !c.getAdaptivity().targetErrorGiven );
+		BOOST_TEST( c.getAccuracy().targetGiven );
+		BOOST_TEST( c.getAccuracy().target == 1.0e-4 );
+	}
+	{
+		Configuration const c = parse( adaptive + "TargetError = 1.0e-5\n" + target );
+		BOOST_TEST( c.getAdaptivity().targetErrorGiven );
+		BOOST_TEST( c.getAccuracy().targetGiven );
+	}
 }
 
 /// [conductors]: what is read only of subtracted conductors is refused on

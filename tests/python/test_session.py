@@ -19,7 +19,7 @@ import meq
 import numpy
 import pytest
 
-from harness import EXAMPLES, FIXTURES, REPRODUCIBLE, compare, fresh, run_binary
+from harness import EXAMPLES, FIXTURES, REPRODUCIBLE, compare, fresh, ladder_band, run_binary, session_band
 
 CASE = "rotating-normalised"
 TOML = str(EXAMPLES / f"{CASE}.toml")
@@ -86,8 +86,9 @@ def hermite(table, at):
 
 
 def mirror_config():
-    """The fixture, and its slots' band tables."""
-    cfg = tomllib.loads(MIRROR.read_text())
+    """The fixture, its band at the session fixtures' 25 by 25
+    (harness.session_band), and its slots' band tables."""
+    cfg = session_band(tomllib.loads(MIRROR.read_text()))
     src = cfg["source"]
     files = {"Omega": FIXTURES / src["OmegaFile"]}
     for sp in src["species"]:
@@ -235,14 +236,16 @@ def test_the_midplane_gauge_knots_are_read_and_carried(where, mirror_mesh):
 
 
 def test_the_bands_counts_are_decisions(where, mirror_mesh):
-    """The band's three counts are given or derived at the first state, and
-    frozen: every snapshot of the session reports the same."""
+    """The band's three counts and the degree of B's fit are given or derived at
+    the first state, and frozen: every snapshot of the session reports the
+    same. Derived, on the ladder capped at 17 (harness.ladder_band)."""
     cfg, files = mirror_config()
+    ladder_band(cfg)
     here = where("band-counts")
     with_mesh(mirror_mesh, here)
     s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)
     decided = s.snapshot().decisions()
-    for key in ("band_psi_nodes", "band_sigma_nodes", "band_sigma_domains"):
+    for key in ("band_psi_nodes", "band_sigma_nodes", "band_sigma_domains", "field_degree"):
         assert decided[key] > 0
     s.resolve(profiles={"Omega": band_from_file(files["Omega"], 1.01)})
     after = s.snapshot().decisions()
@@ -251,8 +254,10 @@ def test_the_bands_counts_are_decisions(where, mirror_mesh):
     t = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True,
                               band_psi_nodes=decided["band_psi_nodes"],
                               band_sigma_nodes=decided["band_sigma_nodes"],
-                              band_sigma_domains=decided["band_sigma_domains"])
+                              band_sigma_domains=decided["band_sigma_domains"],
+                              field_degree=decided["field_degree"] + 8)
     assert t.snapshot().decisions()["band_psi_nodes"] == decided["band_psi_nodes"]
+    assert t.snapshot().decisions()["field_degree"] == decided["field_degree"] + 8
 
 
 def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):
@@ -266,9 +271,9 @@ def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):
     density = band_from_file(files["species.electron.Density"])
     with pytest.raises(meq.ConfigError):
         s.resolve(species={"electron": {"maxwellians": [{"density": density}],
-                                        "numerical": {"cells": 1, "connectivity": [0, 1, 2],
-                                                      "degree": 0, "basis": "legendre",
-                                                      "geometry": density, "values": density}}})
+                                        "numerical": {"degree": 0, "open_below": [True],
+                                                      "cells": [0.0, 1.0, 0.0, 1.0, 1.0, 1.0],
+                                                      "values": [1.0], "slopes": [0.0]}}})
     with pytest.raises(meq.ConfigError):
         s.resolve(angular_momentum=meq.content_moments(density))
     with pytest.raises(meq.ConfigError):
@@ -354,3 +359,89 @@ def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, 
     species["deuterium"]["maxwellians"][0]["content"] = meq.content_moments(steep)
     s.resolve(species=species, angular_momentum=meq.content_moments(steep_momentum))
     print(f"  a steep outer edge: {s.snapshot().newton_iterations} Newton steps")
+
+
+# ---- the session adapts its mesh: AS-3's plumbing ---------------------------
+# ADAPTIVE-SESSION-PLAN.md section 2, on the fixture in the midplane gauge as
+# RunSession's mirror suite poses it; the configuration gives [adaptivity]
+# TargetError, so E is eta and the target and the aim are both TargetError
+# (AdaptiveTarget holds the session stopping on [accuracy] Target). RunSession's constants:
+# the target between eta on the once-refined mesh and on the opening mesh,
+# and the electron density's factor that takes eta above it again.
+ADAPT_TARGET = 2.5e-3
+STRONGER = 2.0
+
+
+def adaptive_session(mirror_mesh, here, target=ADAPT_TARGET, cycles=4):
+    cfg, files = mirror_config()
+    cfg["source"].pop("ReferenceRadius", None)
+    cfg["adaptivity"] = {"Enabled": True, "MaxIterations": cycles, "Strategy": "doerfler",
+                         "Theta": 0.6, "TargetError": target}
+    with_mesh(mirror_mesh, here)
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True,
+                              trace_solver_reproducible=REPRODUCIBLE)
+    return s, files
+
+
+def test_an_adapt_below_target_changes_nothing(where, mirror_mesh):
+    """At or below the target: 'unchanged', no cycle, the same generation and
+    the same state."""
+    s, _ = adaptive_session(mirror_mesh, where("adapt/below"))
+    held = s.snapshot()
+    report = s.adapt()
+    assert report["outcome"] == "unchanged", report
+    assert report["target"] == report["aim"] == ADAPT_TARGET
+    assert report["cycles"] == 0
+    assert s.generation == 0 and report["generation"] == 0
+    assert s.snapshot().sequence == held.sequence
+    assert numpy.array_equal(s.snapshot().state, held.state)
+
+
+def test_an_adapt_above_target_is_the_next_generation(where, mirror_mesh):
+    """Above it: 'adapted', generation 1, eta at or below the target, the same
+    inputs (an unchanged resolve takes no Newton step); the older
+    generation's Snapshot refused by resolve() and hold() as meq.ConfigError,
+    the session untouched."""
+    s, files = adaptive_session(mirror_mesh, where("adapt/above"))
+    stronger = {"species.electron.Density": band_from_file(files["species.electron.Density"], STRONGER)}
+    s.resolve(profiles=stronger)
+    before = s.snapshot()
+    report = s.adapt()
+    assert report["outcome"] == "adapted", report
+    assert report["estimate_before"] > ADAPT_TARGET >= report["estimate_after"]
+    assert s.generation == 1 and s.snapshot().generation == 1 and before.generation == 0
+    s.resolve()
+    assert s.snapshot().newton_iterations == 0
+    held = s.snapshot()
+    with pytest.raises(meq.ConfigError, match="generation"):
+        s.resolve(warm=before)
+    with pytest.raises(meq.ConfigError, match="generation"):
+        s.hold(before, profiles=stronger)
+    assert s.snapshot().sequence == held.sequence
+
+
+def test_a_failed_adapt_leaves_the_session_as_it_was(where, mirror_mesh):
+    """A target the loop cannot reach in its cycles: 'failed' with its
+    reason, the session as it was, and it resolves after."""
+    s, _ = adaptive_session(mirror_mesh, where("adapt/failed"), target=1.0e-14, cycles=2)
+    held = s.snapshot()
+    report = s.adapt()
+    assert report["outcome"] == "failed", report
+    assert report["reason"]
+    assert s.generation == 0
+    assert s.snapshot().sequence == held.sequence
+    assert numpy.array_equal(s.snapshot().state, held.state)
+    s.resolve(profiles={"Omega": band_from_file(mirror_config()[1]["Omega"], 1.01)})
+    assert s.snapshot().sequence == held.sequence + 1
+
+
+def test_a_session_without_adaptivity_cannot_adapt(where, mirror_mesh):
+    """No [adaptivity]: meq.ConfigError, the session untouched."""
+    cfg, _ = mirror_config()
+    here = where("adapt/refused")
+    with_mesh(mirror_mesh, here)
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)
+    held = s.snapshot()
+    with pytest.raises(meq.ConfigError, match=r"\[adaptivity\]"):
+        s.adapt()
+    assert s.snapshot().sequence == held.sequence

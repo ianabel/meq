@@ -12,25 +12,22 @@
 #
 # THE REFERENCE'S OWN ANSWER, for anything comparing against it:
 #
-#   psi_axis   5.795820264643523e-02   axis at ( 1.006896, +0.000000 )
-#   psi_bndry  -2.359584101852585e-02
-#   I_p        4.999999989261120e+05 A
-#   R0 0.8771  a 0.8225  A 1.531  kappa 1.9178  delta +0.3041
-#   X-point    ( 0.699852018, +1.100176886 ) psi -2.359584101852585e-02  ACTIVE
-#   X-point    ( 0.699852018, -1.100176886 ) psi -2.359584101879769e-02
-#   X-point    ( 1.073815461, +1.099716568 ) psi -3.004394470153833e-02
-#   X-point    ( 1.073815461, -1.099716568 ) psi -3.004394470224219e-02
+#   psi_axis   5.805896209578820e-02   axis at ( 1.007682, -0.000000 )
+#   psi_bndry  -2.360993739211853e-02
+#   I_p        5.000000004600001e+05 A
+#   R0 0.8778  a 0.8225  A 1.530  kappa 1.9140  delta +0.3032
+#   X-point    ( 0.700498555, -1.099645772 ) psi -2.360993739211853e-02  ACTIVE
+#   X-point    ( 0.700498555, +1.099645772 ) psi -2.360993739270304e-02
+#   X-point    ( 1.073560493, -1.099558433 ) psi -3.000569423885296e-02
+#   X-point    ( 1.073560493, +1.099558433 ) psi -3.000569423952965e-02
 #   ( and 3 more saddles further out, at the coil nulls )
 #
-# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one
-# examples/diverted-tokamak.toml records: fgsref.py fits a
-# UnivariateSpline to its own analytic profile shape before solving and
-# the fit MOVES it, by 1.052e-05 of the amplitude in p' and 1.346e-02 in ff'.
-# The tables here are the ANALYTIC shape, because it extends below
-# Psi = 0 into the vacuum -- which a tabulation on psi_n in [ 0, 1 ]
-# cannot -- and because its edge behaviour is exactly j = 2, which FB-4
-# says decides the rate and which ConfineToPlasma needs.  So this is a
-# comparison at the per-cent level and not to the last digit.
+# THE REFERENCE IS freegs4e's FORWARD SOLVE OF THIS FILE'S PROBLEM:
+# these currents frozen, this I_p, the analytic profile shape the
+# tables below carry. Its inputs are tracked as
+# tools/freegs4e-benchmark/inputs/machine-c-mast.json, and
+# forward_reference.py reproduces this answer from them alone, under
+# freegs4e from PyPI and the local checkout alike.
 #
 # RUN IT WITH meq-run, WHICH MAKES THE MESH:
 #
@@ -65,11 +62,6 @@ Tau = 1.0
 [solver]
 NewtonMaxIterations = 200
 NewtonRelativeTolerance = 1.0e-10
-# The plasma support is a SET, so its derivative is a surface term the
-# Jacobian does not have: it is frozen within each solve and re-decided
-# between them.  MEASUREMENTS.md M-82 -- without this the first solve
-# stalls at the iteration cap rather than running slowly.
-PlasmaSupportSweeps = 4
 
 [source]
 Type = "mhd"
@@ -79,10 +71,10 @@ ConfineToPlasma = true
 # guess below.  psi_ax is a functional of the solution -- a bordered
 # Newton row and not data -- so what a file supplies is where to START,
 # and the best estimate available before solving is the best available
-# guess's own peak.  The reference converged to 5.795820e-02, which is 87%
+# guess's own peak.  The reference converged to 5.805896e-02, which is 86%
 # away: this is a basin and not an answer.
-PsiAxis = 7.674879430e-03
-PlasmaCurrent = 4.9999999893e+05
+PsiAxis = 7.886067067e-03
+PlasmaCurrent = 5.0000000046e+05
 Mu0 = 1.25663706212e-6
 PPrimeFile = "machine-c-mast-pprime.dat"
 GGPrimeFile = "machine-c-mast-ggprime.dat"
@@ -101,7 +93,7 @@ CentreR = 0.490000
 CentreZ = 1.760000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = 2.5818743463e+04
+Current = 2.5734968830e+04
 
 [[coils]]
 Name = "P2.P2L"
@@ -109,7 +101,7 @@ CentreR = 0.490000
 CentreZ = -1.760000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = 2.5818743463e+04
+Current = 2.5734968830e+04
 
 [[coils]]
 Name = "P3.P3U"
@@ -117,7 +109,7 @@ CentreR = 1.100000
 CentreZ = 1.100000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = 7.0763103404e+03
+Current = 7.1010661865e+03
 
 [[coils]]
 Name = "P3.P3L"
@@ -125,7 +117,7 @@ CentreR = 1.100000
 CentreZ = -1.100000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = 7.0763103404e+03
+Current = 7.1010661865e+03
 
 [[coils]]
 Name = "P4.P4U"
@@ -133,7 +125,7 @@ CentreR = 1.510000
 CentreZ = 1.095000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -3.9672807975e+04
+Current = -3.9724187266e+04
 
 [[coils]]
 Name = "P4.P4L"
@@ -141,7 +133,7 @@ CentreR = 1.510000
 CentreZ = -1.095000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -3.9672807975e+04
+Current = -3.9724187266e+04
 
 [[coils]]
 Name = "P5.P5U"
@@ -149,7 +141,7 @@ CentreR = 1.660000
 CentreZ = 0.520000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -1.4808055912e+05
+Current = -1.4806685481e+05
 
 [[coils]]
 Name = "P5.P5L"
@@ -157,7 +149,7 @@ CentreR = 1.660000
 CentreZ = -0.520000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -1.4808055912e+05
+Current = -1.4806685481e+05
 
 [[coils]]
 Name = "P6.P6U"
@@ -165,7 +157,7 @@ CentreR = 1.500000
 CentreZ = 0.900000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = 1.1388805338e-06
+Current = 1.2148060076e-06
 
 [[coils]]
 Name = "P6.P6L"
@@ -173,15 +165,15 @@ CentreR = 1.500000
 CentreZ = -0.900000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -1.1388805338e-06
+Current = -1.2148060076e-06
 
 [[coils]]
 Name = "P1"
 CentreR = 0.150000
 CentreZ = 0.000000
 HalfWidth = 0.020000
-HalfHeight = 1.450000
-Current = -7.0237292779e+06
+HalfHeight = 1.464646
+Current = -7.0266784900e+06
 
 [boundary]
 Type = "zero"
@@ -192,7 +184,7 @@ Type = "zero"
 # WHICH saddle is followed.
 #
 # THIS IS THE SHAPE THE OPERATOR ASKED FOR and not the null the
-# reference achieved, which is 2.2002 m away.  That distinction is the
+# reference achieved, which is 0.0006 m away.  That distinction is the
 # whole of what makes this a cold start.
 [boundary.xpoint]
 R = 0.700000000000

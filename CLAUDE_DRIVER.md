@@ -21,7 +21,7 @@ that is not the equilibrium at all but a **reduction** of it:
 | `.nc` | **always.** ψ* and **B** on a uniform `(R, Z)` grid — lossy, the interchange format — and beside it the `mesh` (MFEM's own text, `meq::meshText()`, the bytes `<stem>.mesh` holds), `psi_`, `flux_` and `psistar_coefficients`, and the `[boundary.shape]` curve. So it is the restart, `meq::StoredEquilibrium` reads it back, and `meq-convert` makes the other two rows from it |
 | `.mesh`, `_psi.gf`, `_grad_psi.gf`, `_psistar.gf` | `--gf` or `[output] GridFunctions`. Exact — every P_k coefficient. GLVis, and the `.gf` restart |
 | `<stem>/<stem>.pvd` + `Cycle000000/` | `--vtk` or `[output] VTK`. VTK, **at the degree of the field it draws**, which is `k+1`, the degree of `ψ*`. ParaView, VisIt. `meq::writeEquilibriumVtu()` is the whole stage, bending included, and the driver and `meq-convert` both call it |
-| `_surfaces.nc` | the flux surfaces and the flux-surface averages, against `ρ = √Ψ_N`. **Only with `[output] FluxSurfaces`**, because it costs a trace and a fit per surface and is the one output that can be impossible on a run that solved perfectly well. IN-6, and `CLAUDE_INVERSION.md`. Beside a box support the file's group `mirror` holds the open field lines between the throats instead, read off the band solved as a field-aligned inverse equilibrium, with no trace or fit (`meq::inverseBandFamily()`, `meq::MirrorGeometryWriter`, `[output] Mirror*`; `INVERSE-EQUILIBRIUM-PLAN.md` IE-2, `PYTHON-PLAN.md` PY-5). The band's four sides are `ψ̃ + ψ_c` with its exact gradient, and the lines' `B` is `q_h`'s at their own points, not `q̃`'s (`CLAUDE_INVERSION.md`, *The continuous pair*) |
+| `_surfaces.nc` | the flux surfaces and the flux-surface averages, against `ρ = √Ψ_N`. **Only with `[output] FluxSurfaces`**, because it costs a trace and a fit per surface and is the one output that can be impossible on a run that solved perfectly well. IN-6, and `CLAUDE_INVERSION.md`. Beside a box support the file's group `mirror` holds the open field lines between the throats instead, read off the band solved as a field-aligned inverse equilibrium, with no trace (`meq::inverseBandFamily()`, `meq::MirrorGeometryWriter`, `[output] Mirror*`; `INVERSE-EQUILIBRIUM-PLAN.md` IE-2, `PYTHON-PLAN.md` PY-5). The band's four sides are `ψ̃ + ψ_c` with its exact gradient, and the lines' `B` is a Chebyshev fit along each to `q̃`'s; where `[conductors] UpDownSymmetric` marks the coils their own image the band is solved on its upper half and every line is its own image to the bit (`Run::Impl::bandProblemOf()`; a file's band solved the other way is not taken up and is solved afresh); with status bit 4 and a warning on a line whose `B` has not exactly one minimum or whose `R` not exactly one maximum (`CLAUDE_INVERSION.md`, *The continuous pair*; → **[M-787](MEASUREMENTS.md#m-787)**) |
 
 **AND `meq-run` MAKES THE MESH FIRST, FROM THE SAME FILE.** `[mesh.generate]`
 names a generator and its geometry, and `meq-run config.toml` runs it and
@@ -138,9 +138,69 @@ file byte for byte as it was — a member added to `Impl` that `solve()`
 assigns belongs in `SolvedState`, or that test is what fails. **The
 snapshot carries the inputs' fingerprint**, so a resolve at the inputs it
 answers takes no step and any other takes its first (M-480's rule, as the
-`.nc` restart reads it). Refused with the run untouched: `[adaptivity]`, an
+`.nc` restart reads it). Refused with the run untouched: an
 `R_midplane` table (a crossing held for one solve and iterated across
 solves), `[inverse]`, a Device (→ **[M-SESSION-3](MEASUREMENTS.md#m-session-3)**).
+
+**A resolve never remeshes**: under `[adaptivity]` it solves once on the mesh
+the run holds (`Impl::remesh` false, no estimate). **`Run::adapt()` moves the
+mesh** (`meq.Session.adapt()`, `ADAPTIVE-SESSION-PLAN.md` §2, AS-3): the loop's
+own estimate of the held state (`estimateState()`) against its target — with
+`[accuracy] Target` and no `TargetError`, the served slots' `E` against
+`Target`, the loop then run to `SessionMargin × Target`, so a state between
+the two keeps its mesh (§2.1's hysteresis, `AdaptiveTarget`); with
+`TargetError`, η against it for both. At or below the target, *unchanged* —
+no solve, every bit as it was; above it, the loop runs again **from the
+opening mesh**, an `AdaptiveDomain` cut again from the
+background the curved path never refines, its first cycle warm from the held
+answer as any later cycle is from the one before (`keepPreviousAnswer()`,
+`Impl::adaptWarm`), at the same inputs. The answer is the next **mesh
+generation**: the snapshot carries `generation` and the generation's mesh as
+MFEM's text, shared by its snapshots, and `resolve()` and a hold refuse a
+snapshot of another generation by name, so within a generation the input
+fingerprint decides as before and across one nothing is warm-started on the
+wrong numbering. **An adapt is resolve()'s transaction with the mesh taken
+aside too** — `HeldMesh` (the domain, its paths and `Γ_h` marker, `solveMesh`,
+the `previous*` warm start, the generation), declared before `SolvedState` so it
+outlives the solver built on it — and an adapt whose solve fails, or whose
+estimate does not reach the aim within `MaxIterations`, is undone byte for byte
+(*failed*, with its reason). A successful one drops the spare solver, the old
+mesh's. Refused by name: no `[adaptivity]`, the fitted path (it refines its
+mesh in place and holds no opening mesh), and whatever `resolve()` refuses.
+`RunSession`'s mirror suite and `PythonSession` are the tests.
+
+**A restart resumes on the adapted mesh** (§2.4, AS-4). On the curved
+adaptive path the `.nc` carries `background_mesh`, `domain->background()` as
+MFEM's text, and `opening_mesh_digest`, the digest of `meshText( background )`
+(`Impl::openingMeshDigest`). `setUp()`, reading a stored `.nc` with a
+background whose digest is its own opening one, replaces the domain with one
+cut from the file's background, so cycle 1's mesh prints as the file's and the
+exact restart takes the whole iterate, at a matching fingerprint in no step;
+`background` stays the configuration's, which `openingDomain()` reads, and the
+run's generation is 0. A re-solve (`RunOptions::restartFrom`) that resumes
+so solves once (`remesh` false, as a resolve), where a run naming the file in
+its own `[initialguess]` goes on with its loop; one under `[adaptivity]` that
+cannot resume so — the fitted path, a file from another
+`[mesh]` — is refused in `setUp()`. `RunSession`'s
+`anAdaptiveSessionResolvesAdaptsAndReopens` holds it to the bit, which
+needs the rest of the border as well: on the exact route a box's labels start
+at the file's `psi_axis` (`ψ_inner`) and `psi_boundary` rather than re-read at
+their points (`labelsFromFile`), and the midplane gauge's knots at the file's
+`midplane_gauge_crossings`, as `seedFromSession()` takes them from a snapshot. A content-driven
+session's unknowns are `content_unknowns`, restored the same way. A box's band
+is `inverse_band_*` (`writeInverseBand()`, written where the state served one),
+with the session's frozen `MirrorDecisions`: the exact route holds it as
+`fileBand`, and the first `bandFamily()` serves it while the state is still the
+file's (no Newton step, no resolve or adapt since), as `resolve()` serves a
+snapshot's band, so the lines are the file's to the bit under Newton-Krylov
+too; `test_a_restart_on_the_default_band_route_serves_the_session_s_band`
+holds it, with the band hidden as its control. **A session
+opens at given inputs** (`RunOptions::opening`, the module's `Session(...,
+restart_from=, species=, angular_momentum=)`) only beside `restartFrom`:
+`configure()` takes them as `resolve()` does (`bandContent()`,
+`takeContents()`) before the fingerprint, so a transport code's restart state
+reopened from the `.nc` written at it is the exact restart, where a cold
+content-driven first solve is `meq.manta`'s continuation's.
 
 **A box mirror resolves** with both labels border unknowns of the one Newton,
 started at the snapshot's `ψ_inner` and `ψ_bnd` exactly rather than re-read
@@ -148,7 +208,8 @@ at their points, and its open field lines are read off the band
 (`bandFamily()`, `INVERSE-EQUILIBRIUM-PLAN.md`) at decisions frozen for the
 run (`meq::MirrorDecisions`, `RunOptions::mirrorDecisions`): the lines at the
 `ψ_N` a transport code asks for, the node count along them, and the band's
-psi nodes, sigma nodes a domain and sigma domains, completed by the first
+psi nodes, sigma nodes a domain and sigma domains, and the degree of `B`'s fit
+along each line, completed by the first
 state and kept by every later one, `fluxSurfaces()`, `mirrorSurfacesAt()` and
 `snapshot()` alike (→ **[M-SESSION-6](MEASUREMENTS.md#m-session-6)**,
 **[M-SESSION-7](MEASUREMENTS.md#m-session-7)**). **The band is cached per
@@ -157,11 +218,30 @@ state bit-equal — no Newton step, the same inputs, labels, gauge crossings and
 counts — keeps it and serves the same lines to the bit, and any other resolve
 starts without one. `resolve()` takes a `meq::SessionInput`: tables, band
 tables the run extends by its own map (MC-3), and MaNTA's content -- per
-species analytic Maxwellians and a numerical `f_s` on the band, each ion's
+species an analytic Maxwellian on the band, each ion's
 content and the angular momentum as their moments against MEQ's face-knot
 basis (route A, `MANTA-EQUILIBRIUM-PLAN.md` §8.5) -- what the source cannot
-read yet refused by name (DM3).
+read refused by name (DM3).
 `meq.Session` is the same from Python (`PythonSession`).
+
+**A HELD PLASMA is the other content** (`SessionInput::held`,
+`ANISOTROPY-PLAN.md` AN-7d, `HeldSession`, `PythonHeld`): `f_s` or Maxwellians,
+`φ( ψ_N, z )` and `ω` given on MaNTA's nodes and none of them found. Its
+source is a `meq::PressureSource` in the rotating one's place, which still
+names the species; `takeHeld()`, `buildHeldSource()`, `readHeldLines()` and
+`writeHeldLines()` in `Run.cpp` are the whole of it. **The state's mode is its
+last whole statement**: a content stated ends it, and a table alone is refused
+while it stands. A held state's lines are its band's, whose equation carries
+`1 − Δ` (`InverseBandProblem::law`), with `B` from `q̃` through the pressure
+(`familyOptions()`), and `heldLines` and the content lines are read on them
+(`heldDelivery()`); it has no response and no
+tangent. The pressure's
+table is made at the state the solve starts from and kept in the snapshot, so
+a warm resolve at the same input reads the same one. **A held plasma can have
+more than one equilibrium, and the start decides which**: solve it warm from the
+answer its lines came from (→ **[M-798](MEASUREMENTS.md#m-798)**). `meq.manta`
+takes one by `MirrorCoupling.give()`, and an outer loop round it needs
+`LineMixer` at `M = 6` (→ **[M-799](MEASUREMENTS.md#m-799)**).
 
 **MaNTA's tier-1 response is `Run::applyResponse()`**
 (`meq.Session.apply_response()`, MC-8): `G′ dp`, DM4's slots and route A's
@@ -370,6 +450,49 @@ trace less `ψ_c`. Either one left physical puts η orders wrong on the mirror;
 `RotatingMirrorAdaptive` holds the effectivity index in `( 5, 40 )` there
 → **[M-279](MEASUREMENTS.md#m-279)**.
 
+**BESIDE A BOX WHOSE F JUMPS AT A LABEL, η IS NOT WHAT REFINES THE LABEL
+LINES; THE LABEL TERM IS.** `q_h` there carries an `O( h_K )` error in every
+element a label cuts, at every degree, which Dörfler on η passes by
+(→ **[M-641](MEASUREMENTS.md#m-641)**). `meq::ResidualEstimator::
+labelIndicator()` reads `e_K = c h_K max |[F]|/( k R |B| )` over the cut
+rule's surface points of each element a label cuts, in the threaded element
+loop, zero where F is continuous; `c` = 0.16 bounds the error on a closed
+form (→ **[M-681](MEASUREMENTS.md#m-681)**). The loop unions every cut
+element with `e_K > SessionMargin × [accuracy] Target` into Dörfler's set:
+the two are in different norms and never summed, as η₆'s pass is unioned
+above. The term halves on every cycle it marks; on gf1-jump the loop meets
+1e-3 at 3,002 elements and 1e-4 at 10,759 at `k = 3` against its own finer
+run, where uniform `k = 3` does not meet 1e-4 by 37,756
+(→ **[M-683](MEASUREMENTS.md#m-683)**). Against the served field it reads
+true over estimated 0.16 to 0.88 past the opening mesh, the field's error in
+L2 over the element holding each midplane label point, on either half-disc;
+on the opening mesh the error away from the labels can lead
+(→ **[M-684](MEASUREMENTS.md#m-684)**, **[M-782](MEASUREMENTS.md#m-782)**,
+`AdaptiveLabelLines`). The cycle table prints the term and what it added
+(`label`, `by label`); the `.nc` carries `adaptive_label_estimate` and the
+last cycle's `element_label_estimate`.
+
+**WITH `[accuracy] Target` AND NO `TargetError`, THE LOOP STOPS ON THE
+SERVED SLOTS' ESTIMATE IN TARGET'S UNITS** (`Run::Impl::servedStop()`,
+ADAPTIVE-SESSION-PLAN.md AS-2): `E = max( E_P, max_K e_K ) ≤ SessionMargin
+× Target`, `E_P` the root mean square of `η_K/‖B‖_K` over the elements
+wholly inside the plasma and cut by no label (`StateEstimate::interior`),
+and Dörfler on η marks only while `E_P` is above the aim. `E_P` sits
+above the served slots inside on every gf1-jump mesh measured, where η over
+the field's norm on the whole mesh, the coils' field in it, sat up to six
+times below them (→ **[M-685](MEASUREMENTS.md#m-685)**). Under
+`[adaptivity] OneShot`, off by default since it costs 1.05 to 1.86 times
+the loop's solve for no accuracy (M-685), the label term marks in one shot
+(`refineAlongLabels()`): further passes before the next
+solve over every element the label still cuts, read off the solved field's
+cut-rule polynomial through the refinement embeddings, on the fitted mesh
+or the `AdaptiveDomain`'s background, while `e_K (h/h_K)^LabelRate` is
+above the aim. With `TargetError` given the loop stops on `η ≤ TargetError`.
+**Every adapted
+mirror mesh so far stops the band at its node cap**, with or without the
+label term marking, a label line's `dV′/dψ` still moving 5e-3 to 1.6e-2
+(M-683): open, with the band.
+
 **The driver's non-linear path is a reactive ladder**: Newton, and on *observed*
 failure `PicardThenNewton`, rebuilding the solver because a caught
 `ErrorException` leaves one unusable. **Never predictive** — nothing may be
@@ -389,15 +512,9 @@ only from a first sweep seeded at a coil's O-point
 legal ONLY here**: from the first solve it loses MAST's and MAST-U's cold
 solves; on the retry rung it closes TCV shaped's stall and every cold rung of
 F shaped in the inverse race, and moves nothing. **And the
-rung starts from the edge the first attempt started from** —
-`freezePlasmaEdge()` on the shared source otherwise carries the failed attempt's
-freeze into the retry, so one configuration closes or not depending on how the
-attempt before it failed. *A second attempt is only a second attempt if it
-starts where the first did.* **And the rung is the support loop's first sweep,
-not a solve in place of the loop** (`runSolveWithSupportLoop( true )`): a rung
-that solves once reports the support frozen from the cold guess — every row met,
-the `.nc` silent on sweeps, and a different equilibrium, self-consistent across
-refinement so a ladder does not show it.
+rung starts where the first attempt started**, a solver rebuilt from the run's
+own guess with the support live. *A second attempt is only a second attempt if
+it starts where the first did.*
 
 **A q-DRIVEN RUN'S OUTER-LOOP FAILURE NEVER REACHES THE RUNG**: it is thrown as
 `ToroidalLoopFailed` and exits 2 with nothing written. The rung re-solves one
@@ -431,17 +548,27 @@ package this build lacks. Both are checked once at startup, before a mesh
 exists, so a run that cannot be honoured costs milliseconds.
 
 **`[source.anisotropy]` (ANISOTROPY-PLAN.md AN-6f) is a box mirror's only,
-and refused wherever an output or a route reads `q` as `∇̄ψ/R`.** Under it
-`q = ( 1 − Δ )/R ∇̄ψ`. The `.nc`'s `B` and `eq.at()` divide `1 − Δ` out
-(`sampleAnswer()`, `GradShafranovSolver::anisotropyDelta()`), and so does
-the answer's midplane field (`midplaneField()`), which the `.nc`'s midplane
-densities read; the vacuum's zero remainder is read
-undivided. The VTK's `B` and `FluxSurfaces` are refused at parse, `--vtk`
-and any `--device` at configuration, `meq-convert` makes no VTK of a `.nc`
-carrying `anisotropy`. The bordered midplane gauge takes it, its rows
+and every output that reads a field divides `1 − Δ` out of `q`.** Under it
+`q = ( 1 − Δ )/R ∇̄ψ`. The `.nc`'s `B` and `eq.at()` do so through
+`sampleAnswer()` (`GradShafranovSolver::anisotropyPoint()`,
+`meq::anisotropyAtFlux()`), the VTK's at `q`'s own nodes
+(`Run::Impl::divideAnisotropyOut()`), the field lines' in the family's field,
+and the answer's midplane field (`midplaneField()`), which the `.nc`'s midplane
+densities read; the vacuum's zero remainder is read undivided. The `.nc` holds
+the VTK's `B` as `field_coefficients`, which `meq-convert` draws; a held
+plasma's has none and no VTK. The band's equation carries `1 − Δ` as its
+`problem.law`, `F` reading no `B`; the lines' tangent is refused. Any
+`--device` is refused at configuration.
+**`Type = "closure"` (→ **[M-803](MEASUREMENTS.md#m-803)**)** poses AN-6e's two
+tables, the bracket through `makeNormalisedSource()`. `p_∥` is in neither, so
+`ParallelPressureFile` is a third table the outputs alone read, and without it
+the `.nc` has the firehose margin and not the pressures. The tables' corner at
+`z = 0` is why a generated mesh must be symmetric (a given one is warned of), and
+why `B` along a line is fitted on its halves
+(`BandFamilyOptions::midplaneCorner`, → **[M-804](MEASUREMENTS.md#m-804)**). The bordered midplane gauge takes it, its rows
 dividing `1 − Δ` out along `z = 0` with exact derivatives
 (`midplaneCovector( R, state, … )`). Every solver `makeSolver()` builds borrows the one
-`meq::SeparableAnisotropy` configure() reads, kept across re-solves.
+`meq::Anisotropy` configure() reads, kept across re-solves.
 
 **AND THERE ARE TWO MORE THAT COST A SOLVE.** Both are about the **answer** rather than the file or the build, and
 neither can be recognised before the equilibrium exists — `ψ_bnd` is an unknown
@@ -480,15 +607,9 @@ points, `ψ_inner` at the electrode and `ψ_bnd` at the limiter:
   through `setAxisFluxInitial()`, overriding the placeholder 1 that
   `setSource()` was handed, since `[source] PsiAxis` is refused beside the box.
   The electrode's position sets `ψ_inner`, so a free start could only select a
-  root. `totalFluxAt()` is the one reader of a point's flux off a state;
-  `edgeFluxOf()` uses it too. The seeds are a fixed rule, not a key, and the
+  root. `totalFluxAt()` is the one reader of a point's flux off a state. The seeds are a fixed rule, not a key, and the
   `ψ_bnd` one does not spread to a tokamak: on `limited-tokamak` it costs 12
   steps → 129, and `DriverAcceptance` bounds that count.
-* **`PlasmaSupportSweeps` is refused beside the box.** Its "settled" test has
-  no state to read there.
-* **`PicardSweeps` is refused beside any inner label at a point**,
-  `[boundary.electrode]` or `[source.axis]`. That is measured, not argued: each
-  sweep's Picard-then-Newton diverges.
 * **The retry rung is skipped beside the box**, and the first failure exits 2
   as it is → **[M-277](MEASUREMENTS.md#m-277)**. Where both converge the
   rung's answer is the first attempt's to round-off, but from two of the four
@@ -593,8 +714,11 @@ to it together: on the mirror at `k = 2`, PlasmaSize 0.1 they are 6.4e-08 of `ψ
 what halving `PlasmaSize` moves each, 1.1e-07 and 4.2e-05,
 which `RotatingMirror`'s `theShippedMirrorOnEitherRuleIsOneEquilibrium`
 asserts. It does not pick a root or a globalisation. It defaults to `true`
-beside a box support (CE-8) and `false` elsewhere, where `true` is refused
-until the driver runs with no sweeps (CE-5). **Under `--device` a `true` runs
+wherever the plasma has an edge -- beside a box support (CE-8) and beside a
+normalised source confined to the plasma (CE-5) -- and `false` elsewhere,
+where `true` is refused. Beside `[boundary.xpoint]` it takes a fixed `τ`:
+the following `τ`'s face term does not read the X-point's patch, and
+`TauFollowsReaction` is refused there. **Under `--device` a `true` runs
 on the cut rule's device route (CE-6) for an `mhd` source, and is refused**,
 naming the key and CE-6, where a consumer is still host-only: a rotating
 source, which has no device form, and a target q (`SafetyFactorFile`). It is
@@ -602,6 +726,11 @@ never switched off by the device, since that would part a device run from the
 host's answer; a rotating mirror runs on the GPU with `CutRule = false`. A
 device run on the cut rule prints the route's host share — K3's overflow and
 the X-point's patch — beside the Newton count.
+**`[adaptivity]` beside a box is refused under a named `--device` for a
+source with no device form** (AS-5): its label terms L1 and L2 are read on
+the cut rule, which that source runs without there, where both would be zero.
+An adaptive device run prints how many cut elements the estimates read on
+the device route and how many in the host loop.
 
 **`[discretisation] LabelReading` IS ONE TOO.** `"potential"`, the
 default, reads each label at a point as `ψ_h` there; `"post-processed"`

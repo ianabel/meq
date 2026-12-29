@@ -37,6 +37,8 @@
 
 namespace meq
 {
+	class DistributionPressure;
+
 	struct EquilibriumSnapshot
 	{
 		/// The meq::Run it belongs to. Its state is numbered by that run's
@@ -47,6 +49,19 @@ namespace meq
 		/// Which of that run's solves it is, from one; a linearisation is
 		/// keyed on ( session, sequence ).
 		std::uint64_t sequence = 0;
+
+		/// THE MESH GENERATION it was solved on (meq::Run::adapt()): zero
+		/// for the run's first mesh, one more for each adapt that changed
+		/// it. Its state is numbered by that generation's mesh, so a
+		/// resolve or a hold of another generation is refused by name, and
+		/// within one generation the input fingerprint decides as it always
+		/// has.
+		std::uint64_t generation = 0;
+
+		/// THAT GENERATION'S MESH, as MFEM's own text, as the .nc carries
+		/// it: shared by every snapshot of the generation, so holding many
+		/// costs one copy.
+		std::shared_ptr<std::string const> mesh;
 
 		/// The profile tables it was solved at, beside the configuration's
 		/// files: meq::RunOptions::profiles and every resolve() since.
@@ -187,7 +202,18 @@ namespace meq
 			std::vector<double> phi, phiX;
 			std::map<std::string, double> prefactor, prefactorX;
 			std::map<std::string, std::vector<double>> density, densityX;
+			/// Of a HELD PLASMA's line alone, as HeldLine's of the same names:
+			/// what it delivers of each species and of angular momentum, and
+			/// its largest residual charge.
+			std::map<std::string, double> content;
+			double angularMomentum = 0.0;
+			double residualCharge = 0.0;
 		};
+		/// A held plasma's too, the same quantities read off what was handed at
+		/// the answer's own lines: omega, phi, the crossing R_0, and each
+		/// species' density, n-hat_s the one where phi = 0 at R_0 and B is the
+		/// line's midplane B. They jump at the transport cells' faces, as what
+		/// was handed does.
 		std::vector<ContentLine> contentLines;
 		/// The same on outputMirror's lines, for their values only.
 		std::vector<ContentLine> outputContentLines;
@@ -213,6 +239,49 @@ namespace meq
 		/// code's at a content-driven one. Beside deliveredContents, so a
 		/// transport code can state a state's inputs in its own variables.
 		std::map<std::string, std::vector<double>> deliveredTemperatures;
+
+		/**
+		 * A HELD PLASMA's STATE (SessionInput::held, ANISOTROPY-PLAN.md AN-7):
+		 * the pressure its source read, the table built at the state the solve
+		 * started from, and its input's digest (meq::heldDigest()). A resolve
+		 * warm from this snapshot at the same input reads this same table, so
+		 * that it starts at its answer; one at another input builds its own.
+		 * Null and zero elsewhere.
+		 */
+		std::shared_ptr<DistributionPressure const> heldPressure;
+		std::uint64_t heldDigest = 0;
+
+		/// WHAT THE ANSWER SAYS OF A HELD PLASMA ON ONE FIELD LINE of
+		/// the band, between the box's ends: nothing here was asked for, all of it is
+		/// read off the state.
+		struct HeldLine
+		{
+			/// The line's label, one of the transport cells' nodes.
+			double psiN = 0.0;
+			/// Each species' delivered content, V' < n_s > per unit psi_N, as
+			/// deliveredContents', and the angular momentum's,
+			/// deliveredAngularMomentum's.
+			std::map<std::string, double> content;
+			double angularMomentum = 0.0;
+			/// The line's largest | sum_s Z_s n_s |/( sum_s | Z_s | n_s/2 ), zero
+			/// where the plasma is neutral, and the z it is at, m.
+			double residualCharge = 0.0;
+			double residualChargeZ = 0.0;
+			/// Delta's least on the line, and its greatest with the z it is at:
+			/// the firehose limit's margin is 1 - deltaHigh.
+			double deltaLow = 0.0;
+			double deltaHigh = 0.0;
+			double deltaHighZ = 0.0;
+			/// The least of d|q|/dB = 1 - mu0 d2P/dB2, the mirror limit's margin,
+			/// and the z it is at.
+			double mirrorMargin = 1.0;
+			double mirrorMarginZ = 0.0;
+			/// How far below an open edge each species' f_s was read, in cells
+			/// (DistributionSurface::continuation()), for a species with cells:
+			/// by the surface at this line's own node.
+			std::map<std::string, double> continuation;
+		};
+		std::vector<HeldLine> heldLines;
 
 		/// The Newton steps the solve that produced it took: zero for a
 		/// resolve that started at its answer.
@@ -263,6 +332,15 @@ namespace meq
 		/// the solver and source it was solved on, which the session frees:
 		/// the restart poses it again on its own. Null off a box.
 		std::shared_ptr<void const> band;
+		/**
+		 * THE CONTENT STEP HELD AT THIS STATE (CONTENT-CHORD-PLAN.md), opaque,
+		 * and its uses: a resolve warm from this snapshot starts from this
+		 * step, whatever the session solved since, so the path from here is
+		 * the same bits with or without solves between. Null where none is
+		 * held.
+		 */
+		std::shared_ptr<void const> contentChordStep;
+		int contentChordUses = 0;
 	};
 }
 

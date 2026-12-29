@@ -797,9 +797,29 @@ labels and a cut in :math:`z`, and the one MEQ is benchmarked against geq on:
 each vanishing to third order at its ends. Two conventions to carry over:
 geq's :math:`\psi_n` is :math:`1 - \Psi`, so a shape written in it is mirrored
 and its slope negated; and geq's ``dp_par_dpsin`` and ``fast_fraction`` — a
-fast population's own source term, and its share of a bulk density — have no
-MEQ counterpart yet, so they are accepted only at zero, which is the
-prescribed :math:`\Delta` alone.
+fast population's own source term, and its share of a bulk density — are
+accepted only at zero, which is the prescribed :math:`\Delta` alone.
+
+**A species whose pressures a kinetic code tabulated is a closure**,
+``Type = "closure"``: geq's ``KineticClosure``. Its
+:math:`\mu_0(p_\parallel - p_\perp)` is a table in :math:`(\Psi, |z|)`, so that
+:math:`\Delta` follows the solve's own :math:`B`, and a second table takes the
+place of its Maxwellian term in :math:`F`:
+
+.. code-block:: toml
+
+   [source.anisotropy]
+   Type = "closure"
+   Species = "deuterium"
+   PinnedSpecies = "electron"
+   PressureFile = "pressure.dat"
+   BracketFile = "bracket.dat"
+   ParallelPressureFile = "parallel.dat"
+
+``tools/geq-benchmark/cases/closure/meq.toml`` is a worked case, benchmarked
+against geq. The two tables are two functions of the surface and the height, so
+nothing ties them to one distribution at the field the solve finds; a plasma
+given whole, below, is what does.
 
 **Every gauge takes it.** The midplane gauge reads each surface's crossing
 off the solved flux, which under :math:`\Delta` is :math:`(1 - \Delta)` times
@@ -816,6 +836,104 @@ its Newton Jacobian, and solves either sign.
 :math:`\Delta` written independently of :math:`B` states a coefficient, not a
 distribution: enough to compare two codes on one equation, and not a
 self-consistent plasma.
+
+.. _rotation-held:
+
+A plasma given whole
+~~~~~~~~~~~~~~~~~~~~
+
+A kinetic code that has solved for the distributions, the potential and the
+rotation of a mirror needs MEQ for the magnetic field alone. In a session
+(``meq.Session.resolve(held=...)`` in Python, ``meq::SessionInput::held`` in
+C++) it hands all of them over, and MEQ finds none of them: **nothing is made
+neutral, no content is asked for, and the pressure is what the distributions
+make**, anisotropic where they are. There is no key for it in the
+configuration, which still names the species, the box and the coils.
+
+The equation then rests on one function, the parallel pressure as a function of
+the surface, the place and the field:
+
+.. math::
+
+   P(\psi_N, R, z, B) = \sum_s \int \mathrm{d}^3 w\; m_s w_\parallel^2 f_s,
+   \qquad
+   F = \mu_0 R^2 \left.\frac{\partial P}{\partial \psi}\right|_{R, z, B},
+   \qquad
+   (1 - \Delta) B = B - \mu_0 \frac{\partial P}{\partial B},
+
+so that force balance along a field line holds by construction, and
+:math:`\Delta` and :math:`F` cannot disagree.
+
+**What is given**, all of it at the nodes of the transport code's own
+discontinuous grid in :math:`\psi_N` (``meq.transport_nodes(faces, degree)``:
+``degree + 1`` Chebyshev nodes of the first kind in each cell), and each with
+its :math:`\psi_N`-derivative:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Entry of ``held``
+     - What it is
+   * - ``faces``, ``degree``
+     - the grid: the faces from 0, the inner label, to 1, the outer
+   * - ``potential``, ``heights``
+     - :math:`\phi(\psi_N, z)` in volts, at each node a block of values at
+       uniform :math:`z` between the two heights, which hold the box. Its slope
+       is at fixed :math:`z`. ``meq.potential_on_heights()`` makes both from a
+       potential on the field lines' own nodes
+   * - ``rotation``
+     - :math:`\omega`, rad/s
+   * - ``midplane_radius``
+     - :math:`R_0(\psi_N)`, m: where the potential energy
+       :math:`U_s = Z_s e\phi - m_s\omega^2(R^2 - R_0^2)/2` is measured from
+   * - ``field_nodes``, ``potential_nodes``, ``margin``
+     - the pressure table's nodes in :math:`B` and in the potential energy, and
+       how far either may move from the state the solve starts at. Optional
+
+Every species the configuration names, and no other, then states in ``species``
+its Maxwellians, each by its density where :math:`U_s = 0` and its temperature;
+or an :math:`f_s(E, \mu)`, as a polynomial on each cell of a mesh in
+:math:`(E, \mu)`, with **its derivative in** :math:`\psi_N` **at fixed**
+:math:`(E, \mu)`; or both. The derivative is the kinetic code's to give: the
+source is made of it, and MEQ does not difference one surface against the next.
+``help(meq.Session.resolve)`` has every array's shape and unit.
+
+**What comes back** is what the answer says of what was given. On each line
+(``Snapshot.held_lines``) and in the ``.nc`` (:ref:`output-held`): each species'
+content and the angular momentum, which are the answer's and not targets; the
+largest residual charge, since the potential was neutral on the geometry it was
+found on; :math:`\Delta`'s range and both limits' margins; and how far an
+:math:`f_s` was read below an edge it is open at.
+
+The open field lines, ``Snapshot.lines()`` and ``[output] FluxSurfaces``, are
+the answer's as any mirror's are: their equation carries :math:`1 - \Delta`, and
+:math:`B` along them is the field itself, :math:`|\nabla\psi|/R`.
+
+**Solve it warm from the answer its lines came from**, as a session does by
+itself when the last state is that answer. A fast plasma given whole can have
+more than one equilibrium, since a field line that moves outward carries its
+density up with it, and the state the solve starts from decides which is found.
+On the wrong one the residual charge is of order one.
+
+**A loop between MEQ and a kinetic code may need mixing**, for the same reason:
+each code's answer handed straight to the other can move away from the loop's
+fixed point. ``meq.manta.LineMixer`` extrapolates the lines from the last few
+passes, and ``meq.manta.MirrorCoupling.give()`` takes a plasma on MaNTA's
+surfaces.
+
+**Watch the charge at the plasma's edge.** A distribution whose exponent is
+large, a heavy ion's, multiplies the error the grid makes in :math:`\phi`: a
+volt in ten thousand is a per cent of a carbon density. The charge falls with
+the transport grid at the grid's own order, so it says when that grid is too
+coarse.
+
+**Refused**, each by name, with the session untouched: an answer at or past
+either limit; one that reads the pressure's table past its ends; a table, a
+content or an angular momentum stated beside ``held``; ``[source.anisotropy]``,
+``[source.extension]``, ``GGPrime`` and ``[discretisation] TauFollowsReaction``;
+``--device``; ``[output] VTK``; an adapt; and the response. A content
+stated again ends the mode.
 
 Output
 ------

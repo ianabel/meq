@@ -29,6 +29,7 @@
  */
 
 #include "meq/BoundaryShape.hpp"
+#include "meq/ClosureTable.hpp"
 #include "meq/Config.hpp"
 #include "meq/CriticalPoints.hpp"
 #include "meq/Estimator.hpp"

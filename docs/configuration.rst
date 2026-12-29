@@ -245,7 +245,14 @@ with every printed number looking exactly as it should.
        than reflecting your machine into a different one. ``Plasma*`` is the
        exception and may be asymmetric: it is a size field, not geometry, so
        the meshed half is refined as asked and the other half gets the
-       reflection.
+       reflection. **Beside a mirror's** ``SupportShape = "box"`` it is how to
+       pose an up-down symmetric mirror on a mesh that is too: the box's two
+       ends, the planes :math:`z = \pm` ``AxialEdge``, are each other's image,
+       so the end above the midplane is meshed and the one below is its
+       reflection, with the vacuum beyond it. On an asymmetric triangulation
+       the field's part odd in :math:`z` is the mesh's error alone, and it
+       converges unevenly from one mesh to the next; a symmetric mesh has
+       none. The coils must pair about :math:`z = 0`, as for any machine.
    * - ``AlignPlasma``
      - ``false``
      - **Fragment the** ``Plasma*`` **box into the geometry**, so its four edges
@@ -390,7 +397,7 @@ are read at.
        the table as it is. Where the reaction is weak :math:`\tau` is
        :math:`\tau_b` exactly. It changes the discretisation where it binds,
        so the answer at a fixed mesh.
-       Beside ``CutRule = true``, the default beside a box support, each
+       Beside ``CutRule = true``, the default wherever the plasma has an edge, each
        face point reads :math:`c` as the cut rule classifies that point, so
        :math:`c` is zero on the part of a cut element outside the plasma, at
        both of a box's labels and at its throat. A :math:`q`-driven run
@@ -409,7 +416,9 @@ are read at.
        with an element past the fold criterion is refused with exit 2, and
        this key is the remedy.
    * - ``CutRule``
-     - ``true`` beside a box support; ``false`` otherwise
+     - ``true`` wherever the plasma has an edge: beside a box support, and
+       beside a normalised source confined to the plasma; ``false``
+       otherwise
      - Whether the plasma's edge is integrated **exactly**, on each element
        the edge cuts, or on the element's fixed quadrature rule with the
        source switched off point by point. A discretisation choice: the two
@@ -417,7 +426,11 @@ are read at.
        together, the exact rule at the edge's own rate where the source jumps
        there. Beside ``[source] SupportShape = "box"`` it defaults to
        ``true``, both of the box's labels edges; beside a one-sided support
-       ``true`` is refused, for now. Under ``--device`` the exact rule runs
+       confined to the plasma (``ConfineToPlasma = true``, ``Normalised =
+       true``) it defaults to ``true``, the plasma's edge at
+       :math:`\psi_b`. Where there is no edge to cut ``true`` is refused.
+       Beside ``[boundary.xpoint]`` the cut rule takes a fixed :math:`\tau`
+       (``TauFollowsReaction`` is refused there). Under ``--device`` the exact rule runs
        on the device for an ``"mhd"`` source; ``true`` is **refused** there
        for a rotating source, which has no device form, and beside
        ``SafetyFactorFile``: run those on a device with ``CutRule = false``.
@@ -485,7 +498,13 @@ are read at.
        Newton step converges more slowly. A discretisation choice: it
        moves the delivered contents by the rule's own error. Measure the
        difference against a higher order on your case before relying on a
-       low one.
+       low one. In a session (``meq.Session``), this order is the highest
+       one: ``select_content_moment_orders()``, which ``meq.manta`` calls
+       after its first solve, measures each of the basis's knot intervals
+       at the held answer and keeps an interval at order 3 wherever what
+       its quadrature moves the delivered profiles and their gradients by
+       stays within a tenth of ``[accuracy] Target``. The later solves on
+       that mesh read the choice, which ``Session.timings()`` reports.
 
 ``[discretisation.cut]``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -545,10 +564,13 @@ optional, and an absent one is derived as its row says.
      - :math:`2k + 4`, more at a tight target
      - The polynomial degree the volume rules on either side of the edge
        integrate exactly where the interface element is exact, not negative.
-       The default is the degree of the rule on an uncut element, so a cut
-       element is integrated to the degree its neighbours are; at a
-       ``[accuracy] Target`` below 5e-7 the rules also integrate two more
-       degrees a decade on the element's nearly straight pieces.
+       The default is the degree of the rule on an uncut element; at a
+       ``[accuracy] Target`` below 5e-7 it is two more degrees a decade. Unset,
+       the rules take the points that reach the interface's own order at that
+       degree, whose error is below that of the uncut neighbours' rule; a
+       degree given here is integrated exactly through the curved interface
+       element, at three to five times the points a direction. Give
+       :math:`2k + 4` to ask whether the difference matters in your case.
    * - ``MaximumDepth``
      - 24 in double, 9 in single
      - How many times an element whose cut the construction cannot take — an
@@ -686,8 +708,8 @@ under a Solov'ev source is an unknown key, not an ignored one.
        the mesh's element adjacency: a level of :math:`\psi` can cut the domain
        into several pieces, and the ones that do not contain the axis are
        pockets rather than plasma. **Refused unless** ``Normalised = true``,
-       since the test is on :math:`\Psi`. See the warning below before setting
-       it.
+       since the test is on :math:`\Psi`. See the note below on profiles
+       that do not vanish at the edge.
    * - ``ExcludeAttributes``
      - ``[]``
      - Mesh **element attributes** that can never be plasma, whatever the flux
@@ -743,16 +765,18 @@ under a Solov'ev source is an unknown key, not an ignored one.
    lives in**, not against the working directory of the run; see
    :ref:`configuration-paths`.
 
-.. warning::
+.. note::
 
-   ``ConfineToPlasma = true`` **requires a profile that vanishes at the plasma
-   edge**, :math:`p'(0) = 0`, and nothing can check that for you — the profile
-   is a table.
-
-   With :math:`p'(0) \ne 0` the source *jumps* across the plasma boundary, so
-   the assembled residual is discontinuous in the unknowns and there is no
-   Jacobian to iterate with. Measured, it does not converge at any degree, on
-   any mesh, from the exact solution, or under ``PicardThenNewton``.
+   **A profile that does not vanish at the plasma edge**, :math:`p'(0) \ne 0`,
+   makes the source *jump* across the plasma boundary. On the exact cut rule,
+   the default beside ``ConfineToPlasma = true``
+   (``[discretisation] CutRule``), the Jacobian carries the moving edge's
+   derivative and such a source converges quadratically. On the fixed rule
+   (``CutRule = false``) the assembled residual is discontinuous in the
+   unknowns and there is no Jacobian to iterate with: measured, it does not
+   converge at any degree, on any mesh, from the exact solution, or under
+   ``PicardThenNewton``, so there the profile must vanish at the edge, and
+   nothing can check that for you — the profile is a table.
 
    Note also that :math:`\psi_{\mathrm{bnd}}` is zero unless a limiter is
    given.  With ``[boundary.limiter]`` present it is an unknown of the same
@@ -931,11 +955,8 @@ which stays required. **A sub-table, so every key written after its header
 belongs to it** until the next header; a ``[source]`` key written there by
 mistake is refused by name.
 
-Refused without ``Normalised = true``; refused at the same point as
-``[boundary.limiter] R, Z``, where the span would be zero; and refused beside
-``[solver] PicardSweeps``, whose frozen-label sweeps are measured not to work
-with it — on a mirror every sweep's solve diverges, and on a tokamak with its
-axis pinned the run fails.
+Refused without ``Normalised = true``, and refused at the same point as
+``[boundary.limiter] R, Z``, where the span would be zero.
 
 .. _configuration-mirror-support:
 
@@ -1139,10 +1160,7 @@ relying on them.
 poses a problem not measured on a mirror: ``ExcludeAttributes`` (it acts
 through the connectivity fill, which the box switches off), ``PlasmaCurrent``,
 ``SafetyFactorFile``, ``[boundary.limiter] SurfaceAttribute``,
-``[boundary.xpoint]``, ``[solver] PlasmaSupportSweeps`` (the loop judges a
-sweep settled by the fill's component, which the box does not have — its edge
-stays live within Newton, which is right because :math:`F` vanishes at both
-labels), ``[solver] UpDownSymmetry``, ``TopologyRetry`` and
+``[boundary.xpoint]``, ``[solver] UpDownSymmetry``, ``TopologyRetry`` and
 ``BorderRegularisation`` (applied only with an X-point), ``[inverse]`` and
 ``[output]``'s ``FluxSurfaceCount``, ``FluxAngleCount``, ``FluxInnerCut`` and
 ``FluxOuterCut`` (a mirror has no closed surfaces about an axis: its
@@ -1153,7 +1171,10 @@ vacuum's on a cold start — and neither is a key. :math:`\psi_{\mathrm{bnd}}`
 would otherwise start at zero, where the first span would come out positive and
 put the box around the axis; :math:`\psi_{\mathrm{inner}}` is set by where the
 electrode is, so a free starting value could only select a branch, and
-``[source] PsiAxis`` is refused beside the box. Both midplane gauges are
+``[source] PsiAxis`` is refused beside the box. An exact restart from a
+``.nc`` (the same mesh and degree) starts both at the file's values instead,
+and the midplane gauge's crossings at the file's
+``midplane_gauge_crossings``, with the rest of its state. Both midplane gauges are
 accepted under adaptivity and ``--device`` and are not yet measured there.
 
 .. _configuration-band-edge:
@@ -1197,13 +1218,16 @@ A band table cannot vanish on the band.
 
 .. _configuration-anisotropy:
 
-``[source.anisotropy]`` — a prescribed pressure anisotropy
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``[source.anisotropy]`` — a pressure anisotropy
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Puts :math:`\Delta = \mu_0 \sum_s (p_{\parallel s} - p_{\perp s})/B^2` in the
 operator, :math:`-\bar\nabla\cdot\bigl((1-\Delta)/R\,\bar\nabla\psi\bigr) = F/R`
-(:ref:`rotation-anisotropy`), as a prescribed, separable function of the
-mirror's labels and the height:
+(:ref:`rotation-anisotropy`). ``Type`` says where :math:`\Delta` comes from:
+``"prescribed"``, a function of the labels and the height, or ``"closure"``, one
+species' pressures from a kinetic code.
+
+**Prescribed**, :math:`\Delta` is separable:
 
 .. math::
 
@@ -1226,7 +1250,7 @@ mirror's labels and the height:
      - Meaning
    * - ``Type``
      - required
-     - ``"prescribed"``, the one type.
+     - ``"prescribed"``; ``"closure"`` is below.
    * - ``Amplitude``
      - ``1``
      - :math:`A`, dimensionless, any finite sign.
@@ -1245,8 +1269,8 @@ mirror's labels and the height:
    * - ``DpParDpsin``, ``FastFraction``
      - ``0``
      - geq's ``dp_par_dpsin`` and ``fast_fraction``: accepted at zero and
-       refused otherwise, since MEQ has no counterpart for a fast species'
-       own source term yet.
+       refused otherwise: a species' own source term beside its
+       :math:`\Delta` is ``Type = "closure"``.
 
 **Each table is zero outside its first and last knot**, as AN-4's closed form
 :math:`\delta_0 (4\Psi(1-\Psi))^3 (1 - (z/z_{\mathrm{cut}})^2)^3` is zero
@@ -1258,15 +1282,78 @@ and :math:`h` before the box's ends, where the run warns otherwise. Relative
 paths are the file's, as every table's; ``[source.anisotropy]`` is part of the
 restart's input fingerprint, the tables by their bytes.
 
-**Every gauge takes it.** Under ``Gauge = "midplane"`` the crossings the
+**A closure** replaces one species' Maxwellian pressures by tables of a
+kinetic code's, in :math:`(\Psi, |z|)`, on a ``Type = "rotating"`` source:
+
+.. code-block:: toml
+
+   [source.anisotropy]
+   Type = "closure"
+   Species = "deuterium"              # whose pressures the tables are
+   PinnedSpecies = "electron"         # whose potential energy fixes the gauge
+   Fraction = 1.0                     # of the species' density; default 1
+   PressureFile = "pressure.dat"      # mu0 ( p_par - p_perp ), T^2
+   BracketFile = "bracket.dat"        # dp_par/dPsi at fixed ( E, mu ), Pa
+   ParallelPressureFile = "parallel.dat"   # p_par, Pa; for the outputs alone
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 14 62
+
+   * - Key
+     - Default
+     - Meaning
+   * - ``Species``
+     - required
+     - The ``Name`` of the ``[[source.species]]`` the tables describe. Its
+       density stays the Boltzmann one, in the quasineutrality and in the
+       rotation's drive.
+   * - ``PinnedSpecies``
+     - required
+     - The ``Name`` of the species whose potential energy at :math:`z = 0` is
+       the centrifugal one alone. One species' bracket moves with a flux
+       function added to the potential, though the sum over species does not, so
+       the table has to say which gauge it was made in.
+   * - ``Fraction``
+     - ``1``
+     - The share of the species the tables stand for, in :math:`[0, 1]`; the
+       rest keeps its Maxwellian. Both pressures and the bracket are multiplied
+       by it.
+   * - ``PressureFile``
+     - required
+     - :math:`\mu_0(p_\parallel - p_\perp)`, in :math:`\mathrm{T}^2`.
+       :math:`\Delta` is this over :math:`B^2` at the solve's own :math:`B`.
+   * - ``BracketFile``
+     - required
+     - :math:`\partial p_\parallel/\partial\Psi` at fixed energy and magnetic
+       moment, in Pa for a unit of :math:`\Psi`, which is one at the inner
+       label: its sign is the opposite of a derivative in :math:`\psi_N`.
+   * - ``ParallelPressureFile``
+     - none
+     - :math:`p_\parallel`, in Pa. Neither equation has it; with it the ``.nc``
+       carries the pressures and the mirror mode's margin
+       (:ref:`output-anisotropy`).
+
+Each table's file is numbers separated by white space, ``#`` starting a comment
+line: the two counts, the :math:`\Psi` knots, the :math:`|z|` knots, and the values
+with :math:`|z|` fastest. The knots span :math:`\Psi \in [0, 1]` and start at
+:math:`z = 0`, and end inside the box; beyond the last height a table is zero.
+
+**The mesh needs faces on** :math:`z = 0`. A table in :math:`|z|` has a corner
+there, and an element across it loses the order. ``[mesh.generate]`` must say
+``Symmetric = true``; on a mesh made elsewhere the run counts the elements that
+lie across and warns.
+
+**Every gauge takes an anisotropy.** Under ``Gauge = "midplane"`` the crossings the
 gauge reads off the solved flux divide :math:`1 - \Delta` out of :math:`q`
 along :math:`z = 0`, and the Newton carries that division's derivatives in
 :math:`\psi` and both labels exactly, so the solve stays quadratic.
 
-**What it writes.** The ``.nc`` carries ``delta`` on the grid and the
-attribute ``anisotropy = "prescribed"``, and its ``B_R`` and ``B_Z`` divide
-:math:`1 - \Delta` out of the solved flux, which under the anisotropy is
-:math:`q = (1-\Delta)/R\,\bar\nabla\psi` — what ``_grad_psi.gf`` holds.
+**What it writes.** Every :math:`B` MEQ writes — the ``.nc``'s, the ParaView
+file's, the field lines' — has :math:`1 - \Delta` divided out of the solved flux,
+which under the anisotropy is :math:`q = (1-\Delta)/R\,\bar\nabla\psi`, what
+``_grad_psi.gf`` holds. :ref:`output-anisotropy` lists what the ``.nc`` carries
+besides.
 
 **Refused**, each naming its key:
 
@@ -1278,9 +1365,9 @@ attribute ``anisotropy = "prescribed"``, and its ``B_R`` and ``B_Z`` divide
   :math:`F/R`, which under :math:`\Delta` is not the toroidal current;
 * under ``--device``, ``cpu`` included: no anisotropy has a device route;
 * ``[adaptivity] Enabled``: the estimator is the isotropic operator's;
-* ``[output] VTK`` and ``--vtk``, whose ``B`` is :math:`q` relabelled, and
-  ``[output] FluxSurfaces``, which reads :math:`q` as the poloidal field;
-  ``meq-convert`` makes no VTK of an anisotropic run's ``.nc``.
+* a closure on ``Type = "mhd"``, whose source has no species, and beside
+  ``[source.extension]``; in a session, a closure with a stated content, whose
+  integrals are the Maxwellians'.
 
 The solve itself refuses :math:`1 - \Delta \le 0` on its answer (the firehose
 limit), and a :math:`\Delta` that does not vanish on :math:`\Gamma_h`.
@@ -1431,11 +1518,6 @@ since that is an ellipse.
      - Both tolerances are a request. Where the build's precision cannot reach
        it — a single-precision build asked for ``1e-12`` — Newton stops at the
        residual's own round-off floor instead of failing.
-   * - ``PlasmaSupportSweeps``
-     - ``0``
-     - Freeze the plasma support within each solve and re-decide it between
-       them, at most this many times. ``0`` leaves it moving inside Newton.
-       Needs ``[source] ConfineToPlasma = true``; see the note below.
    * - ``XPointMeritWeight``
      - ``1.0``
      - How heavily the X-point's two rows count in the **line search's merit**,
@@ -1448,6 +1530,24 @@ since that is an ellipse.
        outright at 30, while another goes from 14 to 82 at weight 4. Measure
        your own case and do not carry a value between them. Refused without
        ``[boundary.xpoint]``, and refused if non-positive.
+   * - ``CurrentContinuationStart``
+     - ``0.125``; off unless one of the three continuation keys is given
+     - Solve a cold run first at this fraction of ``[source] PlasmaCurrent``,
+       then at ``Growth`` times it per converged stage up to the request, each
+       stage one Newton warm from the last. ``1`` asks for the current at
+       once. **Not the default, and not a way to choose a branch on a free
+       boundary**: with the coil currents held, a small-current equilibrium
+       sits at a saddle of the vacuum field, which on the shipped machines is
+       far from the requested plasma (``MEASUREMENTS.md`` M-706). In ``(0, 1]``;
+       refused without a ``PlasmaCurrent`` and beside ``SupportShape = "box"``.
+   * - ``CurrentContinuationGrowth``
+     - ``2.0``
+     - The factor on the current from one converged stage to the next; a
+       failed stage is retried at its square root, and a failed first stage
+       at the start divided by it. Greater than one.
+   * - ``CurrentContinuationRetries``
+     - ``6``
+     - Cuts in a row before the run fails. Not negative.
    * - ``AssemblyMode``
      - ``"threaded"``
      - ``"serial"``, ``"threaded"`` or ``"batched"``. Who computes the
@@ -1498,13 +1598,12 @@ since that is an ellipse.
        the q-driven solve's answer by up to 6e-7). A number ``N > 0`` makes
        a run the same bits at every thread count, more than ``N`` included.
        **The bits depend on** ``N``, so hold it fixed across the runs you
-       compare rather than setting it to each run's thread count. It costs
-       the solve phase and not the factorisation: on it, PARDISO solves each
-       right-hand side on its own, since its reproducible mode does not cover
-       a blocked solve of several, and that solve runs on one core whatever
-       the thread count. The factorisation stays threaded. Measure what it
-       costs your case with ``--profile``, whose ``trace backsolve`` leg is
-       the one that grows. PARDISO only, and
+       compare rather than setting it to each run's thread count. On it,
+       PARDISO runs every call at ``N`` threads whatever the run's thread
+       count and ``TraceSolverThreads`` say, since a solve's bits follow the
+       thread count its factorisation ran at; a run at fewer threads than
+       ``N`` shares its cores with PARDISO's. Measure what it costs your case
+       with ``--profile``. PARDISO only, and
        only PARDISO: MKL's other work in the run is not covered. Beside a
        box it also solves every mirror band by the dense Newton from the
        rays (``[output] MirrorBandNewtonKrylov`` and ``MirrorBandWarmStart``
@@ -1528,32 +1627,17 @@ since that is an ellipse.
 
 .. note::
 
-   **What** ``PlasmaSupportSweeps`` **is for.** With ``ConfineToPlasma = true``
-   the set of elements carrying :math:`F` is a functional of the iterate: the
-   pointwise :math:`\Psi > 0` test moves with :math:`\psi`, and so does the
-   connected component the flood fill reaches. Its derivative is a surface term
-   on a moving edge and the Jacobian does not carry it.
-
-   On a **limited** machine that costs nothing measurable and the default of
-   ``0`` is right. On a **diverted** one it is the difference between a solve
-   and a failure: measured with one key changed and nothing else, the first
-   solve of ``examples/diverted-tokamak-xpoint.toml`` stalls at the 200-iteration
-   cap with the support moving, and converges in 14 steps with it held. So the
-   support is fixed within a solve and re-decided between solves — freeze,
-   solve, refreeze at the answer, solve again — and the loop stops when a sweep
-   changes nothing.
-
-   The run reports how many sweeps it took and whether it **settled**, and
-   writes both into the ``.nc`` as ``plasma_support_sweeps`` and
-   ``plasma_support_settled``. A loop that hit the cap has written the solution
-   of the problem its last sweep posed, which is not the same object as a
-   converged equilibrium; treat it as a failure to converge rather than as a
-   loose tolerance. Alternation between two supports is possible and the cap is
-   what bounds it.
-
-   The key is **refused without** ``ConfineToPlasma``, because there is then no
-   support to freeze and the loop would re-solve the identical problem until the
-   cap.
+   **The plasma support moves inside the one Newton.** With
+   ``ConfineToPlasma = true`` the set of elements carrying :math:`F` is a
+   functional of the iterate, re-decided at every residual. On the exact cut
+   rule (``[discretisation] CutRule``, the default beside a confined
+   normalised source) the Jacobian carries the moving edge's derivative, so
+   there is no outer loop: ``[solver] PlasmaSupportSweeps``, ``PicardSweeps``
+   and ``PicardBlend`` are removed, and a file that still sets one is refused
+   with a message naming what replaces it. A decision that cycles between
+   steps -- the plasma's component, a limiter's contact -- is held until the
+   merit falls and re-made live at convergence; the run prints how many
+   times each decision flipped and was held.
 
 .. note::
 
@@ -1912,6 +1996,16 @@ default is what every file written before this table existed already means.
      - Root the critical points on :math:`q_c`'s interpolant rather than on
        :math:`q_c`. A large speedup on a **warm** run and not safe on a cold
        one. See below.
+   * - ``UpDownSymmetric``
+     - ``false``
+     - The ``[[coils]]`` are their own image about :math:`z = 0`. A box
+       mirror's field lines are then solved on their upper halves, with
+       :math:`Z = 0` and :math:`\partial R/\partial Z = 0` at the midplane,
+       and every column along a line is its own image to the bit, :math:`B`
+       included; it is also the faster solve. The equilibrium itself is solved
+       on the whole mesh. Checked against the coils: one with no partner at
+       :math:`-Z` of its size, current and filaments is refused, and so is the
+       key without ``SupportShape = "box"``. See :ref:`output-mirror-lines`.
 
 ``"meshed"``
    Each rectangle carries a uniform current density and enters as a **domain
@@ -2324,7 +2418,7 @@ both labels started, and reports the converged one as ``psi_inner``.
 a tokamak's inner label is its magnetic axis, located or pinned with
 ``[source.axis]`` (:ref:`configuration-axis-point`), which is in turn refused
 beside the box. Also refused at the same point as ``[boundary.limiter] R, Z``,
-where the span would be zero, and beside ``[solver] PicardSweeps``. See
+where the span would be zero. See
 :ref:`configuration-mirror-support`.
 
 ``[boundary.xpoint]``
@@ -2388,11 +2482,13 @@ dense corner.
 
 .. note::
 
-   **A diverted run wants** ``[solver] PlasmaSupportSweeps`` **as well.**  The
-   border makes the X-point's *position* an unknown, which it can be because it
-   is differentiable.  *Which elements carry current* is not, and on a diverted
-   plasma the level set is disconnected across the null, so that choice is a
-   real one.  See that key, and ``[source] ConfineToPlasma``.
+   **A diverted run chooses its branch first.**  The border makes the
+   X-point's *position* an unknown, which it can be because it is
+   differentiable.  On a diverted plasma the level set is disconnected across
+   the null, and the machine has more than one discrete equilibrium; a cold
+   run on the cut rule solves first with the X-point's element alone, on its
+   own :math:`\psi_h`, and then with the X-point's patch warm from that
+   answer. The run prints the first stage's Newton steps.
 
 ``examples/diverted-tokamak-xpoint.toml`` is the worked example, and
 ``examples/diverted-tokamak.toml`` is the same machine with the contact
@@ -2557,9 +2653,11 @@ limiter; ``examples/limited-tokamak.toml`` and
    * - ``MirrorBandWarmStart``
      - ``false``
      - A box's only, at fixed band counts: a state's band starts its Newton
-       from the last state's band rather than from the rays. The answer is
-       the same discrete band to its step tolerance; only the steps to it
-       differ. Measure it before relying on a saving.
+       from the last state's band rather than from the rays. The band's
+       equations can have more than one solution, and a start from another
+       state can reach one that is not the field's; a warm band that lies
+       off its field (below) is solved again from the rays. Measure it
+       before relying on a saving.
    * - ``MirrorBandNewtonKrylov``
      - ``true``
      - A box's only, at fixed band counts: a state's band is solved from the
@@ -2568,9 +2666,16 @@ limiter; ``examples/limited-tokamak.toml`` and
        warm Solve's band factors nothing. A Newton step whose GMRES misses
        ``MirrorBandKrylovIterations`` refactorises there, and its LU
        preconditions the steps after it. It stops where the dense Newton
-       does, at round-off of the band's extent, so its answer is the dense
-       Newton's to round-off: the lines depend on the states solved before
-       at that level. An exact restart serves its snapshot's band again,
+       does, at round-off of the band's extent. The band's equations read
+       the field on the band's sides alone and can have more than one
+       solution, so a start from another state can converge to one off the
+       field: **a warm band whose nodes lie farther from the field's contours
+       than 1e-4 of its extent, and 16 times farther than the
+       band it started from, is solved again from the rays**. A warm band
+       that stays is the dense Newton's to round-off: the lines depend on
+       the states solved before at that level. **A band farther off than 1e-2 of
+       its extent is refused, however it was reached**: it is not the
+       field's band. An exact restart serves its snapshot's band again,
        and under ``[solver] TraceSolverReproducible`` every band is the
        dense Newton's from the rays, so two routes to one state then serve
        the same lines to the bit. A tangent asked of
@@ -2751,7 +2856,30 @@ previous cycle.
        :doc:`adaptivity`.
    * - ``TargetError``
      - ``1.0e-6``
-     - Absolute, in the estimator's own norm.
+     - Absolute, in the estimator's own norm. Given, the loop stops on it;
+       absent, with ``[accuracy] Target`` given, the loop stops on an
+       estimate in ``Target``'s units instead (:ref:`adaptivity-to-target`).
+   * - ``SessionMargin``
+     - ``0.5``
+     - In :math:`(0, 1]`. Beside a box whose :math:`F` jumps at a label, every
+       element the label cuts whose label term exceeds ``SessionMargin``
+       times ``[accuracy] Target`` is refined as well as Dörfler's set
+       (:ref:`adaptivity-label-term`), and a loop stopping on ``Target``
+       stops at this share of it. The term falls about twofold per
+       refinement, so the default leaves one refinement's room under the
+       target.
+   * - ``OneShot``
+     - ``false``
+     - Boolean. In a loop stopping on ``Target``, refine an element the
+       label term marks along the label as often as ``LabelRate`` predicts,
+       before the next solve, rather than once a cycle
+       (:ref:`adaptivity-to-target`). Off by default: measured, it cost
+       more solve time than it saved.
+   * - ``LabelRate``
+     - ``1``
+     - Positive. The power of :math:`h` the label term falls as, by which
+       ``OneShot`` predicts how often to refine an element a label cuts
+       before its next solve. The default is the term's own form.
 
 .. _configuration-accuracy:
 

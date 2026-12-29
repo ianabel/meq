@@ -253,6 +253,48 @@ namespace meq::test::session
 		return "session-mirror";
 	}
 
+	/*
+	 * THE BAND'S COUNTS IN THE SESSION FIXTURES: fixed at 25 psi by 25 sigma
+	 * nodes, as meq.manta fixes them for a coupled run at a target of 1e-3 or
+	 * looser, so that a case asserting a session contract -- bits, a resolve,
+	 * the spare, a hold, a response -- does not pay for the counts ladder:
+	 * derived, the ladder reaches its cap of 65 on both fixtures, and a dense
+	 * band at 65 takes 60 times the cold solve (TEST-SPEED-PLAN.md, Tier 5).
+	 * A case whose assertion reads the derived counts or the ladder takes
+	 * ladderBand(): the counts derived, the ladder capped at 17.
+	 */
+	inline constexpr int sessionBandNodes = 25;
+
+	inline std::string withBandNodes( std::string text, int nodes )
+	{
+		std::size_t const at = text.find( "\n[output]\n" );
+		BOOST_TEST_REQUIRE( at != std::string::npos, "the fixture has no [output] table" );
+		text.insert( at + 10, "MirrorBandPsiNodes = " + std::to_string( nodes ) + "\nMirrorBandSigmaNodes = "
+		                      + std::to_string( nodes ) + "\n" );
+		return text;
+	}
+
+	/// @a text with the band's counts left to the ladder, as a run's are.
+	inline std::string derivedBand( std::string text )
+	{
+		std::string const lines = "MirrorBandPsiNodes = " + std::to_string( sessionBandNodes )
+		                          + "\nMirrorBandSigmaNodes = " + std::to_string( sessionBandNodes ) + "\n";
+		std::size_t const at = text.find( lines );
+		BOOST_TEST_REQUIRE( at != std::string::npos, "the fixture's band counts are not the session's" );
+		text.erase( at, lines.size() );
+		return text;
+	}
+
+	/// @a text with the band's counts derived on the ladder from 9, capped at
+	/// 17: the ladder's two rungs, the decisions it freezes, at a band's
+	/// cost a 65 cap would multiply by about 60.
+	inline std::string ladderBand( std::string text )
+	{
+		text = derivedBand( text );
+		text.insert( text.find( "\n[output]\n" ) + 10, "MirrorBandMaxNodes = 17\n" );
+		return text;
+	}
+
 	/// The fixture at degree @a degree, on the cut rule or the fixed rule, its
 	/// Newton to @a relative and @a absolute (unchanged where negative), its
 	/// output under mirrorScratch().
@@ -282,7 +324,7 @@ namespace meq::test::session
 			std::snprintf( line, sizeof line, "\nNewtonAbsoluteTolerance = %.1e\n", absolute );
 			replace( "\nNewtonAbsoluteTolerance = 1.0e-14\n", line );
 		}
-		return text;
+		return withBandNodes( text, sessionBandNodes );
 	}
 
 	/*
@@ -328,7 +370,7 @@ namespace meq::test::session
 		// table is refused.
 		for ( int i = 0; temperaturesAsTables && i < 3; ++i )
 			replace( "\nTemperatureScale = 1.602176634e-19\n", "\n" );
-		return text;
+		return withBandNodes( text, sessionBandNodes );
 	}
 
 	/// The band's knots, psi_N, @a count equal steps from 0 to 1.

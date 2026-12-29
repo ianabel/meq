@@ -126,6 +126,17 @@ FIXED_TAU_NOTE = (
     "# checked against the element fold criterion.",
 )
 
+# A FINER PLASMA BOX WHERE 0.15 OF THE MINOR RADIUS DOES NOT RESOLVE THE NULL.
+# machine-g-mastu-shaped's psi_h holds two X-point pairs 1.3 elements apart at
+# 0.0994 and its X-point unknown ends on the one freegs4e does not have; at
+# 0.05 it is freegs4e's to 2.3e-4 (MEASUREMENTS.md M-814).
+PLASMA_SIZE = {"machine-g-mastu-shaped": 0.05}
+PLASMA_SIZE_NOTE = (
+    "# FINER THAN 0.15 OF THE MINOR RADIUS: at that size psi_h has two X-point",
+    "# pairs 1.3 elements apart and the solve ends on the one the reference",
+    "# does not have.",
+)
+
 
 def main():
     npz_path, json_path, outdir, stem = sys.argv[1:5]
@@ -372,17 +383,24 @@ def write_toml(path, d, j, stem, psi_axis_guess):
         w("#   ( and %d more saddles further out, at the coil nulls )"
           % (len(order) - 4))
     w("#")
-    w("# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one")
-    w("# examples/diverted-tokamak.toml records: fgsref.py fits a")
-    w("# UnivariateSpline to its own analytic profile shape before solving and")
-    w("# the fit MOVES it, by %.3e of the amplitude in p' and %.3e in ff'."
-      % (float(j["spline_smoothing_pprime"]),
-         float(j["spline_smoothing_ffprime"])))
-    w("# The tables here are the ANALYTIC shape, because it extends below")
-    w("# Psi = 0 into the vacuum -- which a tabulation on psi_n in [ 0, 1 ]")
-    w("# cannot -- and because its edge behaviour is exactly j = 2, which FB-4")
-    w("# says decides the rate and which ConfineToPlasma needs.  So this is a")
-    w("# comparison at the per-cent level and not to the last digit.")
+    if j.get("mode") == "forward":
+        w("# THE REFERENCE IS freegs4e's FORWARD SOLVE OF THIS FILE'S PROBLEM:")
+        w("# these currents frozen, this I_p, the analytic profile shape the")
+        w("# tables below carry. Its inputs are tracked as")
+        w("# tools/freegs4e-benchmark/%s, and" % j["inputs"])
+        w("# forward_reference.py reproduces this answer from them alone, under")
+        w("# freegs4e from PyPI and the local checkout alike.")
+    else:
+        w("# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one")
+        w("# examples/diverted-tokamak.toml records: fgsref.py fits a")
+        w("# UnivariateSpline to its own analytic profile shape before solving")
+        w("# and the fit MOVES it, by %.3e of the amplitude in p' and %.3e in"
+          % (float(j["spline_smoothing_pprime"]),
+             float(j["spline_smoothing_ffprime"])))
+        w("# ff'. The tables here are the ANALYTIC shape, because it extends")
+        w("# below Psi = 0 into the vacuum -- which a tabulation on psi_n in")
+        w("# [ 0, 1 ] cannot -- and because its edge behaviour is exactly j = 2,")
+        w("# which FB-4 says decides the rate and which ConfineToPlasma needs.")
     w("#")
     w("# RUN IT WITH meq-run, WHICH MAKES THE MESH:")
     w("#")
@@ -402,7 +420,12 @@ def write_toml(path, d, j, stem, psi_axis_guess):
     w("PlasmaRMax = %.4f" % box[1])
     w("PlasmaZMin = %.4f" % box[2])
     w("PlasmaZMax = %.4f" % box[3])
-    w("PlasmaSize = %.4f" % round(0.15*minor, 4))
+    if stem in PLASMA_SIZE:
+        for line in PLASMA_SIZE_NOTE:
+            w(line)
+        w("PlasmaSize = %.4f" % PLASMA_SIZE[stem])
+    else:
+        w("PlasmaSize = %.4f" % round(0.15*minor, 4))
     # A FIXED SIZE AND NOT THE SMALLEST CONDUCTOR'S.  Deriving it from the
     # thinnest rectangle lets one conductor set the whole mesh's cost: MAST-U's
     # solenoid is 0.02 m wide, so four fifths of that is 0.016 m over 3.16 m of
@@ -423,11 +446,6 @@ def write_toml(path, d, j, stem, psi_axis_guess):
     w("[solver]")
     w("NewtonMaxIterations = 200")
     w("NewtonRelativeTolerance = 1.0e-10")
-    w("# The plasma support is a SET, so its derivative is a surface term the")
-    w("# Jacobian does not have: it is frozen within each solve and re-decided")
-    w("# between them.  MEASUREMENTS.md M-82 -- without this the first solve")
-    w("# stalls at the iteration cap rather than running slowly.")
-    w("PlasmaSupportSweeps = 4")
     w("")
     w("[source]")
     w('Type = "mhd"')

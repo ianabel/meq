@@ -20,7 +20,7 @@ import netCDF4
 import numpy
 import pytest
 
-from harness import EXAMPLES, FIXTURES, STAMPS, fresh, run_binary
+from harness import EXAMPLES, FIXTURES, STAMPS, fresh, ladder_band, run_binary, session_band
 
 CASE = "rotating-normalised"
 TOML = str(EXAMPLES / f"{CASE}.toml")
@@ -340,8 +340,9 @@ MIRROR_LABELS = {"Psi": "Psi", "psi_n": "psi_n", "sqrt_psi_n": "sqrt_psi_n", "ps
 
 
 def mirror_tables(**output):
-    """mirror-rotating's tables, with [output] FluxSurfaces and `output`."""
-    tables = tomllib.loads((FIXTURES / "mirror-rotating.toml").read_text())
+    """mirror-rotating's tables, its band at the session fixtures' 25 by 25
+    (harness.session_band), with [output] FluxSurfaces and `output`."""
+    tables = session_band(tomllib.loads((FIXTURES / "mirror-rotating.toml").read_text()))
     tables["output"]["FluxSurfaces"] = True
     tables["output"].update(output)
     return tables
@@ -385,12 +386,13 @@ def test_a_mirrors_lines_in_memory_are_the_file(where, mirror_mesh):
 
 
 def test_the_mirror_defaults_are_derived(where, mirror_mesh):
-    """With no Mirror* key: the whole plasma, a line at each of the band's psi
-    nodes (its counts derived from its coefficient tails), the node count
-    2 M - 1 for M the band's sigma nodes a half, and delta 1e-3."""
+    """With no Mirror* key but the ladder's cap, 17 (harness.ladder_band):
+    the whole plasma, a line at each of the band's psi nodes (its counts
+    derived from its coefficient tails), the node count 2 M - 1 for M the
+    band's sigma nodes a half, and delta 1e-3."""
     here = where("surfaces/mirror-defaults")
     with_mesh(mirror_mesh, here)
-    eq = meq.Equilibrium.from_dict(mirror_tables(), base_dir=str(FIXTURES), mesh_ready=True)
+    eq = meq.Equilibrium.from_dict(ladder_band(mirror_tables()), base_dir=str(FIXTURES), mesh_ready=True)
     eq.solve()
     mirror = eq.surfaces()["groups"]["mirror"]
     variables = mirror["variables"]

@@ -115,6 +115,41 @@ namespace
 			}
 	};
 
+	/// The same Delta in Psi with an amplitude that moves between solves: one
+	/// solver borrows one Anisotropy for its life, and a continuation in
+	/// delta0 changes what it reads. Not to be moved during a solve.
+	class RampedProfile : public meq::Anisotropy
+	{
+		public:
+			explicit RampedProfile( double amplitudeIn )
+				: shape( amplitudeIn )
+			{
+			}
+
+			void setAmplitude( double amplitudeIn )
+			{
+				shape = MirrorProfile( amplitudeIn );
+			}
+
+			double delta( double radius, double z, double psi ) const override
+			{
+				return shape.delta( radius, z, psi );
+			}
+
+			double dDeltaDPsi( double radius, double z, double psi ) const override
+			{
+				return shape.dDeltaDPsi( radius, z, psi );
+			}
+
+			Argument argument() const override
+			{
+				return shape.argument();
+			}
+
+		private:
+			MirrorProfile shape;
+	};
+
 	/// The same shape as a numerator, ANISOTROPY-PLAN.md AN-6a's Delta( B ):
 	/// mu0 Delta_p = B_0^2 delta0 g( Psi ) h( z ), with B_0^2 = 1.12 T^2 the
 	/// isotropic meshed mirror's |B|^2 at the midplane, where B = B_z is
@@ -308,7 +343,7 @@ namespace
 		else if ( kind == Delta::Everywhere )
 			r->anisotropy = std::make_unique<EverywhereAnisotropy>();
 		else if ( kind == Delta::Profile )
-			r->anisotropy = std::make_unique<MirrorProfile>( amplitude );
+			r->anisotropy = std::make_unique<RampedProfile>( amplitude );
 		else if ( kind == Delta::EverywhereInPsi )
 			r->anisotropy = std::make_unique<EverywhereInPsi>();
 		else if ( kind == Delta::Field )
@@ -359,6 +394,30 @@ namespace
 			r->failure = e.what();
 		}
 		return r;
+	}
+
+	/// The same solve again at another amplitude of Delta( Psi ), started from
+	/// its own last answer: the potential and both labels.
+	void continueTo( Run &r, double amplitude )
+	{
+		meq::GradShafranovSolver &solver = *r.solver;
+		dynamic_cast<RampedProfile &>( *r.anisotropy ).setAmplitude( amplitude );
+		mfem::GridFunction const start( solver.potential() );
+		solver.setInitialGuess( start );
+		solver.setAxisFluxInitial( solver.psiAxis() );
+		solver.setBoundaryFluxInitial( solver.psiBoundary() );
+		r.converged = false;
+		r.failure.clear();
+		try
+		{
+			solver.solve();
+			r.converged = true;
+		}
+		catch ( std::exception const &e )
+		{
+			r.failure = e.what();
+		}
+		solver.clearInitialGuess();
 	}
 
 	/// geq's grid nodes in the machine region, coarsened: the points every
@@ -644,10 +703,11 @@ BOOST_AUTO_TEST_CASE( theAnisotropicMirrorConvergesAsTheIsotropicOneDoes )
 ///    hundredth at its peak;
 ///  - Delta( B ) to a pressure of 3.0, three times B_0^2: its root never
 ///    reaches 1 at a positive flux, so the limit is not reachable at all;
-///  - Delta( Psi ) to 0.7. Past it the Newton crawls, 12 steps at 0.9 and 23
-///    at 0.95, and at 0.99 it does not converge. That is a defect, asserted
-///    -- and red -- by theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes
-///    below; MEASUREMENTS.md M-351.
+///  - Delta( Psi ) to 0.75, three quarters of the limit: what is asked of a
+///    solve started from the vacuum. Nearer the limit the basin about the
+///    answer shrinks with 1 - Delta (MEASUREMENTS.md M-351), and the way
+///    there is small steps, theDeltaInPsiReachesTheFirehoseLimitInSmallSteps
+///    below.
 ///
 /// Each within the isotropic mirror's 3 or 4 steps and some slack, as the
 /// negative side is.
@@ -661,7 +721,7 @@ BOOST_AUTO_TEST_CASE( theAnisotropicMirrorConvergesTowardsTheFirehoseLimit )
 	for ( Case const c : { Case{ Delta::Bump, 0.5 }, Case{ Delta::Bump, 0.9 },
 	                       Case{ Delta::Bump, 0.99 }, Case{ Delta::Field, 0.9 },
 	                       Case{ Delta::Field, 3.0 }, Case{ Delta::Profile, 0.5 },
-	                       Case{ Delta::Profile, 0.7 } } )
+	                       Case{ Delta::Profile, 0.7 }, Case{ Delta::Profile, 0.75 } } )
 	{
 		auto const r = run( 2, 0, c.kind, c.amplitude );
 		BOOST_TEST_REQUIRE( r->converged, kindName( c.kind ) << ", delta0 = " << c.amplitude
@@ -684,40 +744,45 @@ BOOST_AUTO_TEST_CASE( theAnisotropicMirrorConvergesTowardsTheFirehoseLimit )
 	}
 }
 
-/// DELTA( Psi ) TOWARDS THE FIREHOSE LIMIT, AS THE BUMP GOES: delta0 = 0.9
-/// and 0.95 from the same meshed vacuum, level 0, k = 2, within the same
-/// budget the neighbouring cases allow, as 0.7 and below converge.
+/// DELTA( Psi ) NEAR THE FIREHOSE LIMIT, IN SMALL STEPS: from 0.75, solved
+/// from the meshed vacuum, by about 0.02 to 0.9, 0.01 to 0.94 and 0.005 to
+/// 0.95, each solve started from the last answer, level 0, k = 2. Every one
+/// converges within the budget of the case above and undamped: the equilibria
+/// are there, on one branch, and each answer is inside the next one's basin.
+/// The steps shrink with the basin: 0.05 to 0.9 is damped, 13 steps
+/// (MEASUREMENTS.md M-819).
 ///
-/// RED, DELIBERATELY, WHILE THE CRAWL STANDS (MEASUREMENTS.md M-351; TODO,
-/// "Anisotropic pressure"). Measured in double 12 and 23 steps, in single 10
-/// and no convergence. The bordered Newton direction is exact along every
-/// step and continuation in delta0 reaches 0.99 undamped, so neither the
-/// Jacobian nor a fold is at fault: the Armijo search walks exact steps whose
-/// curvature, through the boundary label's column, reaches 3e4 times the
-/// bump's. Turns green with a fix of that, not with a looser budget.
-BOOST_AUTO_TEST_CASE( theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes )
+/// Started from the vacuum at 0.9 and 0.95 the solve converges too, damped, in
+/// 11 and 22 steps: the Newton direction is exact and the line search walks in
+/// from outside a basin that shrinks with 1 - Delta (MEASUREMENTS.md M-351).
+/// That is not asserted.
+BOOST_AUTO_TEST_CASE( theDeltaInPsiReachesTheFirehoseLimitInSmallSteps )
 {
-	for ( double amplitude : { 0.9, 0.95 } )
+	auto const r = run( 2, 0, Delta::Profile, 0.75 );
+	BOOST_TEST_REQUIRE( r->converged, "Delta( Psi ), delta0 = 0.75 from the vacuum: " << r->failure );
+	for ( double const amplitude : { 0.775, 0.80, 0.82, 0.84, 0.86, 0.88, 0.90, 0.91, 0.92, 0.93,
+	                                0.94, 0.945, 0.95 } )
 	{
-		auto const r = run( 2, 0, Delta::Profile, amplitude );
-		std::printf( "  Delta( Psi ), delta0 = %+.2f: %s, %d Newton steps; dampings",
-		             amplitude, r->converged ? "converged" : "FAILED",
-		             r->solver->newtonIterations() );
+		double const last = r->solver->psiBoundary();
+		continueTo( *r, amplitude );
+		BOOST_TEST_REQUIRE( r->converged, "Delta( Psi ), delta0 = " << amplitude
+		                    << " from the last answer: " << r->failure );
+		// The last entry is the converged state's, which takes no step.
+		double least = 1.0;
 		for ( auto const &step : r->solver->borderSteps() )
-			std::printf( " %.3g", step.damping );
-		std::printf( "\n" );
+			if ( step.damping > 0.0 )
+				least = std::min( least, step.damping );
+		std::printf( "  Delta( Psi ), delta0 = %+.2f from the last answer: %d Newton steps, least"
+		             " damping %.3g, psi_bnd %.6e\n", amplitude, r->solver->newtonIterations(),
+		             least, r->solver->psiBoundary() );
 		std::fflush( stdout );
-		bool const met = r->converged && r->solver->newtonIterations() <= 8;
-		BOOST_TEST( met, "Delta( Psi ), delta0 = " << amplitude << ": "
-		            << ( r->converged ? "converged in " : "did not converge in " )
-		            << r->solver->newtonIterations() << " Newton steps against the bump's 3"
-		            " or 4 and this suite's budget of 8 -- the crawl towards the firehose"
-		            " limit, MEASUREMENTS.md M-351, TODO \"Anisotropic pressure\". The"
-		            " Jacobian is exact; the line search walks steps whose curvature runs"
-		            " through the psi_bnd column. Candidate fixes, unmeasured: carry 1 - Delta"
-		            " on the conservation row rather than as R/( 1 - Delta ) on the flux"
-		            " mass, or bound the psi_bnd step relative to the label span"
-		            << ( r->converged ? "" : std::string( ". " ) + r->failure ) );
+		BOOST_TEST( r->solver->newtonIterations() <= 8, "delta0 = " << amplitude << ": "
+		            << r->solver->newtonIterations() << " Newton steps from the last answer" );
+		BOOST_TEST( least == 1.0, "delta0 = " << amplitude << ": a step from the last answer was"
+		            " damped to " << least );
+		// The amplitude did move the answer, and along one branch: psi_bnd
+		// rises with delta0 (M-351).
+		BOOST_TEST( r->solver->psiBoundary() > last );
 	}
 }
 

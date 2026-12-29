@@ -39,19 +39,31 @@ else; an iterate whose density is not positive somewhere on it is refused,
 never read. F, the densities and the pressure jump to zero at each label
 wherever MaNTA's boundary values are not zero.
 
+A PLASMA GIVEN, NOT FOUND (``GivenPlasma``, ANISOTROPY-PLAN.md AN-7): a
+kinetic code's phi, omega and distributions on MaNTA's surfaces, handed over
+by ``MirrorCoupling.give()``. Every Solve is then the equilibrium of that
+plasma, whatever MaNTA's state, until another is given; the slots gain what it
+delivers of each species and its largest residual charge, by which the outer
+loop closes, and there is no response. Until one is given the answer is the
+content-driven one, which is where the kinetic code gets its first lines.
+
 ``MirrorCoupling`` is the model without MaNTA: what a test drives directly.
 ``model( ... )`` wraps it in a ``manta.EquilibriumModel`` subclass, importing
 ``manta`` only then.
 """
 
 import copy
+import json
 import math
 import os
+import sys
+import time
 import tomllib
 
 import numpy
 
-from ._meq import DEFAULT_ACCURACY_TARGET, BandTable, Session, SolveError, Table, content_moments
+from ._meq import (DEFAULT_ACCURACY_TARGET, BandTable, ConfigError, Session, SolveError, Table, content_moments,
+                   potential_on_heights, transport_nodes)
 
 #: The coupled run's degree (D8), the adapter's default and not meq's.
 DEGREE_DEFAULT = 3
@@ -90,7 +102,7 @@ LINE_SLOTS = ("psi", "dpsi_dx", "Vprime", "R_mid", "B_mid", "dR_mid_dx", "R_thro
               "dVprime_dx", "dL_par_lower_dx", "dL_par_upper_dx")
 #: DM4's per-node slots, each at every s node, and their x-derivatives at
 #: fixed s.
-NODE_SLOTS = ("R_j", "B_j", "dR_j_dx", "dB_j_dx")
+NODE_SLOTS = ("R_j", "B_j", "dR_j_dx", "dB_j_dx", "Z_j", "dZ_j_dx")
 #: Route A's per-line outputs beside the species': omega and its
 #: x-derivative, and the reference phi = 0 and n_hat_<s> are taken at --
 #: R_midplane, the midplane gauge's crossing R_0( Psi ) at the line's label
@@ -101,6 +113,15 @@ ROUTE_A_LINE_SLOTS = ("omega", "domega_dx", "R_midplane", "dR_midplane_dx")
 #: Route A's per-node outputs beside the species': phi and its x-derivative
 #: at fixed s.
 ROUTE_A_NODE_SLOTS = ("phi_j", "dphi_j_dx")
+#: A GIVEN plasma's own per-line slots, after every other: content_<s>, what
+#: the answer delivers of each species per unit x on that line, and the line's
+#: largest | sum_s Z_s n_s | over half of sum_s | Z_s | n_s
+#: (Snapshot.held_lines). Not a content-driven run's: its contents are the
+#: rows' and its charge is zero.
+GIVEN_LINE_SLOT = "residual_charge"
+#: The uniform heights a given potential is carried to, over | z | <=
+#: AxialEdge; [MEQEquilibrium] PotentialHeights.
+POTENTIAL_HEIGHTS_DEFAULT = 129
 
 
 def hermite_basis(knots, psi):
@@ -186,6 +207,18 @@ def _get(table, key, default=None):
         return default
 
 
+def _parts(given, what, required, optional):
+    """``given``'s keys are ``required`` and any of ``optional``, or refused by
+    name."""
+    for key in required:
+        if key not in given:
+            raise ValueError(f"meq.manta: {what} states no {key!r}")
+    for key in given:
+        if key not in required and key not in optional:
+            raise ValueError(f"meq.manta: {what} has no entry {key!r}: its entries are "
+                             + ", ".join(tuple(required) + tuple(optional)))
+
+
 #: [MEQEquilibrium] Extension's keys, MEQ's [source.extension]'s, and each
 #: one's type.
 EXTENSION_KEYS = {"Type": str, "ZeroOrder": int, "LabelOrder": int, "Blend": float, "Width": float,
@@ -220,8 +253,13 @@ class MirrorCoupling:
 
     ``config``: the coupling's own table, MaNTA's ``[MEQEquilibrium]``:
 
-    * ``Config`` -- MEQ's TOML (a path, read relative to ``BaseDirectory``)
-      for a box mirror with a rotating source, its species named;
+    * ``Config`` -- MEQ's configuration for a box mirror with a rotating
+      source, its species named: either a path to MEQ's TOML, read relative
+      to ``BaseDirectory``, whose own relative paths are read relative to
+      it; or the configuration itself as a table, ``[MEQEquilibrium.Config]``
+      with MEQ's tables beneath it, so that one TOML drives MaNTA and MEQ
+      and nothing passes between them on disk; its relative paths are then
+      read relative to ``BaseDirectory``;
     * ``Ions`` -- the ion species' names, as MEQ's configuration names them;
       ``Electron`` the electrons';
     * ``Contents`` -- {ion: column}, ``IonEnergy`` and ``ElectronEnergy``,
@@ -234,18 +272,34 @@ class MirrorCoupling:
     * ``PolynomialDegree`` (MEQ's,
       3), ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it
       sets one, else required here);
+    * ``ContentMomentSelection`` -- whether the session chooses the content
+      moments' order per knot interval after its first Solve and after an
+      adapt (Session.select_content_moment_orders()); true by default, and
+      false keeps ``ContentMomentOrder`` everywhere;
+    * ``ContentChordTheta``, ``ContentChordUses`` -- hold the content step
+      across MEQ's Newton steps and from one Solve to the next
+      (Session.set_content_chord(), CONTENT-CHORD-PLAN.md): taken while the
+      last step contracted the residual by the theta given or better, for at
+      most ``ContentChordUses`` steps. On by default, at theta
+      CONTENT_CHORD_THETA_DEFAULT (0.1) and CONTENT_CHORD_USES_DEFAULT (4)
+      uses; ``ContentChordTheta = 0`` turns it off. The residual and the
+      stopping test stay exact, so the answer is the test's either way;
     * ``ContinuationMinimumStep`` -- the first Solve's continuation's
       smallest step (continue_to()), 2^-6 by default;
     * ``ContentMomentOrder`` -- MEQ's [discretisation] key of that name for
-      the session, the content moments' base rule order: MEQ's TOML's, else
-      6 (CONTENT_MOMENT_ORDER_DEFAULT), whatever the target;
+      the session, the content moments' rule order: MEQ's TOML's, else 6
+      (CONTENT_MOMENT_ORDER_DEFAULT), whatever the target. After the first
+      Solve, and after an adapt, the session lowers it to 3 on each knot
+      interval where that keeps the delivered profiles within a tenth of
+      the target, and nowhere where no choice does
+      (Session.select_content_moment_orders());
     * ``MirrorBandPsiNodes``, ``MirrorBandSigmaNodes`` -- MEQ's [output]
       keys of those names for the session, the band's counts: MEQ's TOML's,
       else 25 each (BAND_NODES_LOOSE) where MEQ's [accuracy] Target is 1e-3
       or looser, else derived by the band's delivered stop;
     * ``TraceSolverReproducible`` -- MEQ's [solver] key of that name for the
       session: PARDISO's reproducible mode at a fixed N, the same bits at
-      every thread count and from run to run, its backsolve on one core;
+      every thread count and from run to run, PARDISO at N threads;
       MEQ's TOML's, else off, by default;
     * ``Extension`` -- a table of MEQ's ``[source.extension]`` keys (``Type =
       "smooth"`` turns it on), set as that table of MEQ's TOML for the
@@ -255,6 +309,40 @@ class MirrorCoupling:
       (Snapshot.content_beyond_labels). MEQ's TOML's, else off, by default.
       Where it acts MEQ takes the fixed source rule in place of the box's
       exact cut rule, and refuses a ``CutRule = true`` its TOML writes.
+    * ``ReportTimings`` -- print one line per call MaNTA makes (Solve,
+      applyResponse, Adapt, WriteRestart) to stderr with its wall time and
+      MEQ's legs (``timings``, timing_line()); off by default. The record is
+      kept either way.
+    * ``TimingsFile`` -- append each call's record to this file as one JSON
+      line, as it is kept (``timings``; MEQ's legs as [wall, cpu]); none by
+      default. A path the run writes, so relative to the working directory.
+    * ``RestartFile`` -- the .nc the model wrote beside MaNTA's restart file
+      (WriteRestart(), ``<base>.restart.meq.nc``), read relative to
+      ``BaseDirectory``. The mirror-physics driver sets it on a restart, not
+      MaNTA: on a restart the
+      first Solve opens the session from it at MaNTA's state, on the mesh it
+      was solved on -- the adapted one, after an adapt -- which at the
+      file's own inputs is the exact restart in no Newton step, and with no
+      continuation (ADAPTIVE-SESSION-PLAN.md section 2.4). Absent, the first
+      Solve continues from the tables.
+
+    * ``GivenPlasma`` -- a plasma is given to the coupling (give()), and from
+      then on not found from MaNTA's contents; false by default. MaNTA's
+      state is then the first solve's start and delivered_misses()'s. MEQ's
+      tau is fixed for it, so a hot fast plasma's configuration sets a Tau
+      its elements take, or the answer is refused by the fold criterion. No
+      response (run MaNTA
+      without one, FieldCoupling = "consistent"), and refused beside MEQ's
+      ``[adaptivity]``.
+    * ``PotentialHeights`` -- the uniform heights a given potential is carried
+      to, POTENTIAL_HEIGHTS_DEFAULT.
+
+    Under MEQ's ``[adaptivity]`` the session adapts its mesh only when asked,
+    at a safe point (adapt(), MaNTA's ``Adapt``), and once before the first
+    Solve returns (continue_to()); ``adapts`` records each, and reset()
+    returns to the opening mesh. ``Adapt`` hands back the very answer it was
+    given where nothing moved; MaNTA's C++ Adapt returns a unique_ptr, null
+    for unchanged, and MaNTA's trampoline maps the one to the other.
 
     MaNTA's scheme and degree are MaNTA's own keys, read from its
     [configuration] (coupling_from()) and handed here: ``superconvergent``
@@ -279,12 +367,23 @@ class MirrorCoupling:
                 raise ValueError(f"meq.manta: [MEQEquilibrium] {key} is MaNTA's own key, read from its "
                                  "[configuration]: delete it from [MEQEquilibrium]")
         get = lambda key, default=None: _get(config, key, default)  # noqa: E731
-        self.config = {"Config": get("Config")}
+        given = get("Config")
         base = get("BaseDirectory", ".")
-        path = os.path.join(base, self.config["Config"])
-        with open(path, "rb") as f:
-            self.meq_config = tomllib.load(f)
-        self.base_dir = os.path.dirname(os.path.abspath(path))
+        if isinstance(given, dict):
+            # MEQ's configuration inline, as MaNTA hands a table: a copy, so
+            # that what follows edits this coupling's and not the caller's.
+            self.config = {"Config": "[MEQEquilibrium] Config"}
+            self.meq_config = copy.deepcopy(given)
+            self.base_dir = os.path.abspath(base)
+        elif isinstance(given, (str, os.PathLike)):
+            self.config = {"Config": str(given)}
+            path = os.path.join(base, self.config["Config"])
+            with open(path, "rb") as f:
+                self.meq_config = tomllib.load(f)
+            self.base_dir = os.path.dirname(os.path.abspath(path))
+        else:
+            raise ValueError("meq.manta: [MEQEquilibrium] Config is MEQ's configuration, a path to its TOML "
+                             f"or the table itself, not {type(given).__name__}")
         output = self.meq_config.setdefault("output", {})
         if get("MirrorBandEdge", output.get("MirrorBandEdge")) is not None:
             raise ValueError("meq.manta: MirrorBandEdge is not a key: the band is the whole plasma, x = psi_n "
@@ -330,7 +429,30 @@ class MirrorCoupling:
         self.content_scale = float(get("ContentScale", 1.0))
         self.energy_scale = float(get("EnergyScale", 1.0))
         self.momentum_scale = float(get("MomentumScale", 1.0))
+        restart = get("RestartFile")
+        self.restart_file = None if restart is None else os.path.join(base, str(restart))
+        self.adaptive = bool(self.meq_config.get("adaptivity", {}).get("Enabled", False))
+        self.takes_plasma = bool(get("GivenPlasma", False))
+        self.heights = int(get("PotentialHeights", POTENTIAL_HEIGHTS_DEFAULT))
+        if self.takes_plasma and self.adaptive:
+            raise ValueError("meq.manta: MEQ's [adaptivity] has no estimate of a given plasma's answer: take it out "
+                             "of its configuration, or GivenPlasma out of [MEQEquilibrium]")
+        self.plasma = None
+        self.plasma_answer = None
+        self.continued = 0.0
+        self.adapts = []
+        self.report_timings = bool(get("ReportTimings", False))
+        timings_file = get("TimingsFile")
+        self.timings_file = None if timings_file is None else str(timings_file)
+        self.timings = []
+        self.stage_timings = []
         self.minimum_step = float(get("ContinuationMinimumStep", CONTINUATION_MINIMUM_STEP_DEFAULT))
+        theta = float(get("ContentChordTheta", CONTENT_CHORD_THETA_DEFAULT))
+        self.content_chord = (theta, int(get("ContentChordUses", CONTENT_CHORD_USES_DEFAULT)) if theta > 0.0 else 0)
+        selection = get("ContentMomentSelection", True)
+        if not isinstance(selection, bool):
+            raise ValueError("meq.manta: ContentMomentSelection is true or false")
+        self.content_moment_selection = selection
         if not 0.0 < self.minimum_step <= 1.0:
             raise ValueError(f"meq.manta: [MEQEquilibrium] ContinuationMinimumStep = {self.minimum_step}, and the "
                              "continuation's smallest step is in ( 0, 1 ]")
@@ -487,14 +609,18 @@ class MirrorCoupling:
         return degree
 
     def reset(self):
-        """Forget the run: the session, its frozen lines and the star nodes
-        placed at them. MaNTA's resetForRun(), so that a solver reused for a
-        second run starts from the cold state a fresh one does and repeats
-        its first run to the bit."""
+        """Forget the run: the session, its frozen lines, the star nodes
+        placed at them and the adapts recorded. MaNTA's resetForRun(), so
+        that a solver reused for a second run starts from the cold state a
+        fresh one does, on the opening mesh, and repeats its first run to the
+        bit, adapts included. A plasma given stays given: it is an input."""
         self.session = None
         self.lines_x = None
         self.output_x = None
         self.star = numpy.empty(0)
+        self.adapts = []
+        self.timings = []
+        self.plasma_answer = None
 
     def lines_for(self, points):
         """The lines frozen at the first solve: the faces, the basis nodes it
@@ -517,10 +643,12 @@ class MirrorCoupling:
         near = numpy.abs(grid[:, None] - numpy.asarray(lines)[None, :]).min(axis=1)
         return grid[near > LINE_TOLERANCE]
 
-    def open(self, points):
+    def open(self, points, restart_from="", species=None, momentum=None):
         """The session, at the first solve: its lines (lines_for()) and the
         output points that are none of them (output_points_for()) frozen for
-        the run, the latter for their values only."""
+        the run, the latter for their values only; from ``restart_from``, a
+        .nc write_restart() wrote, at the inputs ``species`` and ``momentum``
+        (Session's restart_from, species and angular_momentum)."""
         lines = self.lines_for(points)
         self.lines_x = lines
         self.output_x = self.output_points_for(lines)
@@ -543,20 +671,235 @@ class MirrorCoupling:
                                                                   scale * rows[:, 2], abscissa="Psi")
         self.session = Session.from_dict(config, base_dir=self.base_dir, name=self.config["Config"],
                                          mesh_ready=self.mesh_ready, profiles=profiles, mirror_lines=list(psi),
-                                         output_lines=list(self.psi_n(self.output_x)))
+                                         output_lines=list(self.psi_n(self.output_x)),
+                                         restart_from=restart_from, species=species, angular_momentum=momentum)
+        self.session.set_content_chord(*self.content_chord)
 
     def solve(self, states, points, weights, warm=None):
         """MEQ's equilibrium at MaNTA's state: an Answer, warm from ``warm``;
         the first, by continuation from the session's opening state
-        (continue_to())."""
+        (continue_to()), or on a restart opened from ``RestartFile`` at
+        MaNTA's state."""
+        if self.plasma is not None:
+            return self._solve_plasma(states, points, weights, warm)
+        return self._solve_contents(states, points, weights, warm)
+
+    def _solve_contents(self, states, points, weights, warm):
+        """solve() of the plasma that holds MaNTA's contents."""
+        record = {"call": "solve", "kind": "resolve"}
+        started = time.perf_counter()
         species, momentum = self.inputs(states, points, weights)
+        record["inputs"] = time.perf_counter() - started
+        mark = time.perf_counter()
+        try:
+            if self.session is None and self.restart_file is not None:
+                record["kind"] = "restart"
+                self.open(points, self.restart_file, species, momentum)
+            elif self.session is None:
+                record["kind"] = "first"
+                self.open(points)
+                record["open"] = time.perf_counter() - mark
+                self.continue_to(states, points, weights)
+                record["stages"] = self.stage_timings
+            else:
+                self.session.resolve(species=species, angular_momentum=momentum,
+                                     warm=None if warm is None else warm.snapshot)
+        except Exception:
+            # A failed solve costs MaNTA a cut step: kept, with no MEQ legs,
+            # since the session holds the state it held before.
+            record["kind"] += " failed"
+            record["resolve"] = time.perf_counter() - mark
+            record["total"] = time.perf_counter() - started
+            record["stages"] = getattr(self, "stage_timings", None) if record["kind"].startswith("first") else None
+            self._report(record)
+            raise
+        record["resolve"] = time.perf_counter() - mark
+        mark = time.perf_counter()
+        snapshot = self.session.snapshot()
+        record["snapshot"] = time.perf_counter() - mark
+        mark = time.perf_counter()
+        answer = Answer(self, snapshot, species, momentum)
+        record["answer"] = time.perf_counter() - mark
+        record["total"] = time.perf_counter() - started
+        self._record(record)
+        self._select_moment_orders()
+        return answer
+
+    # ---- a plasma given ---------------------------------------------------
+    def give(self, plasma):
+        """The plasma every Solve from here is the equilibrium of, until
+        another is given: a kinetic code's, on the surfaces at MaNTA's basis
+        nodes, in SI. A dict of
+
+        * ``potential`` -- {"Z", "dZ_dx", "value", "slope"}, each (surfaces,
+          line nodes): phi in V along the lines it was computed on, zero at the
+          midplane, with its x-derivative at the lines' own fixed node, and
+          the nodes' Z with theirs, the ``Z_j`` and ``dZ_j_dx`` slots they
+          were served as. A line may end short of the box, where phi goes on
+          by its value and slope: ``continued`` is how far, m;
+        * ``rotation``, ``midplane_radius`` -- omega, and R_0, where the energy
+          is measured from: ``meq.BandTable`` s on the basis nodes, values and
+          x-derivatives;
+        * ``species`` -- every species' distribution by name, as
+          Session.resolve() takes a held plasma's: ``maxwellians``, a
+          ``numerical`` f_s with its slopes at fixed ( E, mu ), or both;
+        * ``field_nodes``, ``potential_nodes``, ``margin`` -- the pressure
+          table's, optional.
+
+        Nothing is solved here. An entry unknown, missing or off MaNTA's nodes
+        is refused by name, and what was given before stands."""
+        if not self.takes_plasma:
+            raise ValueError("meq.manta: this coupling finds its plasma from MaNTA's contents; [MEQEquilibrium] "
+                             "GivenPlasma = true makes one that is given it")
+        optional = ("field_nodes", "potential_nodes", "margin")
+        _parts(plasma, "a given plasma", ("potential", "rotation", "midplane_radius", "species"), optional)
+        potential = plasma["potential"]
+        _parts(potential, "a given plasma's potential", ("Z", "dZ_dx", "value", "slope"), ())
+        cells = self.faces.size - 1
+        nodes = numpy.asarray(plasma["rotation"].x, dtype=float)
+        if nodes.size % cells != 0 or nodes.size // cells < 2:
+            raise ValueError(f"meq.manta: a given plasma's rotation is on {nodes.size} points over {cells} cells, not "
+                             "the k + 1 basis nodes of each")
+        degree = nodes.size // cells - 1
+        basis = numpy.asarray(transport_nodes(list(self.knots), degree))
+        for name in ("rotation", "midplane_radius"):
+            at = numpy.asarray(plasma[name].x, dtype=float)
+            if at.shape != basis.shape or numpy.max(numpy.abs(at - basis)) > LINE_TOLERANCE:
+                raise ValueError(f"meq.manta: a given plasma's {name} is not on MaNTA's basis nodes")
+        edge = float(self.meq_config["source"]["AxialEdge"])
+        z = numpy.asarray(potential["Z"], dtype=float)
+        if z.ndim != 2 or z.shape[0] != basis.size:
+            raise ValueError(f"meq.manta: a given plasma's potential is shaped {z.shape}, and MaNTA has "
+                             f"{basis.size} surfaces")
+        value, slope = potential_on_heights(z, numpy.asarray(potential["dZ_dx"], dtype=float),
+                                            numpy.asarray(potential["value"], dtype=float),
+                                            numpy.asarray(potential["slope"], dtype=float), -edge, edge, self.heights)
+        held = {"faces": list(self.knots), "degree": degree, "heights": (-edge, edge),
+                "potential": BandTable(list(basis), value, slope)}
+        for name in ("rotation", "midplane_radius"):
+            held[name] = BandTable(list(basis), plasma[name].value, plasma[name].derivative)
+        held.update({name: plasma[name] for name in optional if name in plasma})
+        self.continued = float(max(0.0, edge - numpy.min(z[:, -1]), edge + numpy.max(z[:, 0])))
+        self.plasma = (plasma["species"], held)
+        self.plasma_answer = None
+
+    def _solve_plasma(self, states, points, weights, warm):
+        """solve() of the plasma given: MaNTA's state is no part of it, so the
+        answer already found is handed back until another plasma is given. A
+        run's first is warm from the content-driven answer at ``states``: a
+        plasma given can have more than one equilibrium, and the one it was
+        computed in is that answer's neighbour and not the configuration's
+        tables' (MEASUREMENTS.md M-798)."""
+        started = time.perf_counter()
+        species, held = self.plasma
+        if self.plasma_answer is not None:
+            self._report({"call": "solve", "kind": "unchanged", "total": time.perf_counter() - started})
+            return self.plasma_answer
+        if self.transport_degree(points) != held["degree"]:
+            raise ValueError(f"meq.manta: the plasma given is on nodes of degree {held['degree']}, and MaNTA's are of "
+                             f"degree {self.transport_degree(points)}")
         if self.session is None:
-            self.open(points)
-            self.continue_to(states, points, weights)
-        else:
-            self.session.resolve(species=species, angular_momentum=momentum,
-                                 warm=None if warm is None else warm.snapshot)
-        return Answer(self, self.session.snapshot(), species, momentum)
+            self._solve_contents(states, points, weights, None)
+            started = time.perf_counter()
+        record = {"call": "solve", "kind": "given"}
+        mark = time.perf_counter()
+        try:
+            self.session.resolve(species=species, held=held, warm=None if warm is None else warm.snapshot)
+        except Exception:
+            record["kind"] += " failed"
+            record["resolve"] = time.perf_counter() - mark
+            record["total"] = time.perf_counter() - started
+            self._report(record)
+            raise
+        record["resolve"] = time.perf_counter() - mark
+        mark = time.perf_counter()
+        snapshot = self.session.snapshot()
+        record["snapshot"] = time.perf_counter() - mark
+        self.plasma_answer = Answer(self, snapshot, species, None, held)
+        record["total"] = time.perf_counter() - started
+        self._record(record)
+        return self.plasma_answer
+
+    def delivered_misses(self, answer, states, points):
+        """How far what a given plasma's ``answer`` delivers at MaNTA's
+        ``points`` is from its ``states``: by ion, the electrons (against the
+        ions' charge) and "angular_momentum", each the largest miss over the
+        largest asked for. What the outer loop closes. A content-driven
+        answer's rows hold them in the mean, and its momentum is left out."""
+        variables = numpy.asarray(states["Variable"], dtype=float)
+        asked = self.contents_at(variables)
+        asked[self.electron] = sum(self.charges[name] * asked[name] for name in self.ions)
+        asked["angular_momentum"] = self.momentum_scale * variables[:, self.momentum]
+        lines = answer.snapshot.content_lines
+        contents = lines["content"] if "content" in lines else _contents_on(
+            answer.snapshot.lines(), lines, answer.snapshot.psi_boundary - answer.snapshot.psi_inner)
+        index = self.line_index(points)
+        out = {}
+        for name, wanted in asked.items():
+            if name == "angular_momentum" and name not in lines:
+                continue
+            found = lines[name] if name == "angular_momentum" else contents[name]
+            out[name] = float(numpy.max(numpy.abs(numpy.asarray(found)[index] - wanted)) / numpy.max(numpy.abs(wanted)))
+        return out
+
+    def _select_moment_orders(self):
+        """The content moments' order per knot interval, chosen at the answer
+        just held where the session holds no selection on its mesh (after the
+        first Solve, and after an adapt): MEQ's
+        Session.select_content_moment_orders(), which every later solve
+        reads. Recorded as its own call."""
+        if not self.content_moment_selection or self.session is None \
+                or self.session.timings().get("content_moment_selection") is not None:
+            return
+        started = time.perf_counter()
+        made = self.session.select_content_moment_orders()
+        record = {"call": "select", "kind": "moment orders" if made else "none",
+                  "total": time.perf_counter() - started}
+        self._report(record)
+
+    # ---- the timing instruments ------------------------------------------
+    def _record(self, record):
+        """Keep one call's timing record in ``timings``, with MEQ's legs for
+        the state the session holds after it (Session.timings()), and print
+        it under ``ReportTimings``."""
+        if self.session is not None:
+            try:
+                record["meq"] = self.session.timings()
+            except Exception:  # no solved state: a refused first solve
+                record["meq"] = None
+        self._report(record)
+
+    def _report(self, record):
+        """Keep the record, print it under ``ReportTimings`` and append it to
+        ``TimingsFile``."""
+        self.timings.append(record)
+        if self.report_timings:
+            print(timing_line(record), file=sys.stderr, flush=True)
+        if self.timings_file is not None:
+            with open(self.timings_file, "a") as out:
+                out.write(json.dumps(record, default=float) + "\n")
+
+    def timing_summary(self):
+        """The record added up by call and kind: {(call, kind): {"count",
+        "total", and each Python leg's and MEQ leg's wall seconds summed}}.
+        MEQ's legs are the held state's after each call, so a response or a
+        write_restart, which solve nothing, repeat the last solve's: only
+        the solves' MEQ legs are summed."""
+        out = {}
+        for record in self.timings:
+            key = (record["call"], record.get("kind", ""))
+            entry = out.setdefault(key, {"count": 0})
+            entry["count"] += 1
+            for name, value in record.items():
+                if isinstance(value, float):
+                    entry[name] = entry.get(name, 0.0) + value
+            if record["call"] == "solve" and record.get("meq"):
+                for name, value in record["meq"].items():
+                    if isinstance(value, tuple):
+                        entry["meq." + name] = entry.get("meq." + name, 0.0) + value[0]
+                    else:
+                        entry["meq." + name] = entry.get("meq." + name, 0) + value
+        return out
 
     def opening_variables(self, snapshot, points, states):
         """The state ``snapshot`` holds in MaNTA's variables at ``points``:
@@ -599,11 +942,14 @@ class MirrorCoupling:
         state far from them can overflow the Boltzmann exponents near a
         label, where the line search crawls (MEASUREMENTS.md M-604).
         ``stages`` records each stage reached, ( lambda, Newton steps ), and
-        each refused, ( lambda, why )."""
+        each refused, ( lambda, why ). Under MEQ's [adaptivity] the session
+        then adapts at MaNTA's state (adapt()), before the first answer is
+        returned, and ``stages`` ends ( "adapt", its outcome )."""
         held = self.session.snapshot()
         opening, start = held, None
         target = numpy.asarray(states["Variable"], dtype=float)
         self.stages = []
+        self.stage_timings = []
         # The crawls a stage may take: none. Its resolve stops at one more.
         accepted = 0
         reached, step = 0.0, 1.0
@@ -614,14 +960,23 @@ class MirrorCoupling:
             moved = states if to == 1.0 else {"Variable": (1.0 - to) * start + to * target}
             species, momentum = self.inputs(moved, points, weights)
             why = None
+            stage = {"lambda": to}
+            mark = time.perf_counter()
             try:
                 self.session.resolve(species=species, angular_momentum=momentum, warm=held,
                                      stall_limit=accepted + 1)
+                stage["resolve"] = time.perf_counter() - mark
+                mark = time.perf_counter()
                 got = self.session.snapshot()
+                stage["snapshot"] = time.perf_counter() - mark
+                stage["meq"] = self.session.timings()
                 if got.longest_crawl > accepted:
                     why = f"crawled ({got.longest_crawl} steps damped below 1/64)"
             except SolveError as failure:
+                stage["resolve"] = time.perf_counter() - mark
                 why = f"refused or stopped at a crawl ({str(failure).splitlines()[0]})"
+            stage["outcome"] = "reached" if why is None else "refused"
+            self.stage_timings.append(stage)
             if why is None:
                 held, reached = got, to
                 self.stages.append((to, got.newton_iterations))
@@ -636,6 +991,86 @@ class MirrorCoupling:
                                  f"MaNTA's inputs stopped at lambda = {reached}: the stage to lambda = {to} {why}, and "
                                  f"a smaller step is below [MEQEquilibrium] ContinuationMinimumStep = "
                                  f"{self.minimum_step}")
+        # AND THE MESH TO THE TARGET AT MaNTA'S STATE before the first answer
+        # is returned: the opening mesh is the configuration's, sized for its
+        # tables, and the first Solve is a safe point.
+        if self.adaptive:
+            self.stages.append(("adapt", self._adapt(None)["outcome"]))
+
+    # ---- the mesh --------------------------------------------------------
+    def _adapt(self, t):
+        """Session.adapt() at the held state, recorded in ``adapts``."""
+        report = self.session.adapt()
+        self.adapts.append({"time": t, "outcome": report["outcome"], "generation": report["generation"],
+                            "estimate_before": report["estimate_before"],
+                            "estimate_after": report["estimate_after"], "reason": report["reason"]})
+        return report
+
+    def adapt(self, answer, t=None):
+        """MaNTA's ``Adapt``, at a safe point (ADAPTIVE-SESSION-PLAN.md
+        section 2.1): the session's estimate of ``answer``'s state against
+        MEQ's target, and above it the same equilibrium on a new mesh. Holds
+        ``answer`` first where the session has solved elsewhere since. The
+        answer returned is ``answer`` itself where nothing moved -- at or
+        below the target, or an adapt that failed, which leaves the session
+        as it was -- and otherwise a new Answer at the same inputs, in the
+        next mesh generation: every answer, Jacobian or response of an older
+        generation is then stale, and a response at one is refused by name.
+        ``adapts`` records each call, with ``t``."""
+        if not self.adaptive:
+            raise ValueError("meq.manta: the session adapts only under MEQ's [adaptivity]; its configuration "
+                             "has none")
+        session = self.session
+        started = time.perf_counter()
+        record = {"call": "adapt"}
+        if session.snapshot().sequence != answer.snapshot.sequence:
+            session.hold(answer.snapshot, species=answer.species, angular_momentum=answer.momentum)
+            record["hold"] = time.perf_counter() - started
+        mark = time.perf_counter()
+        report = self._adapt(t)
+        record["adapt"] = time.perf_counter() - mark
+        record["kind"] = report["outcome"]
+        if report["outcome"] != "adapted":
+            record["total"] = time.perf_counter() - started
+            self._record(record)
+            return answer
+        adapted = Answer(self, session.snapshot(), answer.species, answer.momentum)
+        record["total"] = time.perf_counter() - started
+        self._record(record)
+        return adapted
+
+    def write_restart(self, answer, path):
+        """MEQ's .nc for ``answer``'s state, at ``path`` (``.nc`` added where
+        it is missing): what MaNTA's WriteRestart writes beside each restart
+        file, as ``<base>.restart.meq.nc``. ``answer`` need not be the last
+        one solved -- at an output time it is MaNTA's outputEquilibriumCache's,
+        and the last Solve may have been at a residual point -- so the session
+        holds it first where it has solved elsewhere since (Session.hold():
+        no Newton step), and is left holding it, as a response leaves it.
+        An answer of an older mesh generation is refused by name
+        (meq.ConfigError): its state is numbered by a mesh the session no
+        longer holds. The file holds the state, its band and the adapted
+        mesh it was solved on."""
+        session = self.session
+        held = session.snapshot()
+        if answer.snapshot.generation != held.generation:
+            raise ConfigError(f"meq.manta: write_restart() was handed an answer of mesh generation "
+                                  f"{answer.snapshot.generation}, and the session is on generation "
+                                  f"{held.generation}: its state is numbered by a mesh the session no longer "
+                                  f"holds, so it cannot be written; write the answer the adapt returned")
+        started = time.perf_counter()
+        record = {"call": "write_restart"}
+        if held.sequence != answer.snapshot.sequence:
+            session.hold(answer.snapshot, species=answer.species, angular_momentum=answer.momentum,
+                         held=answer.held)
+            record["hold"] = time.perf_counter() - started
+        stem = path[:-3] if path.endswith(".nc") else path
+        mark = time.perf_counter()
+        session.write_restart(stem)
+        record["write"] = time.perf_counter() - mark
+        record["total"] = time.perf_counter() - started
+        self._record(record)
+        return stem + ".nc"
 
     # ---- the geometry ----------------------------------------------------
     def slot_names(self):
@@ -648,6 +1083,8 @@ class MirrorCoupling:
             names += [f"n_j_{s}_{j}" for j in range(self.nodes)]
         for s in self.species_names():
             names += [f"dn_j_dx_{s}_{j}" for j in range(self.nodes)]
+        if self.takes_plasma:
+            names += [f"content_{s}" for s in self.species_names()] + [GIVEN_LINE_SLOT]
         return names
 
     def species_names(self):
@@ -702,19 +1139,24 @@ class MirrorCoupling:
             rows += list(numpy.asarray(per_line["n_j"][s]).T)
         for s in self.species_names():
             rows += list(numpy.asarray(per_line["dn_j_dx"][s]).T)
+        if self.takes_plasma:
+            rows += [per_line["content"][s] for s in self.species_names()] + [per_line[GIVEN_LINE_SLOT]]
         return numpy.vstack([numpy.asarray(r, dtype=float) for r in rows])
 
 
 class Answer:
     """One equilibrium: the snapshot, its slots at the session's lines, and
     the inputs it answers (what a response holds the snapshot at, where the
-    session has solved elsewhere since, section 4.3)."""
+    session has solved elsewhere since, section 4.3): MaNTA's contents as
+    ``species`` and ``momentum``, or a plasma given, ``species`` and
+    ``held``."""
 
-    def __init__(self, coupling, snapshot, species, momentum):
+    def __init__(self, coupling, snapshot, species, momentum, held=None):
         self.coupling = coupling
         self.snapshot = snapshot
         self.species = species
         self.momentum = momentum
+        self.held = held
         self.slots = coupling.table(_per_line(coupling, snapshot, snapshot.lines(), snapshot.content_lines))
         self.columns = self.slots
         if coupling.output_x.size:
@@ -728,11 +1170,80 @@ class Answer:
         return self.columns[:, self.coupling.column_index(points)]
 
 
+class LineMixer:
+    """The outer loop's lines, by Anderson's method: next() takes the answer
+    computed at the lines it last handed out and hands out the next to compute
+    a plasma on, the slots and nothing else (``geometry()``, as an Answer's).
+
+    Handing each answer straight back is the fixed-point iteration, and at
+    M = 6 on GF1 it moves away from its fixed point by 2.7 a pass, with one
+    sign, so that no under-relaxation turns it (MEASUREMENTS.md M-799): a line
+    that moves out carries its density by exp( m omega^2 R^2/2T ), which the
+    plasma as given does not take back until the next pass. ``depth`` past
+    passes are what it is extrapolated from."""
+
+    def __init__(self, coupling, points, depth=3):
+        self.points = numpy.asarray(points, dtype=float)
+        self.depth = depth
+        # What a plasma is computed from: the lines.
+        self.watched = [i for i, name in enumerate(coupling.slot_names()) if name.startswith(("R_j_", "B_j_"))]
+        self.lines = None
+        self.history = []
+
+    def geometry(self, points):
+        """The lines to compute the next plasma on, at the ``points`` this was
+        made at."""
+        if self.lines is None:
+            raise ValueError("meq.manta: a LineMixer has no lines before its first next()")
+        if not numpy.array_equal(numpy.asarray(points, dtype=float), self.points):
+            raise ValueError("meq.manta: a LineMixer's lines are at the points it was made at")
+        return self.lines
+
+    def next(self, answer):
+        """The lines after ``answer``: the first's own, and then the mixture
+        of the last ``depth`` + 1 passes whose misses cancel best."""
+        found = answer.geometry(self.points)
+        if self.lines is None:
+            self.lines = found
+            return self
+        miss = found - self.lines
+        self.history = (self.history + [(self.lines, miss)])[-(self.depth + 1):]
+        self.lines = found
+        if len(self.history) > 1:
+            scale = numpy.max(numpy.abs(found), axis=1)[self.watched]
+            scale = numpy.where(scale > 0.0, scale, 1.0)[:, None]
+            steps = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(self.history, self.history[1:])]
+            columns = numpy.stack([(m[self.watched] / scale).ravel() for _, m in steps], axis=1)
+            weights = numpy.linalg.lstsq(columns, (miss[self.watched] / scale).ravel(), rcond=1.0e-8)[0]
+            self.lines = found - sum(w * (x + m) for w, (x, m) in zip(weights, steps))
+        return self
+
+
+def _contents_on(lines, content, dpsi_dx):
+    """Each species' content per unit x on every line, 2 pi | dpsi/dx | the
+    integral of n dl/B, by Clenshaw and Curtis's rule on each half's nodes: a
+    content-driven answer's, whose rows hold it in the mean over a line's
+    neighbours and which says it on no line."""
+    middle = (lines["B"].shape[1] - 1) // 2
+    orders = numpy.arange(middle + 1)
+    integrals = numpy.array([0.0 if k % 2 else 2.0 / (1.0 - k * k) for k in orders])
+    rule = numpy.linalg.solve(numpy.cos(numpy.outer(orders, math.pi * orders / middle)), integrals)
+    length = numpy.zeros(lines["B"].shape)
+    length[:, :middle + 1] += 0.5 * numpy.asarray(lines["L_parallel_lower"])[:, None] * rule
+    length[:, middle:] += 0.5 * numpy.asarray(lines["L_parallel_upper"])[:, None] * rule
+    return {name: 2.0 * math.pi * abs(dpsi_dx) * (length * n / lines["B"]).sum(axis=1)
+            for name, n in content["n_j"].items()}
+
+
 def _per_line(coupling, snapshot, lines, content):
     """The slots by name from the snapshot's lines and route A's outputs on
     them (Snapshot.lines() and its content lines)."""
     dpsi_dx = snapshot.psi_boundary - snapshot.psi_inner
-    return {"psi": lines["psi"], "dpsi_dx": numpy.full(lines["psi"].shape, dpsi_dx),
+    given = {}
+    if coupling.takes_plasma:
+        given = {name: content[name] for name in ("content", GIVEN_LINE_SLOT)} if "content" in content \
+            else {"content": _contents_on(lines, content, dpsi_dx), GIVEN_LINE_SLOT: numpy.zeros(lines["psi"].shape)}
+    return {**given, "psi": lines["psi"], "dpsi_dx": numpy.full(lines["psi"].shape, dpsi_dx),
             "Vprime": lines["V_prime"], "R_mid": lines["R_mid"], "B_mid": lines["B_midplane"],
             "dR_mid_dx": lines["dR_mid_dpsi"] * dpsi_dx,
             "R_midplane": lines["R_crossing"], "dR_midplane_dx": lines["dR_crossing_dpsi"] * dpsi_dx,
@@ -743,7 +1254,7 @@ def _per_line(coupling, snapshot, lines, content):
             "R_throat_lower": lines["R"][:, 0], "R_throat_upper": lines["R"][:, -1],
             "B_throat_lower": lines["B"][:, 0], "B_throat_upper": lines["B"][:, -1],
             "L_par_lower": lines["L_parallel_lower"], "L_par_upper": lines["L_parallel_upper"],
-            "R_j": lines["R"], "B_j": lines["B"],
+            "R_j": lines["R"], "B_j": lines["B"], "Z_j": lines["Z"], "dZ_j_dx": lines["dZ_dpsi"] * dpsi_dx,
             "omega": content["omega"], "domega_dx": content["domega_dx"], "phi_j": content["phi_j"],
             "dphi_j_dx": content["dphi_j_dx"], "n_hat": content["n_hat"], "dn_hat_dx": content["dn_hat_dx"],
             "n_j": content["n_j"], "dn_j_dx": content["dn_j_dx"]}
@@ -759,13 +1270,130 @@ def response(coupling, answer, states, dp, points, weights, geometry_points):
     ``answer``'s snapshot again first (Session.hold(): no Newton step, the
     state to the bit), since its response is the held state's (section 4.3).
     So the response at ``answer`` is the same bits whatever was solved
-    between."""
+    between. A given plasma has none (ANISOTROPY-PLAN.md AN-7), and is refused."""
+    if coupling.takes_plasma:
+        raise NotImplementedError("meq.manta: a given plasma has no response yet (ANISOTROPY-PLAN.md AN-7): run MaNTA "
+                                  "without one, [configuration] FieldCoupling = \"consistent\"")
     session = coupling.session
+    started = time.perf_counter()
+    record = {"call": "response"}
     if session.snapshot().sequence != answer.snapshot.sequence:
         session.hold(answer.snapshot, species=answer.species, angular_momentum=answer.momentum)
+        record["hold"] = time.perf_counter() - started
+    mark = time.perf_counter()
     direction = coupling.direction(states, dp, points, weights)
+    record["direction"] = time.perf_counter() - mark
+    mark = time.perf_counter()
     table = coupling.table(session.apply_response(direction))
+    record["apply"] = time.perf_counter() - mark
+    record["total"] = time.perf_counter() - started
+    coupling._record(record)
     return table[:, coupling.line_index(geometry_points)]
+
+
+#: The content step held across Newton steps by default (CONTENT-CHORD-PLAN.md
+#: CC-3): taken while the last step contracted by this or better, at most
+#: CONTENT_CHORD_USES_DEFAULT times. GF1 cold at ContentMomentOrder 3 and
+#: Target 1e-3: wall -18%, the profiles within 5.3e-7 of their scale.
+CONTENT_CHORD_THETA_DEFAULT = 0.1
+CONTENT_CHORD_USES_DEFAULT = 4
+
+
+#: MEQ's legs timing_line() prints, in order: the resolve's solve and its
+#: Newton, then the snapshot and the band inside it.
+TIMING_LINE_LEGS = ("solve", "newton_total", "snapshot", "band_solve", "band_read", "post")
+
+#: The Newton's own legs, disjoint, which together with newton_other close
+#: newton_total (GradShafranovSolver::StepProfile): the residual and the
+#: Jacobian, the trace factorisation and its solves, the element loops
+#: around those solves, locating what the borders constrain, building the
+#: border's rows and columns and eliminating them, and the re-assembly the
+#: exterior datum forces, the plasma fill, and Route A's content rows: the
+#: steps' preparation, the moments' refreshes and their elimination.
+NEWTON_LEGS = ("residual", "gradient", "trace_factor", "trace_solve", "npc_traversal",
+               "constraint", "border_assembly", "border_solve", "prepare", "component",
+               "content_step", "content_refresh", "content_elimination")
+
+
+#: content_step's parts, inside it (so not among NEWTON_LEGS) and tiling it
+#: but for its set-up: the columns C, their face terms under a following
+#: tau, the moments' rows, the moments' point sums, and the rows through the
+#: moments with their LU.
+CONTENT_STEP_PARTS = ("content_columns", "content_face_columns", "content_moment_rows",
+                      "content_point_sums", "content_rows_lu")
+
+
+def newton_other(meq):
+    """newton_total less NEWTON_LEGS: the Newton's time no leg names, as
+    (wall, cpu). Each leg is clocked on its own, so a small negative wall is
+    clock skew and is reported as it is."""
+    wall, cpu = meq["newton_total"]
+    for name in NEWTON_LEGS:
+        wall -= meq[name][0]
+        cpu -= meq[name][1]
+    return wall, cpu
+
+
+def timing_line(record):
+    """One call's record (MirrorCoupling.timings) as one line: the call, its
+    wall time and Python legs, then MEQ's Newton steps and legs as wall
+    seconds with busy cores, cpu/wall, in brackets."""
+    words = [f"meq.manta {record['call']}"]
+    if record.get("kind"):
+        words.append(f"({record['kind']})")
+    words.append(f"{record.get('total', 0.0):.2f} s:")
+    words += [f"{name} {value:.2f}" for name, value in record.items()
+              if isinstance(value, float) and name != "total"]
+    if record.get("stages"):
+        words.append(f"stages {len(record['stages'])}")
+    meq = record.get("meq")
+    if meq and record["call"] == "solve":
+        words.append(f"| MEQ: {meq['newton_iterations']} Newton,")
+        legs = [(name, meq[name]) for name in TIMING_LINE_LEGS]
+        legs.append(("|", None))
+        legs += [(name, meq[name]) for name in NEWTON_LEGS]
+        legs.append(("newton_other", newton_other(meq)))
+        if meq.get("content_steps_prepared"):
+            legs.append(("| content_step's", None))
+            legs += [(name, meq[name]) for name in CONTENT_STEP_PARTS]
+            rows, moving = meq["content_moment_rows"], meq["content_motion_build"]
+            legs.append(("|", "points"))
+            legs += [("content_point_build", meq["content_point_build"]),
+                     ("content_motion_build", moving),
+                     ("content_row_scatter", (rows[0] - moving[0], rows[1] - moving[1]))]
+            legs.append(("|", "gradient"))
+        for name, clock in legs:
+            if clock is None:
+                words.append(f"{name} Newton's:" if name == "|" else
+                             f"{name} ({meq['content_steps_prepared']} prepared, "
+                             f"{meq['content_refreshes']} refreshes):")
+                continue
+            if clock == "gradient":
+                spent = meq["content_conductor_gradient_thread_seconds"]
+                cpu = meq["content_motion_build"][1]
+                words.append(f"| coil gradient {spent:.2f} thread-s over "
+                             f"{meq['content_conductor_gradient_calls']} calls, "
+                             f"{spent / cpu if cpu > 0.0 else 0.0:.1%} of the motion build's cpu")
+                continue
+            if clock == "points":
+                words.append(f"| points ({meq['content_point_builds']} without the motion, "
+                             f"{meq['content_point_build_points']} points, "
+                             f"{meq['content_point_serves']} held; "
+                             f"{meq['content_motion_builds']} with, "
+                             f"{meq['content_motion_build_points']} points; order "
+                             f"{meq['content_moment_order']}, up to {meq['content_moment_raised_order']} "
+                             f"for {meq['content_motion_build_raised_points']} of the latter):")
+                selection = meq.get("content_moment_selection")
+                if selection is not None:
+                    raised = [j for j, order in enumerate(selection["orders"]) if order > selection["floor"]]
+                    words.append(f"| moment orders {selection['floor']} to {selection['top']}, intervals "
+                                 f"{raised} raised of {len(selection['orders'])}: estimate "
+                                 f"{selection['estimate_at_floor']:.2e} -> {selection['estimate_selected']:.2e} "
+                                 f"against {selection['budget']:.1e} ({selection['seconds']:.2f} s)")
+                continue
+            wall, cpu = clock
+            words.append(f"{name} {wall:.2f} [{cpu / wall if wall > 0.0 else 0.0:.1f}]")
+    return " ".join(words)
 
 
 def coupling_from(config, faces, mesh_ready=False, table="MEQEquilibrium"):
@@ -808,9 +1436,18 @@ def model(config, grid, mesh_ready=False, table="MEQEquilibrium"):
     coupling = coupling_from(config, faces, mesh_ready, table)
 
     class MirrorEquilibrium(manta.EquilibriumModel):
+        # MaNTA calls WriteRestart only on a model that declares it writes
+        # one, and names the file <base>.restart.<name lowercased>.nc, so
+        # "MEQ" is what [MEQEquilibrium] RestartFile's <base>.restart.meq.nc
+        # expects. The spec passed below is what MaNTA reads: its base class
+        # reads the class attributes only when it builds the spec itself.
+        name = "MEQ"
+        writes_restart = True
+
         def __init__(self):
             spec = manta.EquilibriumSpec(geometry=[manta.GeometrySlot(name) for name in coupling.slot_names()],
-                                         label="x", name="MEQ", response=manta.EquilibriumResponse.Model)
+                                         label="x", name=self.name, response=manta.EquilibriumResponse.Model,
+                                         writesRestart=self.writes_restart)
             super().__init__(spec)
             self.coupling = coupling
 
@@ -822,6 +1459,12 @@ def model(config, grid, mesh_ready=False, table="MEQEquilibrium"):
 
         def applyResponse(self, equilibrium, states, dp, input_points, weights, t, geometry_points):
             return response(coupling, equilibrium, states, dp, input_points, weights, geometry_points)
+
+        def Adapt(self, equilibrium, states, points, weights, t):
+            return coupling.adapt(equilibrium, t)
+
+        def WriteRestart(self, equilibrium, path):
+            return coupling.write_restart(equilibrium, path)
 
         def resetForRun(self):
             coupling.reset()

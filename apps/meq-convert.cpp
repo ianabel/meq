@@ -50,10 +50,11 @@ namespace
 			"\n"
 			"The files are those `meq --gf --vtk` writes. A subtracted run's\n"
 			"_psi_total.gf needs the conductors and only `meq --gf` writes it.\n"
-			"An anisotropic run's ([source.anisotropy]) has no VTK: its q is\n"
-			"( 1 - Delta )/R grad psi, so q relabelled is not B.\n"
+			"A held plasma's has no VTK: its q is ( 1 - Delta )/R grad psi, so\n"
+			"q relabelled is not B, and the file does not carry B's own\n"
+			"coefficients.\n"
 			"\n"
-			"Exit codes: 0 written, 1 usage or a VTK asked of an anisotropic\n"
+			"Exit codes: 0 written, 1 usage or a VTK asked of a held plasma's\n"
 			"run, 3 the .nc could not be read or a\n"
 			"file could not be written, as meq's own exit 3.\n" );
 	}
@@ -110,19 +111,20 @@ int main( int argc, char **argv )
 		meq::StoredEquilibrium stored( input );
 		int const degree = stored.polynomialDegree();
 
-		// UNDER [source.anisotropy] q IS ( 1 - Delta )/R grad psi, so its
-		// relabelling is not B, and the run refuses the VTK for that reason.
-		if ( wantVtk && stored.anisotropic() )
+		// Under an anisotropy q is ( 1 - Delta )/R grad psi, and its
+		// relabelling is not B: the file carries B's own coefficients where
+		// the run could draw it, and a held plasma's does not.
+		if ( wantVtk && stored.anisotropic() && stored.anisotropicField() == nullptr )
 		{
 			if ( vtkAsked )
 			{
-				std::fprintf( stderr, "meq-convert: %s is an anisotropic run's ([source.anisotropy]): its "
-				              "q is ( 1 - Delta )/R grad psi, and the VTK's B, a relabelling of q, is not "
-				              "built for it. The .nc's B_R and B_Z divide 1 - Delta out\n", input.c_str() );
+				std::fprintf( stderr, "meq-convert: %s is an anisotropic run's and carries no field_coefficients: its "
+				              "q is ( 1 - Delta )/R grad psi, whose relabelling is not B. The .nc's B_R and B_Z "
+				              "divide 1 - Delta out\n", input.c_str() );
 				return 1;
 			}
-			std::printf( "meq-convert: %s is an anisotropic run's; no VTK, whose B would be q "
-			             "relabelled\n", input.c_str() );
+			std::printf( "meq-convert: %s is an anisotropic run's with no field_coefficients; no VTK, whose B would "
+			             "be q relabelled\n", input.c_str() );
 			wantVtk = false;
 		}
 
@@ -142,8 +144,11 @@ int main( int argc, char **argv )
 		if ( wantVtk )
 		{
 			// B = ( -q_z, q_r ), the relabelling the run draws; see Field.hpp.
+			// An anisotropic run's is in the file.
 			mfem::GridFunction field( &stored.fluxSpaceOf() );
 			meq::poloidalField( stored.flux(), field );
+			if ( stored.anisotropicField() != nullptr )
+				field = *stored.anisotropicField();
 
 			std::unique_ptr<meq::ElementCellData> cells;
 			if ( stored.hasElementColumns() )

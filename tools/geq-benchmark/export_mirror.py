@@ -66,7 +66,8 @@ USAGE, from source/
         --case two
 
 Written per case: geq's ANSWER, points.dat and points_tight.dat, to --out,
-default runs/geq-benchmark/reference/<case>/, the path the C++ tests read; and
+default runs/geq-benchmark/reference/<case>/ (the C++ tests read the tracked
+tools/geq-benchmark/reference/<case>/, which --out there refreshes); and
 THE PROBLEM, meta.txt, omega.dat, T_<name>.dat, n_<name>.dat and
 Nraw_<name>.dat, to --tables, default the same directory. The tracked problem
 is tools/geq-benchmark/reference/<case>/; each table written is reported
@@ -398,7 +399,7 @@ def against_tracked(tables, case):
     where = os.path.relpath(tracked, meqpaths.SOURCE)
     if differ:
         print(f"THE PROBLEM MOVED: {' '.join(differ)} differ from the tracked {where}/,"
-              f" which the tests read. Refresh it with --tables {tracked}")
+              f" which the tests read. Refresh it and the answer with --out {tracked}")
     else:
         print(f"problem tables      {len(names)} identical to the tracked {where}/")
 

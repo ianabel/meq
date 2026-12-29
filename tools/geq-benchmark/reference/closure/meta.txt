@@ -1,0 +1,15 @@
+case closure
+# tools/geq-benchmark/closure_case.py's docstring. The machine is reference/rotating's,
+# the temperatures and omega are cases/gf1's files.
+geq_commit a2d1eeec454ef71218263115de52db2700ce6ff2
+freegs4e_commit cf2b7a3e739a25df3331c5945b0ba36e82e472e0
+closure gf1_0p2e20_voltage_closure_iter3.npz
+ne_peak 2.00000000000000000e+19
+species deuterium
+held_on 257
+largest_pressure 2.089387e-01
+largest_bracket 3.034723e+05
+largest_parallel 7.090390e+04
+table_error_pressure 1.328e-04
+table_error_bracket 1.328e-03
+table_error_parallel 2.780e-05

@@ -16,22 +16,19 @@
 #
 # THE REFERENCE'S OWN ANSWER, for anything comparing against it:
 #
-#   psi_axis   8.376562158930125e-02   axis at ( 1.335940, +0.000000 )
-#   psi_bndry  3.792011285590589e-02
-#   I_p        1.999999997018145e+05 A
-#   R0 1.2786  a 0.6825  A 3.257  kappa 1.5191  delta +0.4615
-#   X-point    ( 1.099948333, +0.600001882 ) psi 3.792011285590589e-02  ACTIVE
-#   X-point    ( 1.099948336, -0.600001881 ) psi 3.792011212553656e-02
+#   psi_axis   8.376549643701146e-02   axis at ( 1.335872, +0.000000 )
+#   psi_bndry  3.792198803633497e-02
+#   I_p        1.999999997000000e+05 A
+#   R0 1.2786  a 0.6825  A 3.257  kappa 1.5193  delta +0.4616
+#   X-point    ( 1.099912972, +0.600060748 ) psi 3.792198803633497e-02  ACTIVE
+#   X-point    ( 1.099912974, -0.600060747 ) psi 3.792198728407194e-02
 #
-# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one
-# examples/diverted-tokamak.toml records: fgsref.py fits a
-# UnivariateSpline to its own analytic profile shape before solving and
-# the fit MOVES it, by 5.365e-06 of the amplitude in p' and 1.346e-02 in ff'.
-# The tables here are the ANALYTIC shape, because it extends below
-# Psi = 0 into the vacuum -- which a tabulation on psi_n in [ 0, 1 ]
-# cannot -- and because its edge behaviour is exactly j = 2, which FB-4
-# says decides the rate and which ConfineToPlasma needs.  So this is a
-# comparison at the per-cent level and not to the last digit.
+# THE REFERENCE IS freegs4e's FORWARD SOLVE OF THIS FILE'S PROBLEM:
+# these currents frozen, this I_p, the analytic profile shape the
+# tables below carry. Its inputs are tracked as
+# tools/freegs4e-benchmark/inputs/machine-e-diamagnetic.json, and
+# forward_reference.py reproduces this answer from them alone, under
+# freegs4e from PyPI and the local checkout alike.
 #
 # RUN IT WITH meq-run, WHICH MAKES THE MESH:
 #
@@ -61,11 +58,6 @@ PolynomialDegree = 2
 [solver]
 NewtonMaxIterations = 200
 NewtonRelativeTolerance = 1.0e-10
-# The plasma support is a SET, so its derivative is a surface term the
-# Jacobian does not have: it is frozen within each solve and re-decided
-# between them.  MEASUREMENTS.md M-82 -- without this the first solve
-# stalls at the iteration cap rather than running slowly.
-PlasmaSupportSweeps = 4
 
 [source]
 Type = "mhd"
@@ -75,7 +67,7 @@ ConfineToPlasma = true
 # guess below.  psi_ax is a functional of the solution -- a bordered
 # Newton row and not data -- so what a file supplies is where to START,
 # and the best estimate available before solving is the best available
-# guess's own peak.  The reference converged to 8.376562e-02, which is 23%
+# guess's own peak.  The reference converged to 8.376550e-02, which is 23%
 # away: this is a basin and not an answer.
 PsiAxis = 6.421403788e-02
 PlasmaCurrent = 1.9999999970e+05
@@ -132,7 +124,7 @@ Type = "zero"
 # WHICH saddle is followed.
 #
 # THIS IS THE SHAPE THE OPERATOR ASKED FOR and not the null the
-# reference achieved, which is 1.2000 m away.  That distinction is the
+# reference achieved, which is 1.2001 m away.  That distinction is the
 # whole of what makes this a cold start.
 [boundary.xpoint]
 R = 1.100000000000

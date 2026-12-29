@@ -39,9 +39,8 @@ name: CI
 #                           step, which reports and does not block; the
 #                           blocking step runs everything else. Removing a
 #                           name is how a fix is recorded.
-#   tests/ci-excluded.txt   not run at all: they read what a runner cannot have
-#                           (geq's answers, regenerated from ../geq and
-#                           ../freegs4e and never committed).
+#   tests/ci-excluded.txt   not run at all: they read what a runner cannot
+#                           have. None at present: geq's answers are tracked.
 #
 # THE IMAGE IS x86-64-v3. ubuntu-26.04 installs the amd64v3 builds of the
 # distribution's packages, and its g++ defaults to -march=x86-64-v3, so it has
@@ -55,7 +54,7 @@ name: CI
 # (MFEM_PRECISION=single, no SuiteSparse and no gslib, which have no
 # single-precision build, and SUNDIALS built in single), a second MEQ build
 # with MEQ_PYTHON=OFF, and its own known-red list, since the single build's
-# reds are not double's (CLAUDE.md, Commands).
+# reds are not double's (CLAUDE_DEVICE.md, The reds in single).
 #
 # What no job here runs: the CUDA device arms (no GPU; their `debug` arms run
 # the host fallbacks, as on any CPU build), the performance harness, which is

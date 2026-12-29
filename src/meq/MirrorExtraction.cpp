@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -13,6 +14,7 @@
 
 #include "FluxSurfaces.hpp"
 #include "SurfaceFit.hpp"
+#include "Threading.hpp"
 
 namespace meq
 {
@@ -118,7 +120,7 @@ namespace meq
 				}
 				rhs( static_cast<Eigen::Index>( i ) ) = y[ i ];
 			}
-			Eigen::VectorXd const solution = design.colPivHouseholderQr().solve( rhs );
+			Eigen::VectorXd const solution = design.householderQr().solve( rhs );
 			return std::vector<double>( solution.data(), solution.data() + solution.size() );
 		}
 
@@ -613,6 +615,31 @@ namespace meq
 			}
 			return pi*( volume + endCaps( line, lower, upper ) );
 		}
+
+		/// body( i ) for every i in [ 0, count ), shared out over threads: each
+		/// call writes its own entries and nothing else, so the bits do not
+		/// move with the count. The first failure in index order is the one
+		/// thrown, as a serial loop's is.
+		template <typename Body>
+		void eachLine( std::size_t count, Body const &body )
+		{
+			std::vector<std::exception_ptr> failed( count );
+			MEQ_OMP( parallel for schedule( dynamic, 1 ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( std::size_t i = 0; i < count; ++i )
+			{
+				try
+				{
+					body( i );
+				}
+				catch ( ... )
+				{
+					failed[ i ] = std::current_exception();
+				}
+			}
+			for ( std::exception_ptr const &failure : failed )
+				if ( failure )
+					std::rethrow_exception( failure );
+		}
 	}
 
 	MirrorGeometry extractMirrorGeometry( ContourTracer const &tracerIn, MirrorField const &field,
@@ -636,6 +663,13 @@ namespace meq
 		if ( options.lines == 1 || options.quadraturePoints < 0 )
 			throw std::invalid_argument( "meq::extractMirrorGeometry: at least two lines, and no "
 			                             "negative count" );
+		if ( !options.labels.empty()
+		     && ( options.lines != 0 || options.bandEdge != 0.0 || options.labels.size() < 2
+		          || !( options.labels.front() >= 0.0 && options.labels.back() <= 1.0 )
+		          || std::adjacent_find( options.labels.begin(), options.labels.end(),
+		                                 []( double a, double b ) { return !( b > a ); } ) != options.labels.end() ) )
+			throw std::invalid_argument( "meq::extractMirrorGeometry: the lines' own labels are two at least, "
+			                             "increasing, in [ 0, 1 ], and in place of a count and of alpha" );
 		if ( options.nodes != 0 && ( options.nodes < 3 || options.nodes % 2 == 0 ) )
 			throw std::invalid_argument( "meq::extractMirrorGeometry: " + std::to_string( options.nodes )
 			                             + " nodes asked, and the count is 0, which derives it, "
@@ -682,29 +716,38 @@ namespace meq
 		                     *( std::abs( psiInner ) + std::abs( psiBoundary ) );
 		auto levelAt = [ & ]( double psiN ) { return psiInner + psiN*span; };
 		double const alpha = options.bandEdge;
+		std::vector<double> const &labels = options.labels;
+		double const first = labels.empty() ? alpha : labels.front(), last = labels.empty() ? 1.0 - alpha : labels.back();
 
-		// PHASE 1: every line traced, clipped and fitted; the band's two edges
-		// first, since the derived line count reads them.
-		Traced const lowEdge = traceLine( tracer, levelAt( alpha ), alpha, options, slack, quadrature );
-		Traced const highEdge = traceLine( tracer, levelAt( 1.0 - alpha ), 1.0 - alpha, options,
-		                                   slack, quadrature );
-		std::size_t count = options.lines;
+		// PHASE 1: every line traced, clipped and fitted. The first alone, which
+		// fills what the tracer keeps, so that one tracer serves every thread;
+		// and the last with it where the derived line count reads both.
+		std::vector<Traced> traced( 1, traceLine( tracer, levelAt( first ), first, options, slack, quadrature ) );
+		std::size_t count = labels.empty() ? options.lines : labels.size();
 		if ( count == 0 )
 		{
+			Traced const &lowEdge = traced.front();
+			Traced const highEdge = traceLine( tracer, levelAt( last ), last, options, slack, quadrature );
 			double const h = 2.0*std::min( lowEdge.nominalStep, highEdge.nominalStep );
 			double const width = std::abs( highEdge.seedR - lowEdge.seedR );
 			count = static_cast<std::size_t>( options.polynomialDegree + 1 )
 			        *static_cast<std::size_t>( std::max( 1.0, std::ceil( width/h ) ) ) + 1;
 		}
-		std::vector<Traced> traced( count );
-		traced.front() = lowEdge;
-		traced.back() = highEdge;
-		for ( std::size_t i = 1; i + 1 < count; ++i )
+		traced.resize( count );
+		// And the line at psi_inner, which the volumes are measured from.
+		Traced inner;
+		eachLine( count, [ & ]( std::size_t task )
 		{
-			double const psiN = alpha + ( 1.0 - 2.0*alpha )*static_cast<double>( i )
-			                            /static_cast<double>( count - 1 );
+			std::size_t const i = task + 1;
+			if ( i == count )
+			{
+				inner = traceLine( tracer, psiInner, 0.0, options, slack, quadrature );
+				return;
+			}
+			double const psiN = !labels.empty() ? labels[ i ] : i + 1 == count ? last
+				: alpha + ( 1.0 - 2.0*alpha )*static_cast<double>( i )/static_cast<double>( count - 1 );
 			traced[ i ] = traceLine( tracer, levelAt( psiN ), psiN, options, slack, quadrature );
-		}
+		} );
 
 		MirrorGeometry family;
 		family.psiInner = psiInner;
@@ -712,10 +755,7 @@ namespace meq
 		family.axialEdge = options.axialEdge;
 		family.bandEdge = alpha;
 		family.statusThreshold = options.statusTolerance;
-		{
-			Traced const inner = traceLine( tracer, psiInner, 0.0, options, slack, quadrature );
-			family.innerVolumeOffset = lineVolume( inner, quadrature, lowerEnd, upperEnd );
-		}
+		family.innerVolumeOffset = lineVolume( inner, quadrature, lowerEnd, upperEnd );
 
 		std::size_t nodes = options.nodes;
 		if ( nodes == 0 )
@@ -752,17 +792,28 @@ namespace meq
 			std::vector<std::size_t> nodePanel;
 		};
 		std::vector<Offsets> offsets( count );
-		std::vector<double> radius, z;
-		auto add = [ & ]( double r, double height )
-		{
-			radius.push_back( r );
-			z.push_back( height );
-		};
+		std::size_t points = 0;
 		for ( std::size_t l = 0; l < count; ++l )
+		{
+			Offsets &o = offsets[ l ];
+			std::size_t const each = static_cast<std::size_t>( g );
+			o.panels = points;
+			o.nodes = o.panels + ( traced[ l ].s.size() - 1 )*each;
+			o.partial = o.nodes + nodes;
+			o.ends = o.partial + nodes*each;
+			points = o.ends + 3;
+		}
+		std::vector<double> radius( points ), z( points );
+		eachLine( count, [ & ]( std::size_t l )
 		{
 			Traced const &line = traced[ l ];
 			Offsets &o = offsets[ l ];
-			o.panels = radius.size();
+			std::size_t next = o.panels;
+			auto const add = [ & ]( double r, double height )
+			{
+				radius[ next ] = r;
+				z[ next++ ] = height;
+			};
 			for ( std::size_t i = 1; i < line.s.size(); ++i )
 				for ( int q = 0; q < g; ++q )
 				{
@@ -771,13 +822,11 @@ namespace meq
 					                                          *rule.IntPoint( q ).x );
 					add( p.r, p.z );
 				}
-			o.nodes = radius.size();
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
 				CurvePoint const p = curveAt( line.fit, sigmaAt( line, j ) );
 				add( p.r, p.z );
 			}
-			o.partial = radius.size();
 			o.nodePanel.resize( nodes );
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
@@ -794,11 +843,10 @@ namespace meq
 					add( p.r, p.z );
 				}
 			}
-			o.ends = radius.size();
 			add( line.seedR, 0.0 );
 			add( line.lowR, line.lowZ );
 			add( line.highR, line.highZ );
-		}
+		} );
 		std::vector<double> bR, bZ;
 		field( radius, z, bR, bZ );
 		if ( bR.size() != radius.size() || bZ.size() != radius.size() )
@@ -814,7 +862,7 @@ namespace meq
 		// PHASE 3: each line's quantities.
 		double const sign = span > 0.0 ? 1.0 : -1.0;
 		family.lines.resize( count );
-		for ( std::size_t l = 0; l < count; ++l )
+		eachLine( count, [ & ]( std::size_t l )
 		{
 			Traced const &line = traced[ l ];
 			Offsets const &o = offsets[ l ];
@@ -830,6 +878,15 @@ namespace meq
 			out.worstResidual = line.worstResidual;
 
 			auto magnitude = [ & ]( std::size_t i ) { return std::hypot( bR[ i ], bZ[ i ] ); };
+			out.radius.resize( nodes );
+			out.z.resize( nodes );
+			out.field.resize( nodes );
+			for ( std::size_t j = 0; j < nodes; ++j )
+			{
+				out.radius[ j ] = radius[ o.nodes + j ];
+				out.z[ j ] = z[ o.nodes + j ];
+				out.field[ j ] = magnitude( o.nodes + j );
+			}
 			// N = grad psi/| grad psi |^2 = ( B_Z, -B_R )/( R B^2 ).
 			auto normal = [ & ]( std::size_t i, double &nR, double &nZ )
 			{
@@ -965,9 +1022,6 @@ namespace meq
 			double const cL = pin( o.ends + 2, 1.0, line.highSlope );
 			double const eM = stretchAtNode[ midplaneNode ];
 			double const eL = stretchAt.back();
-			out.radius.resize( nodes );
-			out.z.resize( nodes );
-			out.field.resize( nodes );
 			out.dRdV.resize( nodes );
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
@@ -981,9 +1035,6 @@ namespace meq
 				double const c = j <= midplaneNode
 					? c0 - e + ( 1.0 + s )*( eM + cM - c0 )
 					: cM - ( e - eM ) + s*( eL - eM + cL - cM );
-				out.radius[ j ] = p.r;
-				out.z[ j ] = p.z;
-				out.field[ j ] = magnitude( at );
 				out.dRdV[ j ] = ( nR + c*p.rS/speed )/out.vPrime;
 			}
 
@@ -1019,7 +1070,7 @@ namespace meq
 				out.status |= MirrorMinimumOffMidplane;
 			if ( atLower < below*mostLower || atUpper < below*mostUpper )
 				out.status |= MirrorMaximumOffThroat;
-		}
+		} );
 		return family;
 	}
 }

@@ -923,8 +923,54 @@ namespace meq
 				axis.fail( "Z", "must be finite" );
 		}
 
+		/// `[source.anisotropy] Type = "closure"`: see AnisotropyConfig. Read
+		/// after the species, which it names.
+		void readClosure( Table const & closure, SourceConfig & options )
+		{
+			closure.rejectUnknownKeys( { "Type", "Species", "PinnedSpecies", "Fraction", "PressureFile",
+			                             "BracketFile", "ParallelPressureFile" } );
+			auto const * rotating = std::get_if<RotatingParameters>( &options.parameters );
+			if ( rotating == nullptr )
+				closure.fail( "Type", "\"closure\" puts a kinetic code's pressures in one species' place, and only "
+				              "[source] Type = \"rotating\" has species" );
+			if ( options.labelExtension.smooth )
+				closure.fail( "Type", "\"closure\" tables end on the labels, and [source.extension] continues the "
+				              "profiles past them" );
+			auto named = [ & ]( char const * key )
+			{
+				std::string const name = closure.getString( key );
+				std::string known;
+				for ( std::size_t s = 0; s < rotating->species.size(); ++s )
+				{
+					if ( rotating->species[ s ].name == name )
+						return s;
+					known += ( s == 0 ? "\"" : ", \"" ) + rotating->species[ s ].name + "\"";
+				}
+				closure.fail( key, "is \"" + name + "\", and the [[source.species]] are " + known );
+			};
+			auto file = [ & ]( char const * key, char const * what )
+			{
+				std::string const path = closure.getString( key );
+				if ( path.empty() )
+					closure.fail( key, std::string( "must not be empty: it is a table in ( Psi, |z| ) of " ) + what );
+				return path;
+			};
+			AnisotropyConfig & out = options.anisotropy;
+			out.given = true;
+			out.type = AnisotropyType::Closure;
+			out.species = named( "Species" );
+			out.pinnedSpecies = named( "PinnedSpecies" );
+			out.fraction = closure.getFloatOr( "Fraction", out.fraction );
+			if ( !( out.fraction >= 0.0 && out.fraction <= 1.0 ) )
+				closure.fail( "Fraction", "is the share of the species the tables' pressures are, between 0 and 1" );
+			out.pressureFile = file( "PressureFile", "mu0 ( p_par - p_perp ), T^2" );
+			out.bracketFile = file( "BracketFile", "dp_par/dPsi at fixed ( E, mu ), Pa per unit Psi" );
+			if ( closure.has( "ParallelPressureFile" ) )
+				out.parallelPressureFile = file( "ParallelPressureFile", "p_par, Pa" );
+		}
+
 		/*
-		 * `[source.anisotropy]` -- A PRESCRIBED PRESSURE ANISOTROPY. See
+		 * `[source.anisotropy]` -- A PRESSURE ANISOTROPY. See
 		 * AnisotropyConfig.
 		 *
 		 * ONE READER FOR EVERY SOURCE TYPE, each of which lists the table as
@@ -944,8 +990,6 @@ namespace meq
 		                     SourceConfig & options )
 		{
 			Table anisotropy( source, "anisotropy", configFile, false );
-			anisotropy.rejectUnknownKeys( { "Type", "Amplitude", "FluxShapeFile", "AxialShapeFile",
-			                                "DpParDpsin", "FastFraction" } );
 			if ( !anisotropy.isPresent() )
 				return;
 
@@ -955,15 +999,23 @@ namespace meq
 				             "mirror (ANISOTROPY-PLAN.md AN-3 to AN-5). It needs Type = \"rotating\" or "
 				             "\"mhd\" with Normalised = true and SupportShape = \"box\"" );
 
+			AnisotropyConfig & out = options.anisotropy;
 			std::string const type = anisotropy.getString( "Type" );
+			if ( type == "closure" )
+			{
+				readClosure( anisotropy, options );
+				return;
+			}
 			if ( type != "prescribed" )
 				anisotropy.fail( "Type", "must be \"prescribed\", Delta( Psi, z ) = Amplitude f( Psi ) "
-				                 "h( z ) from FluxShapeFile and AxialShapeFile, but is \"" + type + "\"" );
+				                 "h( z ) from FluxShapeFile and AxialShapeFile, or \"closure\", one species' "
+				                 "pressures from a kinetic code's tables, but is \"" + type + "\"" );
+			anisotropy.rejectUnknownKeys( { "Type", "Amplitude", "FluxShapeFile", "AxialShapeFile",
+			                                "DpParDpsin", "FastFraction" } );
 
 			// geq's [physics.anisotropy] dp_par_dpsin and fast_fraction: a fast
 			// population's own source term and its share of the bulk density,
-			// given together. MEQ's equation sums each species' source integral
-			// (AN-6e), and a species that is not Maxwellian has none yet.
+			// given together. A prescribed Delta is the operator's alone.
 			for ( char const * key : { "DpParDpsin", "FastFraction" } )
 			{
 				if ( !anisotropy.has( key ) )
@@ -975,12 +1027,10 @@ namespace meq
 					                                                          "pressure gradient in the source"
 					                                                        : "fast_fraction, the fast share of a bulk "
 					                                                          "species' density" )
-					                 + ", and MEQ has no counterpart for it yet: a species' own source integral "
-					                 "in place of its Maxwellian bracket is ANISOTROPY-PLAN.md AN-6e. Only zero is "
-					                 "accepted, which is the prescribed Delta alone" );
+					                 + ", and a prescribed Delta is the operator's alone, with no source term beside it. Only zero "
+					                 "is accepted; a species with its own source term is Type = \"closure\"" );
 			}
 
-			AnisotropyConfig & out = options.anisotropy;
 			out.given = true;
 			out.amplitude = anisotropy.getFloatOr( "Amplitude", out.amplitude );
 			if ( !std::isfinite( out.amplitude ) )
@@ -1419,6 +1469,9 @@ namespace meq
 
 		resolve( sourceOptions.anisotropy.fluxShapeFile );
 		resolve( sourceOptions.anisotropy.axialShapeFile );
+		resolve( sourceOptions.anisotropy.pressureFile );
+		resolve( sourceOptions.anisotropy.bracketFile );
+		resolve( sourceOptions.anisotropy.parallelPressureFile );
 
 		resolve( initialGuessOptions.file );
 		resolve( initialGuessOptions.meshFile );
@@ -1730,7 +1783,7 @@ namespace meq
 			Table conductors( document, "conductors", sourceName, false );
 			conductors.rejectUnknownKeys( { "Model", "QuadratureOrder",
 			                                "FilamentSize", "CacheFile",
-			                                "InterpolatedFlux" } );
+			                                "InterpolatedFlux", "UpDownSymmetric" } );
 
 			std::string const model = conductors.getStringOr( "Model", "meshed" );
 			if ( model == "meshed" )
@@ -1836,6 +1889,35 @@ namespace meq
 			conductorOptions.interpolatedFlux =
 				conductors.getBooleanOr( "InterpolatedFlux",
 				                      conductorOptions.interpolatedFlux );
+
+			// THE MARK IS CHECKED AGAINST THE COILS IT IS ABOUT; what reads it
+			// is checked below, once [source] says whether it is a box.
+			conductorOptions.upDownSymmetric =
+				conductors.getBooleanOr( "UpDownSymmetric", conductorOptions.upDownSymmetric );
+			if ( conductorOptions.upDownSymmetric )
+				for ( CoilParameters const & coil : coilOptions.coils )
+				{
+					auto const same = []( double a, double b )
+					{ return std::abs( a - b ) <= 1.0e-9*std::max( std::abs( a ), std::abs( b ) ); };
+					// As many coils at its image as at its own place, itself
+					// among the second.
+					auto const like = [ & ]( double centreZ )
+					{
+						return std::count_if( coilOptions.coils.begin(), coilOptions.coils.end(),
+							[ & ]( CoilParameters const & other )
+							{
+								return same( coil.centreR, other.centreR ) && same( centreZ, other.centreZ )
+								       && same( coil.halfWidth, other.halfWidth )
+								       && same( coil.halfHeight, other.halfHeight ) && same( coil.current, other.current )
+								       && coil.filamentsR == other.filamentsR && coil.filamentsZ == other.filamentsZ;
+							} );
+					};
+					if ( like( -coil.centreZ ) != like( coil.centreZ ) )
+						conductors.fail( "UpDownSymmetric", "says the coils are their own image about z = 0, and \"" + coil.name
+						                 + "\", at R = " + std::to_string( coil.centreR ) + ", Z = "
+						                 + std::to_string( coil.centreZ ) + ", has no partner at -Z with its size, current "
+						                 "and filaments. Remove the key, or give the coil its partner" );
+				}
 
 			if ( conductorOptions.interpolatedFlux
 			     && !conductorOptions.subtracts() )
@@ -2354,6 +2436,8 @@ namespace meq
 				double const edge = sourceOptions.axialEdge;
 				if ( !g.alignPlasma )
 					throw ConfigError( sourceName, "mesh.generate.AlignPlasma", "SupportShape = \"box\" cuts the source off at |z| = AxialEdge, where it jumps, and [mesh.generate] would cut elements across that line, which costs the order silently. Set [mesh.generate] AlignPlasma = true with PlasmaZMin = -AxialEdge and PlasmaZMax = AxialEdge" );
+				if ( sourceOptions.anisotropy.isClosure() && !g.symmetric )
+					throw ConfigError( sourceName, "mesh.generate.Symmetric", "must be true beside [source.anisotropy] Type = \"closure\": its tables are in |z|, with a slope at z = 0 and so a corner across it, and only the symmetric mesh has faces there. An element across the corner costs the order silently" );
 				if ( g.plasmaZMin != -edge )
 					throw ConfigError( sourceName, "mesh.generate.PlasmaZMin", "is " + std::to_string( g.plasmaZMin ) + ", and the box support's cutoff is at z = -AxialEdge = " + std::to_string( -edge ) + ": the aligned box has to BE the cutoff for its faces to carry the jump" );
 				if ( g.plasmaZMax != edge )
@@ -2437,17 +2521,20 @@ namespace meq
 			 * meq::CutPlasmaEdge), or on the fixed rule with the pointwise gate.
 			 * A DISCRETISATION CHOICE, NOT A SOLVER KNOB: both are discretisations
 			 * of one equilibrium, 1.5e-07 of psi_inner apart on geq's mirror
-			 * (M-476). True by default beside a box support (CE-8), false
-			 * everywhere else; true beside a one-sided support waits for the
-			 * driver with no sweeps (CE-5), and is refused until then.
+			 * (M-476). True by default wherever the plasma has an edge the rule
+			 * cuts: a box support (CE-8), and a normalised source confined to the
+			 * plasma on a one-sided support, which the driver solves with no
+			 * sweeps and no freeze (CE-5). False elsewhere, where there is no
+			 * edge to cut, and refused there.
 			 */
-			discretisationOptions.cutRule = discretisation.getBooleanOr( "CutRule", box );
+			bool const cutEdge = box || ( sourceOptions.confinesToPlasma() && sourceOptions.isNormalised() );
+			discretisationOptions.cutRule = discretisation.getBooleanOr( "CutRule", cutEdge );
 			discretisationOptions.cutRuleGiven = discretisation.has( "CutRule" );
-			if ( discretisationOptions.cutRule && !box )
-				discretisation.fail( "CutRule", "is the exact cut rule at the plasma edge, which the driver runs "
-				                     "beside a box support ([source] SupportShape = \"box\") and not yet beside a "
-				                     "one-sided one: that is EDGE-NEWTON-PLAN.md CE-5, the driver with no sweeps. "
-				                     "Remove the key" );
+			if ( discretisationOptions.cutRule && !cutEdge )
+				discretisation.fail( "CutRule", "is the exact cut rule at the plasma edge, and this source has no "
+				                     "edge to cut: it applies to a normalised source ([source] Normalised = true) "
+				                     "confined to the plasma ([source] ConfineToPlasma = true, or SupportShape = "
+				                     "\"box\"). Remove the key" );
 			/*
 			 * `LabelReading` -- WHERE A LABEL AT A POINT IS READ FROM: psi_h
 			 * there ("potential", the default) or psi* there ("post-processed",
@@ -2776,6 +2863,19 @@ namespace meq
 					"delivered flux integrates g( 0 ) != 0 up to an edge that moves, so it is not "
 					"differentiable in the state. Pin R0B0 or PlasmaCurrent instead" );
 
+			// A FOLLOWING TAU BESIDE THE CUT RULE AND THE X-POINT BORDER IS NOT
+			// BUILT: its face term reads each element by its own level set, and
+			// the cut rule reads the X-point's patch by its dividing line
+			// (GradShafranovSolver::setTauFollowsReaction()). Without the key
+			// the run takes a fixed tau there.
+			if ( boundaryOptions.xpoint.given && discretisationOptions.cutRule
+			     && discretisationOptions.tauFollowsReaction > 0.0 )
+				boundary.fail( "xpoint", "beside the exact cut rule ([discretisation] CutRule) takes a fixed tau, "
+				               "and the file sets [discretisation] TauFollowsReaction: the following tau's face "
+				               "term reads each element by its own level set, and the cut rule reads the "
+				               "X-point's patch by its dividing line, which that term does not "
+				               "(EDGE-NEWTON-PLAN.md section 1.6). Remove TauFollowsReaction, or set CutRule = false" );
+
 			// [boundary.exterior] -- the exact exterior DtN, FB-5, and what
 			// makes a run FREE boundary.
 			{
@@ -2911,7 +3011,8 @@ namespace meq
 			                            "UpDownSymmetry",
 			                            "NewtonMaxIterations", "NewtonRelativeTolerance", "NewtonAbsoluteTolerance",
 			                            "PlasmaSupportSweeps", "XPointMeritWeight", "LineSearchMerit",
-			                            			                            "AssemblyMode",
+			                            "CurrentContinuationStart", "CurrentContinuationGrowth",
+			                            "CurrentContinuationRetries", "AssemblyMode",
 			                            "LocalFactorMode", "TraceAssemblyMode", "TraceSolver", "TraceSolverReproducible",
 			                            "TraceSolverThreads",
 			                            "LinearMaxIterations", "LinearTolerance",
@@ -2926,10 +3027,17 @@ namespace meq
 				solverOptions.compensatedAssembly = solver.getBooleanOr( "CompensatedAssembly", false );
 			refuseIterativeSolverKeys( solver );
 
-			// PlasmaSupportSweeps -- the support's own outer loop. See
-			// SolverConfig for what it buys and M-82 for what its absence
-			// costs on a diverted machine.
-			solverOptions.plasmaSupportSweeps = solver.getIntegerOr( "PlasmaSupportSweeps", solverOptions.plasmaSupportSweeps );
+			/*
+			 * THE REMOVED KEYS, REFUSED BY NAME (EDGE-NEWTON-PLAN.md section 9):
+			 * a file that still sets one asked for a stage the driver no longer
+			 * has, and reading it silently would answer a different question.
+			 */
+			if ( solver.has( "PlasmaSupportSweeps" ) )
+				solver.fail( "PlasmaSupportSweeps", "is removed: the plasma support is no longer frozen within a solve and re-decided between sweeps. The bordered Newton carries the moving edge's derivative on the exact cut rule ([discretisation] CutRule, the default beside a confined normalised source) and re-decides the support at every residual, one loop to convergence, holding a decision that cycles (EDGE-NEWTON-PLAN.md, CE-5). Remove the key" );
+			if ( solver.has( "PicardSweeps" ) )
+				solver.fail( "PicardSweeps", "is removed: the Picard pre-stage on the normalisation is gone, and the bordered Newton starts from the initial guess. A diverted run on the cut rule chooses its branch on the X-point element alone before the configured patch (EDGE-NEWTON-PLAN.md, CE-5); a different linearisation per step is meq::LinearisationPolicy's, in the library. Remove the key" );
+			if ( solver.has( "PicardBlend" ) )
+				solver.fail( "PicardBlend", "under-relaxed the removed Picard pre-stage ([solver] PicardSweeps), which the driver no longer has (EDGE-NEWTON-PLAN.md, CE-5). Remove the key" );
 
 			/*
 			 * `XPointMeritWeight` -- HOW HEAVILY XP-3's TWO ROWS COUNT IN THE
@@ -2998,6 +3106,9 @@ namespace meq
 			 * BESIDE THAT BORDER -- so on a mirror, which has no X-point and
 			 * refuses [boundary.xpoint], each would be accepted and ignored.
 			 */
+			if ( conductorOptions.upDownSymmetric && !sourceOptions.supportIsBox() )
+				Table( document, "conductors", sourceName, false )
+					.fail( "UpDownSymmetric", "makes a box mirror's field lines their own image about z = 0, and this run has none: its [source] has no SupportShape = \"box\", so the key would be read and do nothing. Remove it" );
 			if ( sourceOptions.supportIsBox() )
 			{
 				if ( solverOptions.upDownSymmetry )
@@ -3008,68 +3119,32 @@ namespace meq
 					solver.fail( "BorderRegularisation", "is applied with the X-point border, and a [source] SupportShape = \"box\" run has none, so the key would be read and do nothing. Remove it" );
 			}
 
+			/*
+			 * THE COLD SOLVE'S CONTINUATION IN THE CURRENT (EDGE-NEWTON-PLAN.md
+			 * section 9). Read only beside a prescribed [source] PlasmaCurrent,
+			 * which is what it continues in; refused without one, since it would
+			 * be read and do nothing.
+			 */
+			solverOptions.continuationGiven = solver.has( "CurrentContinuationStart" )
+			                                  || solver.has( "CurrentContinuationGrowth" )
+			                                  || solver.has( "CurrentContinuationRetries" );
+			solverOptions.continuationStart = solver.getFloatOr( "CurrentContinuationStart", solverOptions.continuationStart );
+			solverOptions.continuationGrowth = solver.getFloatOr( "CurrentContinuationGrowth", solverOptions.continuationGrowth );
+			solverOptions.continuationRetries = solver.getIntegerOr( "CurrentContinuationRetries", solverOptions.continuationRetries );
+			if ( !( solverOptions.continuationStart > 0.0 && solverOptions.continuationStart <= 1.0 ) )
+				solver.fail( "CurrentContinuationStart", "is the fraction of [source] PlasmaCurrent the cold solve starts at, so it must lie in ( 0, 1 ]; 1 asks for the current at once" );
+			if ( !( solverOptions.continuationGrowth > 1.0 ) || !std::isfinite( solverOptions.continuationGrowth ) )
+				solver.fail( "CurrentContinuationGrowth", "multiplies the current from one continuation stage to the next, so it must be finite and greater than one" );
+			if ( solverOptions.continuationRetries < 0 )
+				solver.fail( "CurrentContinuationRetries", "counts the cuts a failed continuation stage gets, and cannot be negative; zero fails at the first" );
+			for ( char const *key : { "CurrentContinuationStart", "CurrentContinuationGrowth", "CurrentContinuationRetries" } )
+				if ( solver.has( key ) && sourceOptions.plasmaCurrent() == 0.0 )
+					solver.fail( key, "schedules the cold solve's continuation in [source] PlasmaCurrent, and this file prescribes no current, so the key would be read and do nothing. Remove it" );
+				else if ( solver.has( key ) && sourceOptions.supportIsBox() )
+					solver.fail( key, "schedules a tokamak's cold continuation in [source] PlasmaCurrent, and a [source] SupportShape = \"box\" run -- a mirror -- solves at its current directly, so the key would be read and do nothing. Remove it" );
+
 			if ( solver.has( "XPointMeritWeight" ) && !boundaryOptions.xpoint.given )
 				solver.fail( "XPointMeritWeight", "weights the X-point rows of the bordered Newton, and this file has no [boundary.xpoint] for them to weight" );
-			if ( solverOptions.plasmaSupportSweeps < 0 )
-				solver.fail( "PlasmaSupportSweeps", "cannot be negative; 0 leaves the support moving inside Newton, which is what a run without this key does" );
-
-			// INERT WITHOUT A CONFINED SOURCE, and refused rather than ignored.
-			// The freeze fixes the threshold insidePlasma() tests against and
-			// the component the fill reaches -- and NormalisedSource::
-			// freezePlasmaEdge is documented inert unless setPlasmaSupport() is
-			// on, so on an unconfined source this key buys a loop that re-solves
-			// the identical problem until the iteration cap.
-			if ( solverOptions.plasmaSupportSweeps > 0 && !sourceOptions.confinesToPlasma() )
-				solver.fail( "PlasmaSupportSweeps", "freezes the plasma SUPPORT between solves, and there is no support to freeze unless the source is confined to one: set [source] ConfineToPlasma = true or remove this key" );
-
-			/*
-			 * AND NOT UNDER THE BOX, WHICH HAS NO DISCRETE STATE TO SETTLE.
-			 *
-			 * The loop freezes an ELEMENT-GRANULAR moving support -- XP-1's
-			 * connectivity component -- and judges a sweep settled by that
-			 * component repeating. The box switches the fill off by a stated
-			 * branch, so the component is identically empty and the loop would
-			 * "settle" at its second sweep whatever the labels did; and the
-			 * labels themselves are doubles, which never repeat exactly, so
-			 * judging by them would need a tolerance -- a new solver knob. The
-			 * box needs neither: F vanishes at both labels, so a live edge
-			 * leaves the Jacobian nothing to miss, and MR-4b converged that way.
-			 */
-			if ( solverOptions.plasmaSupportSweeps > 0 && sourceOptions.supportIsBox() )
-				solver.fail( "PlasmaSupportSweeps", "freezes and re-decides the connectivity fill's element support, and [source] SupportShape = \"box\" has none -- the box is pointwise and its edge stays live within Newton. Remove this key" );
-
-			// PicardSweeps -- the basin, before the border. See SolverConfig.
-			solverOptions.picardSweeps = solver.getIntegerOr( "PicardSweeps", solverOptions.picardSweeps );
-			solverOptions.picardBlend = solver.getFloatOr( "PicardBlend", solverOptions.picardBlend );
-
-			if ( solverOptions.picardSweeps < 0 )
-				solver.fail( "PicardSweeps", "cannot be negative; 0 drives the bordered Newton from the initial guess, which is what a run without this key does" );
-			if ( !( solverOptions.picardBlend > 0.0 && solverOptions.picardBlend <= 1.0 ) )
-				solver.fail( "PicardBlend", "must lie in ( 0, 1 ]: 1 is the plain fixed point and anything below it under-relaxes. Zero would take none of each sweep's answer, which is not an iteration" );
-
-			// NOTHING TO ITERATE WITHOUT A NORMALISATION, and refused rather
-			// than ignored. The whole of what these sweeps do is hold
-			// ( psi_ax, psi_bnd ) fixed so the source becomes an ordinary
-			// meq::Source, and on an unnormalised source it already is one --
-			// so the loop would re-solve the identical problem N times.
-			if ( solverOptions.picardSweeps > 0 && !sourceOptions.isNormalised() )
-				solver.fail( "PicardSweeps", "iterates the NORMALISATION, and an unnormalised source has none: set [source] Normalised = true or remove this key" );
-
-			/*
-			 * NOT BESIDE A PRESCRIBED AXIS, WHICH IS MEASURED RATHER THAN
-			 * ARGUED. Each sweep solves the unbordered problem at frozen labels
-			 * under Picard-then-Newton, and on both configurations tried with
-			 * [source.axis] that solve does not do its job: on the shipped mirror
-			 * every sweep's solve diverges -- a non-finite first Newton residual
-			 * of 5e+47 -- while the bordered Newton needs no initialiser there,
-			 * converging from the cold start in four steps; on
-			 * examples/limited-tokamak.toml with its axis pinned the run ends at
-			 * exit 2. An initialiser that cannot be shown to help a constraint
-			 * is refused beside it until a case measures one.
-			 */
-			if ( solverOptions.picardSweeps > 0 && sourceOptions.axisPoint.given )
-				solver.fail( "PicardSweeps", "is not measured to work with the inner label at a point, [boundary.electrode] or [source.axis]: on a mirror every sweep's frozen-label solve diverges, and on a tokamak with its axis pinned the run fails. The bordered Newton reads the label at the point from the first step; remove this key" );
-
 			// AssemblyMode and TraceSolver. Both are performance keys and
 			// neither may change the answer, which is why they can be exposed at
 			// all: the two assembly modes are bit-identical and the three trace
@@ -3246,25 +3321,6 @@ namespace meq
 				output.getFloatOr( "FluxInnerCut", outputOptions.fluxInnerCut );
 			outputOptions.fluxOuterCut =
 				output.getFloatOr( "FluxOuterCut", outputOptions.fluxOuterCut );
-
-			// UNDER [source.anisotropy] q IS ( 1 - Delta )/R grad psi, and two
-			// outputs read it as the poloidal field: the VTK's B, a relabelling
-			// of q that meq-convert remakes from the .nc, and the field lines
-			// FluxSurfaces traces or reads off the band's inverse equation,
-			// neither of which carries 1 - Delta (ANISOTROPY-PLAN.md AN-1's
-			// audit). Refused rather than written wrong. The .nc's B divides
-			// 1 - Delta out.
-			if ( sourceOptions.anisotropy.given )
-			{
-				if ( outputOptions.vtk )
-					output.fail( "VTK", "draws B as a relabelling of the solved flux q, and under "
-					             "[source.anisotropy] q is ( 1 - Delta )/R grad psi; not built beside an "
-					             "anisotropy. The .nc's B divides 1 - Delta out" );
-				if ( outputOptions.fluxSurfaces )
-					output.fail( "FluxSurfaces", "reads the solved flux q as the poloidal field, and under "
-					             "[source.anisotropy] q is ( 1 - Delta )/R grad psi; the flux surfaces and a "
-					             "mirror's field lines are not built beside an anisotropy" );
-			}
 
 			// VALIDATED WHETHER OR NOT THE FILE IS BEING WRITTEN, which is the
 			// same stance the grid sizes take: a key that is present is a key
@@ -3561,7 +3617,8 @@ namespace meq
 		{
 			Table adaptivity( document, "adaptivity", sourceName, false );
 			adaptivity.rejectUnknownKeys( { "Enabled", "MaxIterations", "Strategy",
-			                                "Theta", "TargetError" } );
+			                                "Theta", "TargetError", "SessionMargin", "LabelRate",
+			                                "OneShot" } );
 
 			adaptivityOptions.enabled =
 				adaptivity.getBooleanOr( "Enabled", adaptivityOptions.enabled );
@@ -3571,6 +3628,13 @@ namespace meq
 				adaptivity.getFloatOr( "Theta", adaptivityOptions.theta );
 			adaptivityOptions.targetError =
 				adaptivity.getFloatOr( "TargetError", adaptivityOptions.targetError );
+			adaptivityOptions.targetErrorGiven = adaptivity.has( "TargetError" );
+			adaptivityOptions.oneShot =
+				adaptivity.getBooleanOr( "OneShot", adaptivityOptions.oneShot );
+			adaptivityOptions.labelRate =
+				adaptivity.getFloatOr( "LabelRate", adaptivityOptions.labelRate );
+			adaptivityOptions.sessionMargin =
+				adaptivity.getFloatOr( "SessionMargin", adaptivityOptions.sessionMargin );
 
 			std::string const strategy = adaptivity.getStringOr( "Strategy", "doerfler" );
 			if ( strategy == "doerfler" )
@@ -3587,6 +3651,13 @@ namespace meq
 				                 "estimated error the marked elements must carry" );
 			if ( !( adaptivityOptions.targetError > 0.0 ) )
 				adaptivity.fail( "TargetError", "must be positive" );
+			if ( !( adaptivityOptions.sessionMargin > 0.0 ) || adaptivityOptions.sessionMargin > 1.0 )
+				adaptivity.fail( "SessionMargin", "must be in ( 0, 1 ]: the label term marks an element whose "
+				                 "estimate exceeds this share of [accuracy] Target" );
+			if ( !( adaptivityOptions.labelRate > 0.0 ) || !std::isfinite( adaptivityOptions.labelRate ) )
+				adaptivity.fail( "LabelRate", "must be finite and positive: it is the power of h the label "
+				                 "term falls as, by which the one-shot marking predicts how often to refine "
+				                 "an element a label cuts" );
 			// The residual estimator's terms are the isotropic operator's
 			// (meq::ResidualEstimator refuses an anisotropy).
 			if ( adaptivityOptions.enabled && sourceOptions.anisotropy.given )
@@ -3614,6 +3685,7 @@ namespace meq
 				accuracy.fail( "BandEdgeTolerance", "is not a key: a mirror's band is the whole plasma, so nothing "
 				               "is tabulated beyond it to a tolerance (MIRROR-BAND-PLAN.md MB-0). Delete the key" );
 			accuracyOptions.target = accuracy.getFloatOr( "Target", accuracyOptions.target );
+			accuracyOptions.targetGiven = accuracy.has( "Target" );
 			if ( !( accuracyOptions.target > 0.0 && accuracyOptions.target < 1.0 ) )
 				accuracy.fail( "Target", "must be in ( 0, 1 ): it is the relative accuracy asked of a "
 				               "final quantity, 5e-7 by default, and the tolerances that follow it are "

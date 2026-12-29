@@ -18,19 +18,36 @@
 // smoothly capped at InnerWidthFraction times the vacuum's room past the
 // inner label (SMOOTH-LABEL-EXTENSION-PLAN.md section 2). At the default
 // third the cap takes gf1-jump's inner ramp to 0.027 in Psi, unresolved on
-// every rung this test can afford, and its ratios read 3.7 and then 1.6; at
-// 0.6 the ramp is its slope's, near 0.043, and they read 6.4 and then 9.5
-// (M-670). The default's convergence at the labels is a matter of
-// resolution, for adaptivity there (TODO, Adaptivity at a mirror's labels).
+// every rung this test can afford, and on rungs meshed separately its
+// ratios read 3.7 and then 1.6; at 0.6 the ramp is its slope's, near 0.043,
+// and they read 6.4 and then 9.5 (M-670). The default's convergence at the
+// labels is a matter of resolution, for adaptivity there (TODO, Adaptivity
+// at a mirror's labels).
 // The table handed in, below, runs at the default.
+//
+// THE RUNGS ARE ONE MESH REFINED: the PlasmaSize 0.1 half-disc refined
+// uniformly 0 to 3 times ([mesh] RefinementLevels), h 0.1 to 0.0125 in the
+// plasma box, whose edges the mesh aligns to and refinement keeps. Rungs
+// meshed by gmsh at each PlasmaSize are unrelated triangulations, each with
+// its own error pattern at the label, and two successive differences of
+// them scatter with the realisation: 5.82 and 4.23 on this machine's gmsh,
+// 12.1 and 2.66 on the CI image's (MEASUREMENTS.md M-783). Refined, the two
+// read 5.4 and 6.9 on each, from base meshes 74 of whose 302 plasma-box
+// nodes differ, and without the extension on the cut rule 2.5 and 2.1.
+//
+// THE MESH IS ITS OWN MIRROR IMAGE, [mesh.generate] Symmetric = true, and so
+// is every refinement of it. GF1 is up-down symmetric, so the field's part
+// odd in z is the triangulation's error alone, and an asymmetric
+// triangulation converges it unevenly from one mesh realisation to the
+// next: on the plane ends the inner label's even part reads 6.4 and then
+// 5.3, its odd part 4.6 and then 2.7 (MEASUREMENTS.md M-769). A symmetric
+// mesh has no odd part to scatter.
 //
 // THE MEASURE needs no reference: the four rungs' B at fixed points in a
 // strip of the finest rung's Psi, the three successive differences' largest
 // against the strip's largest |B|, and their two ratios, 4 at rate 2, BOTH
-// asserted: a steady rate. One ratio does not separate the extension from
-// the jump on these rungs: on the cut rule without the extension the inner
-// label's ratios are 2.0 and then 7.4 (MEASUREMENTS.md M-670). The points
-// are a fixed (R, z) lattice, |z| <= 1 to keep the throat's own cut out.
+// asserted: a steady rate. The points are a fixed (R, z) lattice, |z| <= 1
+// to keep the throat's own cut out.
 //
 // WHAT IT DOES NOT COVER. The outer label's extension is 6.4 mm at the
 // midplane, under h/2 on no rung this test can afford, so the outer label is
@@ -48,6 +65,7 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include "Gf1Jump.hpp"
 #include "SourceTree.hpp"
 
 #include "meq/Accuracy.hpp"
@@ -75,74 +93,14 @@
 namespace
 {
 	char const *const scratch = "label-extension-scratch";
-	char const *const caseDirectory = "tools/geq-benchmark/cases/gf1";
-	char const *const tables[] = { "n_electron", "n_carbon", "T_electron", "T_deuterium", "T_carbon", "omega" };
-	/// mb1.py's cut: Psi in [ alpha, 1 - alpha ] stretched to [ 0, 1 ].
-	double const alpha = 0.08;
-	int const cutKnots = 1025;
 	int const degree = 3;
+	/// The rungs' h in the plasma box: the PlasmaSize 0.1 mesh refined
+	/// uniformly 0 to 3 times (above).
 	std::array<double, 4> const plasmaSizes = { 0.1, 0.05, 0.025, 0.0125 };
+	double const basePlasmaSize = 0.1;
 	double const stripHalfWidth = 0.002;
 	/// The ladders' InnerWidthFraction: a ramp the rungs resolve (above).
 	double const rateInnerWidthFraction = 0.6;
-
-	/// The case's table @a stem cut and stretched as mb1.py cuts it, the
-	/// table's own cubic Hermite interpolant read at 1025 uniform knots.
-	std::vector<meq::Knot> cutKnotsOf( std::string const &stem )
-	{
-		std::ifstream in( meq::test::sourcePath( std::string( caseDirectory ) + "/" + stem + ".dat" ) );
-		BOOST_TEST_REQUIRE( static_cast<bool>( in ), "no table " << stem );
-		std::vector<std::array<double, 3>> rows;
-		std::string line;
-		while ( std::getline( in, line ) )
-		{
-			if ( line.empty() || line[ 0 ] == '#' )
-				continue;
-			std::istringstream row( line );
-			std::array<double, 3> r{};
-			row >> r[ 0 ] >> r[ 1 ] >> r[ 2 ];
-			rows.push_back( r );
-		}
-		BOOST_TEST_REQUIRE( rows.size() > 2u );
-		double const width = 1.0 - 2.0*alpha;
-		std::vector<meq::Knot> knots;
-		for ( int i = 0; i < cutKnots; ++i )
-		{
-			double const p = i/static_cast<double>( cutKnots - 1 );
-			double const x = alpha + width*p;
-			std::size_t lo = 0, hi = rows.size() - 1;
-			while ( hi - lo > 1 )
-			{
-				std::size_t const mid = ( lo + hi )/2;
-				( rows[ mid ][ 0 ] <= x ? lo : hi ) = mid;
-			}
-			double const h = rows[ hi ][ 0 ] - rows[ lo ][ 0 ];
-			double const s = ( x - rows[ lo ][ 0 ] )/h;
-			double const value = ( 2*s*s*s - 3*s*s + 1 )*rows[ lo ][ 1 ] + ( s*s*s - 2*s*s + s )*h*rows[ lo ][ 2 ]
-			                     + ( -2*s*s*s + 3*s*s )*rows[ hi ][ 1 ] + ( s*s*s - s*s )*h*rows[ hi ][ 2 ];
-			double const slope = ( ( 6*s*s - 6*s )*rows[ lo ][ 1 ] + ( 3*s*s - 4*s + 1 )*h*rows[ lo ][ 2 ]
-			                       + ( -6*s*s + 6*s )*rows[ hi ][ 1 ] + ( 3*s*s - 2*s )*h*rows[ hi ][ 2 ] )/h;
-			knots.push_back( meq::Knot{ p, value, slope*width } );
-		}
-		return knots;
-	}
-
-	/// cutKnotsOf( @a stem ) written into the scratch directory; its
-	/// absolute path.
-	std::string cutTable( std::string const &stem )
-	{
-		std::string const path = std::filesystem::absolute( std::string( scratch ) + "/" + stem + ".dat" ).string();
-		std::ofstream out( path );
-		out << "# " << stem << " of GF1 cut to [ " << alpha << ", " << 1.0 - alpha
-		    << " ] and stretched: tests/convergence/MirrorLabelExtension.cpp\n";
-		char buffer[ 96 ];
-		for ( meq::Knot const &k : cutKnotsOf( stem ) )
-		{
-			std::snprintf( buffer, sizeof buffer, "%.17e %.17e %.17e\n", k.psi, k.value, k.derivative );
-			out << buffer;
-		}
-		return path;
-	}
 
 	/// The arms: the extension at LabelOrder 1 on the fixed rule, the one it
 	/// runs on; without it on the fixed rule, one thing apart; and
@@ -155,31 +113,29 @@ namespace
 		CutRule
 	};
 
-	/// gf1-jump's configuration at @a plasmaSize, k = 3, its mesh @a mesh, as
-	/// @a arm has it; an extended arm at @a innerWidthFraction where given,
-	/// the default otherwise.
+	/// gf1-jump's configuration at h @a plasmaSize in the plasma box, k = 3:
+	/// its mesh @a mesh at PlasmaSize basePlasmaSize, refined uniformly to
+	/// @a plasmaSize ([mesh] RefinementLevels), as @a arm has it; an extended
+	/// arm at @a innerWidthFraction where given, the default otherwise.
 	std::string configText( double plasmaSize, std::string const &mesh, Arm arm,
 	                        std::optional<double> innerWidthFraction )
 	{
-		std::string text = meq::test::shippedConfig( std::string( caseDirectory ) + "/meq.toml" );
+		std::string text = meq::test::gf1jump::configText( scratch, "tests/convergence/MirrorLabelExtension.cpp" );
 		auto replace = [ &text ]( std::string const &from, std::string const &to )
 		{
 			std::size_t const at = text.find( from );
 			BOOST_TEST_REQUIRE( at != std::string::npos, "GF1's configuration has no " << from );
 			text.replace( at, from.size(), to );
 		};
-		for ( char const *stem : tables )
-		{
-			std::string const name = std::string( stem ) + ".dat\"";
-			std::size_t const at = text.find( name );
-			BOOST_TEST_REQUIRE( at != std::string::npos, "GF1's configuration names no " << name );
-			std::size_t const open = text.rfind( '"', at );
-			text.replace( open + 1, at + name.size() - 1 - ( open + 1 ), cutTable( stem ) );
-		}
-		replace( "File = \"mirror-gf1.msh\"", "File = \"" + mesh + "\"" );
+		int const levels = static_cast<int>( std::lround( std::log2( basePlasmaSize/plasmaSize ) ) );
+		BOOST_TEST_REQUIRE( ( levels >= 0 && basePlasmaSize/static_cast<double>( 1 << levels ) == plasmaSize ),
+		                    "h " << plasmaSize << " is not the base mesh's " << basePlasmaSize << " halved" );
+		replace( "File = \"mirror-gf1.msh\"", "File = \"" + mesh + "\"\nRefinementLevels = " + std::to_string( levels ) );
 		char size[ 64 ];
-		std::snprintf( size, sizeof size, "PlasmaSize = %.17g\n", plasmaSize );
+		std::snprintf( size, sizeof size, "PlasmaSize = %.17g\n", basePlasmaSize );
 		replace( "PlasmaSize = 0.1\n", size );
+		// Each rung's mesh its own mirror image (MEASUREMENTS.md M-769).
+		replace( "AlignPlasma = true\n", "AlignPlasma = true\nSymmetric = true\n" );
 		replace( "\nPolynomialDegree = 2\n", "\nPolynomialDegree = " + std::to_string( degree ) + "\nCutRule = "
 		                                         + ( arm == Arm::CutRule ? "true" : "false" ) + "\n" );
 		replace( "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( scratch ) + "\"\n" );
@@ -222,22 +178,21 @@ namespace
 		       : arm == Arm::FixedRule ? "fixed" : "cut";
 	}
 
-	/// The run's options at @a plasmaSize as @a arm has it, its mesh made
-	/// if it is not there yet.
+	/// The run's options at @a plasmaSize as @a arm has it, its base mesh
+	/// made by meq-run every time: its stamp keeps a current mesh and remakes
+	/// one the configuration's mesh command no longer describes, which a
+	/// file's existence cannot say.
 	meq::RunOptions rungOptions( double plasmaSize, Arm arm, std::string const &tag,
 	                             std::optional<double> innerWidthFraction )
 	{
-		std::string const mesh = std::string( "gf1-jump-h" ) + std::to_string( plasmaSize ) + ".msh";
+		std::string const mesh = std::string( "gf1-jump-h" ) + std::to_string( basePlasmaSize ) + ".msh";
 		std::string const text = configText( plasmaSize, mesh, arm, innerWidthFraction );
 		std::string const config = std::string( scratch ) + "/" + tag + ".toml";
 		std::ofstream( config ) << text;
-		if ( !std::filesystem::exists( mesh ) )
-		{
-			int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "
-			                                  + config + " > " + scratch + "/" + tag + "-mesh.log 2>&1" ).c_str() );
-			BOOST_TEST_REQUIRE( status == 0, "meq-run did not make " << mesh << "; see " << scratch << "/" << tag
-			                                 << "-mesh.log" );
-		}
+		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "
+		                                  + config + " > " + scratch + "/" + tag + "-mesh.log 2>&1" ).c_str() );
+		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make " << mesh << "; see " << scratch << "/" << tag
+		                                 << "-mesh.log" );
 		meq::RunOptions options;
 		options.configPath = config;
 		options.configText = text;
@@ -322,8 +277,8 @@ namespace
 		std::array<Rung, 4> rungs;
 		for ( std::size_t r = 0; r < plasmaSizes.size(); ++r )
 			rungs[ r ] = solveRung( plasmaSizes[ r ], arm );
-		std::printf( "\n  gf1-jump at k = %d, PlasmaSize %g to %g, %s: B's successive differences against the "
-		             "strip's |B| (Newton %d, %d, %d, %d)\n", degree, plasmaSizes.front(), plasmaSizes.back(),
+		std::printf( "\n  gf1-jump at k = %d, h %g to %g (PlasmaSize 0.1 refined), %s: B's successive differences "
+		             "against the strip's |B| (Newton %d, %d, %d, %d)\n", degree, plasmaSizes.front(), plasmaSizes.back(),
 		             arm == Arm::Extended ? "the extension at LabelOrder 1, InnerWidthFraction 0.6, on the fixed rule"
 		             : arm == Arm::FixedRule ? "no extension, the fixed rule" : "no extension, the cut rule",
 		             rungs[ 0 ].newton,
@@ -386,7 +341,7 @@ BOOST_AUTO_TEST_CASE( aTableHandedInIsExtendedAndItsResponseIsTheResolvesDiffere
 {
 	std::filesystem::create_directories( scratch );
 	std::string const slot = "species.electron.Density";
-	std::vector<meq::Knot> const knots = cutKnotsOf( "n_electron" );
+	std::vector<meq::Knot> const knots = meq::test::gf1jump::cutKnotsOf( "n_electron" );
 	auto tablesAt = [ & ]( std::vector<double> const &direction, double e )
 	{
 		std::vector<meq::Knot> moved = knots;
@@ -454,11 +409,11 @@ BOOST_AUTO_TEST_CASE( aTableHandedInIsExtendedAndItsResponseIsTheResolvesDiffere
 /*
  * THE CONTROLS, RUN BY NAME: the same ladder and the same assertion with the
  * key off, on the fixed rule (one thing apart) and on the cut rule (the
- * box's default). Both are red: on the fixed rule the finest rung's Newton
- * stalls near 4e-7 of its first residual, the jump with no edge term in its
- * Jacobian, and on the cut rule the ratios are 2.0 and then 7.4, F's jump
- * holding B to O(h) at the label on the coarser pair (MEASUREMENTS.md
- * M-670).
+ * box's default). Both are red: on rungs meshed separately the fixed rule's
+ * finest Newton stalls near 4e-7 of its first residual, the jump with no
+ * edge term in its Jacobian (MEASUREMENTS.md M-670), and on the refined
+ * rungs the cut rule's ratios are 2.5 and then 2.1, F's jump holding B to
+ * O(h) at the label (M-783).
  */
 BOOST_AUTO_TEST_CASE( theInnerLabelWithoutTheExtensionOnTheFixedRule, *boost::unit_test::disabled() )
 {

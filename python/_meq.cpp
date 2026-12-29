@@ -35,8 +35,11 @@
 #include "meq/BuildInfo.hpp"
 #include "meq/MirrorGeometry.hpp"
 #include "meq/ContentSource.hpp"
+#include "meq/DistributionMoments.hpp"
+#include "meq/HeldInput.hpp"
 #include "meq/Run.hpp"
 #include "meq/SessionInput.hpp"
+#include "meq/TransportCells.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -542,6 +545,37 @@ namespace
 				run->releaseSpareSolver();
 			}
 
+			void setContentChord( double theta, int uses )
+			{
+				run->setContentChord( theta, uses );
+			}
+
+			bool selectContentMomentOrders()
+			{
+				return run->selectContentMomentOrders();
+			}
+
+			/// Run::adapt(), a refusal as meq.ConfigError: a failed adapt is
+			/// not raised, since the session continues on the mesh it held.
+			meq::Run::AdaptReport adapt()
+			{
+				flushPython();
+				meq::Run::AdaptReport const report = run->adapt();
+				if ( report.outcome == meq::Run::AdaptReport::Outcome::Refused )
+					throw ConfigFailure( "meq: this session cannot adapt: " + report.reason );
+				return report;
+			}
+
+			std::uint64_t generation() const
+			{
+				return run->generation();
+			}
+
+			meq::Run::StateTimings stateTimings() const
+			{
+				return run->stateTimings();
+			}
+
 			std::shared_ptr<meq::EquilibriumSnapshot const> snapshot()
 			{
 				try
@@ -559,6 +593,15 @@ namespace
 				flushPython();
 				int const code = run->write();
 				raiseFor( code, "write" );
+				return code == meq::Solved;
+			}
+
+			/// Run::writeRestart(): `<stem>.nc` for the held state.
+			bool writeRestart( std::string const &stem )
+			{
+				flushPython();
+				int const code = run->writeRestart( stem );
+				raiseFor( code, "write_restart" );
 				return code == meq::Solved;
 			}
 
@@ -640,18 +683,64 @@ namespace
 		return py::cast<meq::BandProfile>( from[ key ] );
 	}
 
+	/// @a from as a dict that has every one of @a needed and nothing that is
+	/// neither there nor in @a allowed, or a refusal naming the entry.
+	py::dict partsOf( py::handle from, std::string const &whose, std::vector<std::string> const &needed,
+	                  std::vector<std::string> const &allowed )
+	{
+		py::dict const out = py::cast<py::dict>( from );
+		for ( std::string const &key : needed )
+			if ( !out.contains( key.c_str() ) )
+				throw ConfigFailure( "meq: " + whose + " states no \"" + key + "\"" );
+		for ( auto const &item : out )
+		{
+			std::string const key = py::cast<std::string>( item.first );
+			if ( std::find( needed.begin(), needed.end(), key ) == needed.end()
+			     && std::find( allowed.begin(), allowed.end(), key ) == allowed.end() )
+				throw ConfigFailure( "meq: " + whose + " has no part \"" + key + "\"" );
+		}
+		return out;
+	}
+
+	/// @a make()'s answer, an argument it cannot take refused as a
+	/// configuration's.
+	template <typename Make>
+	auto refusing( Make const &make )
+	{
+		try
+		{
+			return make();
+		}
+		catch ( std::invalid_argument const &error )
+		{
+			throw ConfigFailure( std::string( "meq: " ) + error.what() );
+		}
+	}
+
+	/// An array of any shape as its numbers, the last index fastest.
+	std::vector<double> flat( py::handle from )
+	{
+		auto const array = py::array_t<double, py::array::c_style | py::array::forcecast>::ensure( from );
+		if ( !array )
+			throw py::error_already_set();
+		return std::vector<double>( array.data(), array.data() + array.size() );
+	}
+
 	/*
 	 * resolve()'s arguments as a meq::SessionInput: `profiles` as the
 	 * constructors take them, `species` as {name: {"maxwellians": [{"content",
-	 * "density", "temperature", "rotation"}, ...], "numerical": {"cells",
-	 * "connectivity", "degree", "basis", "geometry", "values"}}} with every
+	 * "density", "temperature", "rotation"}, ...], "numerical": {"degree",
+	 * "open_below", "cells", "values", "slopes", "temperature"}}} with every
 	 * profile a meq.BandTable on the band -- a content as its moments --
 	 * and `angular_momentum` the angular momentum's moments, a meq.BandTable:
-	 * the content of DM3 under route A, its parts the run cannot read yet
-	 * refused there by name.
+	 * the content of DM3 under route A; and `held` a held plasma's fields
+	 * (SessionInput::held), {"faces", "degree", "heights", "potential",
+	 * "rotation", "midplane_radius", "field_nodes", "potential_nodes",
+	 * "margin"}, the last three with defaults, every profile then on the
+	 * transport cells' nodes.
 	 */
 	meq::SessionInput sessionInput( py::dict const &profiles, py::object const &species,
-	                                py::object const &angularMomentum )
+	                                py::object const &angularMomentum, py::object const &heldFields )
 	{
 		meq::SessionInput input;
 		splitProfiles( profiles, input.profiles, input.bandProfiles );
@@ -674,17 +763,48 @@ namespace
 					}
 				if ( content.contains( "numerical" ) && !content[ "numerical" ].is_none() )
 				{
-					py::dict const f = py::cast<py::dict>( content[ "numerical" ] );
-					out.numerical.cellCount = py::cast<std::size_t>( f[ "cells" ] );
-					out.numerical.connectivity = py::cast<std::vector<std::size_t>>( f[ "connectivity" ] );
+					std::string const whose = "species \"" + name + "\"'s numerical part";
+					py::dict const f = partsOf( content[ "numerical" ], whose,
+						{ "degree", "open_below", "cells", "values", "slopes" }, { "temperature" } );
 					out.numerical.degree = py::cast<int>( f[ "degree" ] );
-					out.numerical.basis = py::cast<std::string>( f[ "basis" ] );
-					out.numerical.geometry = py::cast<meq::BandProfile>( f[ "geometry" ] );
-					out.numerical.values = py::cast<meq::BandProfile>( f[ "values" ] );
+					for ( py::handle one : f[ "open_below" ] )
+						out.numerical.openBelow.push_back( py::cast<bool>( one ) ? 1 : 0 );
+					out.numerical.cells = flat( f[ "cells" ] );
+					out.numerical.values = flat( f[ "values" ] );
+					out.numerical.slopes = flat( f[ "slopes" ] );
+					if ( f.contains( "temperature" ) && !f[ "temperature" ].is_none() )
+						out.numerical.temperature = flat( f[ "temperature" ] );
 				}
 			}
 		if ( !angularMomentum.is_none() )
 			input.angularMomentum = py::cast<meq::BandProfile>( angularMomentum );
+		if ( !heldFields.is_none() )
+		{
+			py::dict const h = partsOf( heldFields, "a held plasma",
+				{ "faces", "degree", "heights", "potential", "rotation", "midplane_radius" },
+				{ "field_nodes", "potential_nodes", "margin" } );
+			meq::HeldFields &held = input.held;
+			held.faces = flat( h[ "faces" ] );
+			held.degree = py::cast<int>( h[ "degree" ] );
+			std::vector<double> const heights = flat( h[ "heights" ] );
+			if ( heights.size() != 2 )
+				throw ConfigFailure( "meq: a held plasma's heights are the two its potential's block runs between, m" );
+			held.low = heights[ 0 ];
+			held.high = heights[ 1 ];
+			held.potential = py::cast<meq::BandProfile>( h[ "potential" ] );
+			held.rotation = py::cast<meq::BandProfile>( h[ "rotation" ] );
+			held.midplaneRadius = py::cast<meq::BandProfile>( h[ "midplane_radius" ] );
+			if ( h.contains( "field_nodes" ) )
+				held.fieldNodes = py::cast<std::size_t>( h[ "field_nodes" ] );
+			if ( h.contains( "potential_nodes" ) )
+				held.potentialNodes = py::cast<std::size_t>( h[ "potential_nodes" ] );
+			if ( h.contains( "margin" ) )
+				held.margin = py::cast<double>( h[ "margin" ] );
+			// Empty faces are the mode not stated, which a caller who wrote
+			// `held` did not mean.
+			if ( held.empty() )
+				throw ConfigFailure( "meq: a held plasma's faces are empty" );
+		}
 		return input;
 	}
 }
@@ -743,6 +863,54 @@ namespace
 		out[ "dn_hat_dx" ] = nHatX;
 		out[ "n_j" ] = nj;
 		out[ "dn_j_dx" ] = njX;
+		if ( !lines.front().content.empty() )
+		{
+			auto const column = [ & ]( auto const &of )
+			{
+				std::vector<double> values;
+				for ( auto const &line : lines )
+					values.push_back( of( line ) );
+				return numbers( values, { n } );
+			};
+			using Line = meq::EquilibriumSnapshot::ContentLine;
+			py::dict content;
+			for ( auto const &entry : lines.front().content )
+				content[ py::str( entry.first ) ] = column( [ & ]( Line const &l ) { return l.content.at( entry.first ); } );
+			out[ "content" ] = content;
+			out[ "angular_momentum" ] = column( []( Line const &l ) { return l.angularMomentum; } );
+			out[ "residual_charge" ] = column( []( Line const &l ) { return l.residualCharge; } );
+		}
+		return std::move( out );
+	}
+
+	/// A held plasma's lines, as Snapshot.held_lines gives them.
+	py::object heldLinesOf( std::vector<meq::EquilibriumSnapshot::HeldLine> const &lines )
+	{
+		if ( lines.empty() )
+			return py::none();
+		using Line = meq::EquilibriumSnapshot::HeldLine;
+		auto const column = [ & ]( auto const &of )
+		{
+			std::vector<double> values;
+			for ( Line const &line : lines )
+				values.push_back( of( line ) );
+			return numbers( values, { static_cast<py::ssize_t>( lines.size() ) } );
+		};
+		py::dict out, content, continuation;
+		for ( auto const &entry : lines.front().content )
+			content[ py::str( entry.first ) ] = column( [ & ]( Line const &l ) { return l.content.at( entry.first ); } );
+		for ( auto const &entry : lines.front().continuation )
+			continuation[ py::str( entry.first ) ]
+				= column( [ & ]( Line const &l ) { return l.continuation.at( entry.first ); } );
+		for ( auto const &[ name, member ] : { std::pair{ "psi_n", &Line::psiN }, { "angular_momentum", &Line::angularMomentum },
+		                                       { "residual_charge", &Line::residualCharge },
+		                                       { "residual_charge_z", &Line::residualChargeZ },
+		                                       { "delta_low", &Line::deltaLow }, { "delta_high", &Line::deltaHigh },
+		                                       { "delta_high_z", &Line::deltaHighZ }, { "mirror_margin", &Line::mirrorMargin },
+		                                       { "mirror_margin_z", &Line::mirrorMarginZ } } )
+			out[ name ] = column( [ member ]( Line const &l ) { return l.*member; } );
+		out[ "content" ] = content;
+		out[ "continuation" ] = continuation;
 		return std::move( out );
 	}
 
@@ -895,6 +1063,46 @@ class Lines(dict):
 	      "whole plasma, exact; a meq.BandTable in the same layout, value[ i ] against "
 	      "knot i's value function and derivative[ i ] against its slope function. "
 	      "What resolve() takes as a content and as the angular momentum." );
+	m.def( "transport_nodes", []( std::vector<double> const &faces, int degree )
+	      {
+	          std::vector<double> const nodes = refusing( [ & ] { return meq::TransportCells( faces, degree ).nodes(); } );
+	          return numbers( nodes, { static_cast<py::ssize_t>( nodes.size() ) } );
+	      },
+	      py::arg( "faces" ), py::arg( "degree" ),
+	      "The nodes of a discontinuous transport grid of `degree` on the cells between "
+	      "`faces`, psi_n: degree + 1 Chebyshev nodes of the first kind in each, MaNTA's. "
+	      "Where a held plasma's profiles are given (Session.resolve())." );
+	m.def( "distribution_nodes", []( int degree )
+	      {
+	          std::vector<double> const nodes = refusing( [ & ] { return meq::distributionNodes( degree ); } );
+	          return numbers( nodes, { static_cast<py::ssize_t>( nodes.size() ) } );
+	      },
+	      py::arg( "degree" ),
+	      "The degree + 1 Gauss-Legendre nodes on [0, 1] that f_s's coefficients on a cell "
+	      "are values at, across mu and from the cell's lower edge in E to its upper." );
+	m.def( "potential_on_heights", []( py::array_t<double, py::array::c_style | py::array::forcecast> const &z,
+	                                   py::object const &zSlope, py::object const &value, py::object const &slope,
+	                                   double low, double high, std::size_t count )
+	      {
+	          if ( z.ndim() != 2 )
+	              throw ConfigFailure( "meq.potential_on_heights: z is shaped (lines, nodes)" );
+	          meq::LinePotentials lines;
+	          lines.nodes = static_cast<std::size_t>( z.shape( 1 ) );
+	          lines.z = flat( z );
+	          lines.zSlope = flat( zSlope );
+	          lines.value = flat( value );
+	          lines.slope = flat( slope );
+	          meq::PotentialOnHeights const out
+	              = refusing( [ & ] { return meq::potentialOnHeights( lines, low, high, count ); } );
+	          std::vector<py::ssize_t> const shape = { z.shape( 0 ), static_cast<py::ssize_t>( count ) };
+	          return py::make_tuple( numbers( out.value, shape ), numbers( out.slope, shape ) );
+	      },
+	      py::arg( "z" ), py::arg( "dz_dx" ), py::arg( "value" ), py::arg( "slope" ), py::arg( "low" ),
+	      py::arg( "high" ), py::arg( "count" ),
+	      "phi on field lines, `value` with its psi_n-slope at the lines' own nodes at fixed "
+	      "s, each shaped (lines, nodes) as `z` and its slope are, at `count` uniform "
+	      "heights from `low` to `high`: (value, slope), the slope at fixed z, what a held "
+	      "plasma's 'potential' is a meq.BandTable of." );
 	m.def( "build_info", []()
 	{
 		py::dict info;
@@ -1169,8 +1377,9 @@ class Lines(dict):
 		      "Solve, and refine if the configuration asks. Raises "
 		      "meq.SolveError where meq exits 2. AGAIN after set_profile(): a "
 		      "warm re-solve, restarted exactly from the last state on the same "
-		      "mesh; one that fails leaves the Equilibrium as it was. A "
-		      "configuration with [adaptivity] solves once." )
+		      "mesh; one that fails leaves the Equilibrium as it was. Under "
+		      "[adaptivity] on the curved path the re-solve is on the mesh the "
+		      "loop reached, solved once there; on the fitted path it is refused." )
 		.def( "write", &Equilibrium::write,
 		      "Write what [output] and the options ask for. False where an "
 		      "inverse solve met its targets only at a best fit (meq's exit "
@@ -1181,7 +1390,16 @@ class Lines(dict):
 		"Equilibrium holds. No later resolve() changes it." )
 		.def_property_readonly( "sequence", []( Snapshot const &s ) { return s.held->sequence; },
 		      "Which of its session's solves it is, from one." )
+		.def_property_readonly( "generation", []( Snapshot const &s ) { return s.held->generation; },
+		      "The mesh generation it was solved on (Session.adapt()): its state is "
+		      "numbered by that mesh, so a session of a later generation refuses it." )
 		.def_property_readonly( "newton_iterations", []( Snapshot const &s ) { return s.held->newtonIterations; } )
+		.def_property_readonly( "mesh", []( Snapshot const &s ) -> py::object
+		      {
+		          return s.held->mesh ? py::cast( *s.held->mesh ) : py::none();
+		      },
+		      "The mesh its state is numbered by, as MFEM's text: its generation's, "
+		      "shared by every snapshot of that generation." )
 		.def_property_readonly( "psi_inner", []( Snapshot const &s ) -> py::object
 		      {
 		          return s.held->hasPsiInner ? py::cast( s.held->psiInner ) : py::none();
@@ -1296,12 +1514,13 @@ class Lines(dict):
 		          out[ "band_psi_nodes" ] = s.held->mirrorDecisions.bandPsiNodes;
 		          out[ "band_sigma_nodes" ] = s.held->mirrorDecisions.bandSigmaNodes;
 		          out[ "band_sigma_domains" ] = s.held->mirrorDecisions.bandSigmaDomains;
+		          out[ "field_degree" ] = s.held->mirrorDecisions.fieldDegree;
 		          return out;
 		      },
 		      "The decisions the lines were read at, frozen for the session: the "
 		      "lines' psi_n and the values-only lines' (output_psi_n), the node "
-		      "count along them, and the band's three counts "
-		      "(psi nodes, sigma nodes a domain, sigma domains)." )
+		      "count along them, the band's three counts (psi nodes, sigma nodes a "
+		      "domain, sigma domains), and the degree of B's fit along each line." )
 		.def_property_readonly( "midplane_gauge_knots", []( Snapshot const &s )
 		      {
 		          return numbers( s.held->midplaneGaugeKnots,
@@ -1410,28 +1629,49 @@ class Lines(dict):
 		      {
 		          return contentLinesOf( s.held->contentLines );
 		      },
-		      "Route A's outputs on lines()' lines, a content-driven session's (None "
-		      "off one): 'crossing', the gauge's R_0 at the line's label, where phi is "
+		      "Route A's outputs on lines()' lines, a content-driven session's or a "
+		      "held plasma's (None elsewhere): 'crossing', the gauge's R_0 at the line's label, where phi is "
 		      "zero (m); 'omega' (rad/s), 'phi_j' at the s nodes (V; the throats the "
 		      "first and the last), by species 'n_hat' (m^-3, the electrons' "
 		      "included) and 'n_j' at the nodes, each with its x-derivative at "
-		      "fixed s ('domega_dx', 'dphi_j_dx', 'dn_hat_dx', 'dn_j_dx')." )
+		      "fixed s ('domega_dx', 'dphi_j_dx', 'dn_hat_dx', 'dn_j_dx'). Of a held "
+		      "plasma they are what was handed, read on the answer's lines, 'n_hat' "
+		      "where phi = 0 at R_0 and B is the line's midplane B, with 'content' "
+		      "by species, 'angular_momentum' and 'residual_charge', as held_lines." )
+		.def_property_readonly( "held_lines", []( Snapshot const &s ) -> py::object
+		      {
+		          return heldLinesOf( s.held->heldLines );
+		      },
+		      "What a held plasma's answer says of it, line by line at the transport "
+		      "grid's nodes (None off one): 'psi_n'; 'content' by species, V' <n_s> per "
+		      "unit psi_n, and 'angular_momentum' (kg m^2/s per unit psi_n), as "
+		      "delivered_contents; 'residual_charge', the largest |Sum_s Z_s n_s| over "
+		      "half of Sum_s |Z_s| n_s, and 'residual_charge_z' where; 'delta_low' and "
+		      "'delta_high', Delta = mu0 (p_par - p_perp)/B^2's range, the firehose limit "
+		      "1, and 'delta_high_z'; 'mirror_margin', the least of 1 + (mu0/B) "
+		      "dp_perp/dB, the mirror limit 0, and 'mirror_margin_z'; and 'continuation' "
+		      "by species with an f_s, how far it was read below an open edge, over its "
+		      "cells' height." )
 		.def_property_readonly( "output_content_lines", []( Snapshot const &s ) -> py::object
 		      {
 		          return contentLinesOf( s.held->outputContentLines );
 		      },
 		      "The same on lines( output = True )'s lines, the values-only ones (None "
-		      "without them, or off a content-driven session)." );
+		      "without them, or off a content-driven session and a held plasma)." );
 
 	py::class_<Session>( m, "Session",
 		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )
 		.def( py::init( []( std::string const &path, bool meshReady, py::dict const &profiles,
 		                    py::object const &mirrorLines, std::size_t bandPsiNodes,
-		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains, bool profile,
-		                    py::object const &outputLines, std::optional<int> reproducible )
+		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains, std::size_t fieldDegree,
+		                    bool profile, py::object const &outputLines, std::optional<int> reproducible,
+		                    std::string const &restartFrom, py::object const &species,
+		                    py::object const &angularMomentum )
 		      {
 		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles, reproducible );
 		          options.configPath = path;
+		          options.restartFrom = restartFrom;
+		          options.opening = sessionInput( py::dict(), species, angularMomentum, py::none() );
 		          if ( !mirrorLines.is_none() )
 		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
 		          if ( !outputLines.is_none() )
@@ -1439,13 +1679,16 @@ class Lines(dict):
 		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
 		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
 		          options.mirrorDecisions.bandSigmaDomains = bandSigmaDomains;
+		          options.mirrorDecisions.fieldDegree = fieldDegree;
 		          return std::make_unique<Session>( options );
 		      } ),
 		      py::arg( "path" ), py::kw_only(), py::arg( "mesh_ready" ) = false,
 		      py::arg( "profiles" ) = py::dict(), py::arg( "mirror_lines" ) = py::none(),
 		      py::arg( "band_psi_nodes" ) = 0, py::arg( "band_sigma_nodes" ) = 0,
-		      py::arg( "band_sigma_domains" ) = 0, py::arg( "profile" ) = false,
+		      py::arg( "band_sigma_domains" ) = 0, py::arg( "field_degree" ) = 0, py::arg( "profile" ) = false,
 		      py::arg( "output_lines" ) = py::none(), py::arg( "trace_solver_reproducible" ) = py::none(),
+		      py::arg( "restart_from" ) = "", py::arg( "species" ) = py::none(),
+		      py::arg( "angular_momentum" ) = py::none(),
 		      "Read a configuration, set the run up and solve it, as "
 		      "meq.Equilibrium(path).solve() does. `profiles` and `profile` as "
 		      "Equilibrium's: `profile` prints the bordered Newton's step table "
@@ -1454,23 +1697,33 @@ class Lines(dict):
 		      "code reads, in the band [0, 1], the whole plasma, frozen for the session with the "
 		      "rest of the extraction's decisions; `band_psi_nodes`, "
 		      "`band_sigma_nodes` and `band_sigma_domains` fix the counts of the "
-		      "band the lines are read off, 0 deriving each; `output_lines`, the psi_n "
+		      "band the lines are read off and `field_degree` the degree of B's fit "
+		      "along each, 0 deriving each; `output_lines`, the psi_n "
 		      "of lines read for their values only (a transport code's output "
 		      "points), at every state beside mirror_lines and never among a "
 		      "response's (Snapshot.lines( output = True )). `trace_solver_reproducible` as "
-		      "Equilibrium's. Raises meq.ConfigError where "
+		      "Equilibrium's. `restart_from`: a .nc this configuration's run or "
+		      "session wrote (write_restart()), to open from -- on its mesh, the "
+		      "adapted one an adaptive file carries, the exact restart; and "
+		      "`species` and `angular_momentum`, beside it only, the inputs to open "
+		      "at, as resolve() takes them, so that at the file's own inputs the "
+		      "session opens in no Newton step. Raises meq.ConfigError where "
 		      "meq exits 1 and meq.SolveError where it exits 2." )
 		.def_static( "from_dict",
 		      []( py::dict const &config, std::string const &baseDir, std::string const &name,
 		          bool meshReady, py::dict const &profiles, py::object const &mirrorLines,
 		          std::size_t bandPsiNodes, std::size_t bandSigmaNodes, std::size_t bandSigmaDomains,
-		          bool profile, py::object const &outputLines, std::optional<int> reproducible )
+		          std::size_t fieldDegree, bool profile, py::object const &outputLines, std::optional<int> reproducible,
+		          std::string const &restartFrom, py::object const &species, py::object const &angularMomentum )
 		      {
 		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles, reproducible );
 		          options.configPath = name;
+		          options.restartFrom = restartFrom;
+		          options.opening = sessionInput( py::dict(), species, angularMomentum, py::none() );
 		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
 		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
 		          options.mirrorDecisions.bandSigmaDomains = bandSigmaDomains;
+		          options.mirrorDecisions.fieldDegree = fieldDegree;
 		          options.configText = toml::format( tomlFromPy( config ) );
 		          options.baseDirectory = baseDir;
 		          if ( !mirrorLines.is_none() )
@@ -1483,23 +1736,27 @@ class Lines(dict):
 		      py::arg( "mesh_ready" ) = false, py::arg( "profiles" ) = py::dict(),
 		      py::arg( "mirror_lines" ) = py::none(), py::arg( "band_psi_nodes" ) = 0,
 		      py::arg( "band_sigma_nodes" ) = 0, py::arg( "band_sigma_domains" ) = 0,
-		      py::arg( "profile" ) = false, py::arg( "output_lines" ) = py::none(),
+		      py::arg( "field_degree" ) = 0, py::arg( "profile" ) = false, py::arg( "output_lines" ) = py::none(),
 		      py::arg( "trace_solver_reproducible" ) = py::none(),
+		      py::arg( "restart_from" ) = "", py::arg( "species" ) = py::none(),
+		      py::arg( "angular_momentum" ) = py::none(),
 		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict; "
-		      "`trace_solver_reproducible` as Equilibrium's." )
+		      "`trace_solver_reproducible`, `restart_from`, `species` and "
+		      "`angular_momentum` as Session's." )
 		.def( "resolve", []( Session &self, py::dict const &profiles, py::object const &species,
-		                     py::object const &angularMomentum, py::object const &warm, int stallLimit )
+		                     py::object const &angularMomentum, py::object const &warm, int stallLimit,
+		                     py::object const &held )
 		      {
 		          std::shared_ptr<meq::EquilibriumSnapshot const> start;
 		          if ( !warm.is_none() )
 		              start = py::cast<Snapshot const &>( warm ).held;
-		          meq::SessionInput input = sessionInput( profiles, species, angularMomentum );
+		          meq::SessionInput input = sessionInput( profiles, species, angularMomentum, held );
 		          input.stallLimit = stallLimit;
 		          self.resolve( input, start );
 		      },
 		      py::kw_only(), py::arg( "profiles" ) = py::dict(), py::arg( "species" ) = py::none(),
 		      py::arg( "angular_momentum" ) = py::none(), py::arg( "warm" ) = py::none(),
-		      py::arg( "stall_limit" ) = 0,
+		      py::arg( "stall_limit" ) = 0, py::arg( "held" ) = py::none(),
 		      "Solve again with these tables, warm from `warm` (a Snapshot of this "
 		      "session) or the state the session holds. `profiles` maps slots to "
 		      "meq.Table or meq.BandTable, the rest standing as they were; "
@@ -1508,24 +1765,203 @@ class Lines(dict):
 		      "meq.BandTable, a content as its moments against MEQ's face-knot basis -- "
 		      "and `angular_momentum` the angular momentum's moments, stated with the "
 		      "contents (route A: omega, the midplane densities and phi are MEQ's); "
-		      "what MEQ's source cannot read yet is refused. `stall_limit`, beside a box: "
+		      "what MEQ's source cannot read yet is refused. `held` is the other way "
+		      "round, a held plasma: phi, omega and every species' distribution given "
+		      "and not found, on the nodes of a discontinuous transport grid "
+		      "(transport_nodes()), nothing made neutral and no content asked for. "
+		      "It is {'faces' (psi_n, 0 to 1), 'degree', 'heights' (low, high), "
+		      "'potential' (V, a block at uniform z between the heights a node; "
+		      "potential_on_heights()), 'rotation', 'midplane_radius' (R_0, which the "
+		      "potential energy is measured from)}, each profile a meq.BandTable on "
+		      "those nodes, with 'field_nodes', 'potential_nodes' and 'margin' the "
+		      "pressure table's; every species then states 'maxwellians', each by its "
+		      "density where phi = 0 at R_0 and its temperature, a 'numerical' f_s, "
+		      "or both. f_s is {'degree', 'open_below' (a cell), 'cells' (nodes, "
+		      "cells, 6), 'values' and 'slopes' (nodes, cells, degree + 1, degree + "
+		      "1), 'temperature' (nodes,)}: on each surface a polynomial on each "
+		      "( E, mu ) cell at distribution_nodes( degree ), mu's index before E's, "
+		      "the cell's six its mu at the low and the high side (J/T) and E on the "
+		      "lower edge at each and on the upper (J), 'slopes' df_s/dpsi_n at fixed "
+		      "( E, mu ), and both times exp( -E/T ) where 'temperature' is given. "
+		      "`stall_limit`, beside a box: "
 		      "give up after that many consecutive Newton steps damped below 1/64 "
 		      "(a crawl), 0 to run a crawl on. A resolve that fails "
 		      "leaves the session as it was." )
 		.def( "hold", []( Session &self, Snapshot const &snapshot, py::dict const &profiles,
-		                  py::object const &species, py::object const &angularMomentum )
+		                  py::object const &species, py::object const &angularMomentum, py::object const &held )
 		      {
-		          meq::SessionInput input = sessionInput( profiles, species, angularMomentum );
+		          meq::SessionInput input = sessionInput( profiles, species, angularMomentum, held );
 		          input.hold = true;
 		          self.resolve( input, snapshot.held );
 		      },
 		      py::arg( "snapshot" ), py::kw_only(), py::arg( "profiles" ) = py::dict(),
 		      py::arg( "species" ) = py::none(), py::arg( "angular_momentum" ) = py::none(),
+		      py::arg( "held" ) = py::none(),
 		      "Hold `snapshot` (a Snapshot of this session) as the session's state, "
 		      "with no Newton step: its state, labels and gauge knots to the bit, and "
 		      "snapshot() that very Snapshot. The inputs are the ones it was solved at, "
 		      "as resolve() takes them; others are refused (meq.ConfigError). What "
 		      "apply_response() linearises at, after a resolve elsewhere." )
+		.def( "adapt", []( Session &self )
+		      {
+		          meq::Run::AdaptReport const report = self.adapt();
+		          char const *outcome = "unchanged";
+		          if ( report.outcome == meq::Run::AdaptReport::Outcome::Adapted )
+		              outcome = "adapted";
+		          else if ( report.outcome == meq::Run::AdaptReport::Outcome::Failed )
+		              outcome = "failed";
+		          py::dict out;
+		          out[ "outcome" ] = outcome;
+		          out[ "reason" ] = report.reason;
+		          out[ "estimate_before" ] = report.estimateBefore;
+		          out[ "estimate_after" ] = report.estimateAfter;
+		          out[ "target" ] = report.target;
+		          out[ "aim" ] = report.aim;
+		          out[ "cycles" ] = report.cycles;
+		          out[ "elements_before" ] = report.elementsBefore;
+		          out[ "elements_after" ] = report.elementsAfter;
+		          out[ "generation" ] = report.generation;
+		          return out;
+		      },
+		      "Adapt the mesh at a safe point (ADAPTIVE-SESSION-PLAN.md section 2): "
+		      "the held state's estimate against the target first, and at or below it "
+		      "nothing moves ('unchanged'); above it the [adaptivity] loop runs again "
+		      "from the opening mesh, warm from the held answer, to the aim, at the "
+		      "same inputs ('adapted', the next mesh generation). With [accuracy] "
+		      "Target and no [adaptivity] TargetError the estimate is the served "
+		      "slots', the target Target and the aim SessionMargin x Target; with "
+		      "TargetError, eta, and both TargetError. An adapt that fails "
+		      "leaves the session as it was ('failed', with its reason). A dict: "
+		      "outcome, reason, estimate_before, estimate_after, target, aim, cycles, "
+		      "elements_before, elements_after, generation. Raises meq.ConfigError "
+		      "where the session cannot adapt (no [adaptivity], the fitted path). "
+		      "A Snapshot of an older generation is refused by resolve() and hold()." )
+		.def_property_readonly( "generation", &Session::generation,
+		      "The mesh generation the session holds: 0 for its first mesh, one more "
+		      "for each adapt that changed it." )
+		.def( "timings", []( Session const &self )
+		      {
+		          meq::Run::StateTimings const t = self.stateTimings();
+		          py::dict out;
+		          auto const leg = [ &out ]( char const *name, meq::Run::StateTimings::Clock const &c )
+		          {
+		              out[ name ] = py::make_tuple( c.wall, c.cpu );
+		          };
+		          out[ "newton_iterations" ] = t.newtonIterations;
+		          leg( "solve", t.solve );
+		          leg( "build", t.build );
+		          leg( "check", t.check );
+		          leg( "post", t.post );
+		          leg( "estimate", t.estimate );
+		          leg( "band_solve", t.bandSolve );
+		          leg( "band_read", t.bandRead );
+		          leg( "band_tangent", t.bandTangent );
+		          leg( "snapshot", t.snapshot );
+		          leg( "newton_total", t.newtonTotal );
+		          leg( "residual", t.residual );
+		          leg( "gradient", t.gradient );
+		          leg( "trace_factor", t.traceFactor );
+		          leg( "trace_solve", t.traceSolve );
+		          leg( "npc_traversal", t.npcTraversal );
+		          leg( "constraint", t.constraint );
+		          leg( "border_assembly", t.borderAssembly );
+		          leg( "border_solve", t.borderSolve );
+		          leg( "prepare", t.prepare );
+		          leg( "component", t.component );
+		          leg( "content_step", t.contentStep );
+		          leg( "content_refresh", t.contentRefresh );
+		          leg( "content_elimination", t.contentElimination );
+		          out[ "content_elimination_entries" ] = t.contentEliminationEntries;
+		          out[ "content_elimination_dense_entries" ] = t.contentEliminationDenseEntries;
+		          leg( "content_columns", t.contentStepParts[ 0 ] );
+		          leg( "content_face_columns", t.contentStepParts[ 1 ] );
+		          leg( "content_moment_rows", t.contentStepParts[ 2 ] );
+		          leg( "content_point_sums", t.contentStepParts[ 3 ] );
+		          leg( "content_rows_lu", t.contentStepParts[ 4 ] );
+		          out[ "content_steps_prepared" ] = t.contentStepsPrepared;
+		          out[ "content_refreshes" ] = t.contentRefreshes;
+		          out[ "content_steps_held" ] = t.contentStepsHeld;
+		          leg( "content_point_build", t.contentPointBuild );
+		          leg( "content_motion_build", t.contentMotionBuild );
+		          out[ "content_point_builds" ] = t.contentPointBuilds;
+		          out[ "content_point_serves" ] = t.contentPointServes;
+		          out[ "content_motion_builds" ] = t.contentMotionBuilds;
+		          out[ "content_conductor_gradient_thread_seconds" ] = t.contentConductorGradientThreadSeconds;
+		          out[ "content_conductor_gradient_calls" ] = t.contentConductorGradientCalls;
+		          out[ "content_point_build_points" ] = t.contentPointBuildPoints;
+		          out[ "content_motion_build_points" ] = t.contentMotionBuildPoints;
+		          out[ "content_point_build_raised_points" ] = t.contentPointBuildRaisedPoints;
+		          out[ "content_motion_build_raised_points" ] = t.contentMotionBuildRaisedPoints;
+		          out[ "content_moment_order" ] = t.contentMomentOrder;
+		          out[ "content_moment_raised_order" ] = t.contentMomentRaisedOrder;
+		          if ( t.contentMomentSelection )
+		          {
+			          auto const &m = *t.contentMomentSelection;
+			          py::dict selection;
+			          selection[ "floor" ] = m.floor;
+			          selection[ "top" ] = m.top;
+			          selection[ "reference" ] = m.reference;
+			          selection[ "orders" ] = m.orders;
+			          selection[ "budget" ] = m.budget;
+			          selection[ "estimate_at_floor" ] = m.estimateAtFloor;
+			          selection[ "estimate_selected" ] = m.estimateSelected;
+			          selection[ "seconds" ] = m.seconds;
+			          selection[ "at_floor" ] = m.atFloor;
+			          selection[ "at_top" ] = m.atTop;
+			          selection[ "whole_at_floor" ] = m.wholeAtFloor;
+			          selection[ "cut_at_floor" ] = m.cutAtFloor;
+			          out[ "content_moment_selection" ] = selection;
+		          }
+		          return out;
+		      },
+		      "Where the held state's time went (meq::Run::stateTimings()): "
+		      "{leg: (wall, cpu)} in seconds, cpu the process's CPU seconds, so "
+		      "cpu/wall is the leg's busy cores, and newton_iterations. 'snapshot' "
+		      "contains 'post', 'band_solve' and 'band_read'; 'solve' contains "
+		      "'newton_total', which contains the Newton's legs, disjoint: residual, "
+		      "gradient, trace_factor, trace_solve, npc_traversal, constraint, "
+		      "border_assembly, border_solve, prepare, component (the plasma fill) and "
+		      "Route A's content_step, content_refresh and content_elimination, whose "
+		      "content_step cpu is its parts'. content_step's parts, inside it and "
+		      "tiling it but for its set-up: content_columns, content_face_columns, "
+		      "content_moment_rows, content_point_sums and content_rows_lu; with "
+		      "content_steps_prepared and content_refreshes, counts. Locating the "
+		      "moments' points: content_point_build, the builds without the motion "
+		      "(refreshes the cache did not serve), content_point_serves the refreshes "
+		      "whose points were the held set's instead, and content_motion_build, with it "
+		      "(inside content_moment_rows, whose rest is the rows' scatter), counted "
+		      "by content_point_builds and content_motion_builds; inside the latter, "
+		      "the coil field's gradient as content_conductor_gradient_thread_seconds "
+		      "(summed over threads: compare content_motion_build's cpu) and "
+		      "content_conductor_gradient_calls; the points the builds laid, summed, as "
+		      "content_point_build_points and content_motion_build_points, and of them the "
+		      "points laid above the base order as content_point_build_raised_points "
+		      "and content_motion_build_raised_points; the last build's base order and its highest "
+		      "order on a knot interval as content_moment_order and content_moment_raised_order (equal "
+		      "where nothing is raised). Where the moments' order is chosen per knot interval "
+		      "(ContentMomentOrder below the target's), content_moment_selection: floor, top, "
+		      "reference, orders (one an interval, 0 the inner label's), budget, estimate_at_floor, "
+		      "estimate_selected, seconds, and each interval's estimate at_floor, at_top, "
+		      "whole_at_floor and cut_at_floor, relative to each block's largest knot value. The content rows' entries the elimination multiplied, "
+		      "content_elimination_entries, against what the full rows would have had, "
+		      "content_elimination_dense_entries. A resolve starts the counts at zero. Timings, not "
+		      "answers." )
+		.def( "select_content_moment_orders", &Session::selectContentMomentOrders,
+		      "Choose the content moments' order per knot interval at the held answer, "
+		      "for this session's solves from the next on, on this mesh "
+		      "(meq::Run::selectContentMomentOrders()): each interval at the floor, 3, or "
+		      "at the order the run asks, whichever keeps what its quadrature moves the "
+		      "delivered profiles by within a tenth of [accuracy] Target, and the order "
+		      "asked everywhere where no choice does. False where the "
+		      "order asked is the floor or there is no content source. "
+		      "timings()['content_moment_selection'] reports it." )
+		.def( "set_content_chord", &Session::setContentChord, py::arg( "theta" ), py::arg( "uses" ),
+		      "Hold the content step across Newton steps from the next solve on "
+		      "(CONTENT-CHORD-PLAN.md): taken while the last step contracted the "
+		      "residual by theta or better, for at most uses steps, and carried "
+		      "from one resolve to the next; J, the residual and the stopping test "
+		      "are exact, so the answer is the test's either way. theta <= 0 or "
+		      "uses < 2 turns it off, the default." )
 		.def( "release_spare_solver", &Session::releaseSpareSolver,
 		      "Drop the spare solver the next resolve would reuse, so it builds a "
 		      "fresh one; the answer is the same either way." )
@@ -1547,6 +1983,10 @@ class Lines(dict):
 		      "The held state's R_0 at each knot (Snapshot.midplane_gauge_crossings)." )
 		.def( "write", &Session::write,
 		      "Write what [output] asks for, for the state the session holds." )
+		.def( "write_restart", &Session::writeRestart, py::arg( "stem" ),
+		      "Write `<stem>.nc` for the state the session holds, whatever [output] "
+		      "says: the restart Session( restart_from = ... ) opens from, on the "
+		      "session's mesh, with every unknown of its iterate." )
 		.def( "apply_response", []( Session &self, py::object const &directions, bool transpose ) -> py::object
 		      {
 		          if ( transpose )
@@ -1610,6 +2050,8 @@ class Lines(dict):
 		              d[ "B_j" ] = block( &meq::Run::ResponseLine::field );
 		              if ( lines > 0 && !r.lines.front().radiusX.empty() )
 		                  d[ "dR_j_dx" ] = block( &meq::Run::ResponseLine::radiusX );
+		              if ( lines > 0 && !r.lines.front().zX.empty() )
+		                  d[ "dZ_j_dx" ] = block( &meq::Run::ResponseLine::zX );
 		              if ( lines > 0 && !r.lines.front().fieldX.empty() )
 		                  d[ "dB_j_dx" ] = block( &meq::Run::ResponseLine::fieldX );
 		              if ( lines > 0 && !r.lines.front().phi.empty() )
@@ -1683,7 +2125,7 @@ class Lines(dict):
 		      "'L_par_lower', 'L_par_upper', their x-derivatives 'dVprime_dx', "
 		      "'dL_par_lower_dx' and 'dL_par_upper_dx', the throats' 'R_throat_*' and "
 		      "'B_throat_*', and at the s nodes 'R_j', 'Z_j' and 'B_j' and their "
-		      "x-derivatives 'dR_j_dx' and 'dB_j_dx'; on a "
+		      "x-derivatives 'dR_j_dx', 'dZ_j_dx' and 'dB_j_dx'; on a "
 		      "content-driven session also 'omega', 'domega_dx', 'phi_j' (V, the "
 		      "throats the first and last node), and by species 'n_hat', 'dn_hat_dx' "
 		      "and the densities at the nodes 'n_j', with 'dphi_j_dx' and 'dn_j_dx', "

@@ -58,6 +58,17 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   policy's stiffness). The operator's Jacobian integrand reads the
   linearisation's `θ` there too, zero under Picard, as
   `SourceIntegrator::AssembleElementGrad()` does.
+* **The residual estimator's label terms run on the cut route**
+  (`ADAPTIVE-SESSION-PLAN.md` AS-5): `GradShafranovSolver::cutEstimatorTerms()`
+  locates the route at the solved potential and one thread per element K3
+  built sums L2's share of `η₁` over the inside and outside rules and L1's
+  ratio over the surface rule, in the host loop's point order, `B` carrying
+  the conductors' field (`meq::DeviceConductorField`). The elements K3
+  overflows and the host-classified ones stay in `ResidualEstimator`'s host
+  loop, counted, and the driver prints the split after an adaptive device
+  run. Against the host loop on one state the kernel's terms agree to
+  round-off, element by element (CutRouteParity). A box's adaptive loop
+  with a source of no device form is refused under a named Device.
 * **`setAnisotropy()` is refused under any Device**, every kind of `Δ`
   (→ **[M-470](MEASUREMENTS.md#m-470)**). A `Δ` of position puts a host
   coefficient in the flux mass's weight, which upstream's batched element mass
@@ -67,7 +78,8 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   `--device`, `cpu` included, at configuration (exit 1), before the library
   would refuse it; `AnisotropicConvergence`'s `debug` and `cuda` arms assert
   the library's refusal.
-  `DEVICE-PLAN.md` §10 has the port, blocked on two upstream seams.
+  `DEVICE-PLAN.md` §10 has the port: upstream's seams are built and
+  installed, and MEQ's half is open.
 * **Residency is built and gated on the data.** The iterate's readers, the axis
   search and the bordered columns have device routes that open by themselves
   once their input is device-valid. Over a `machine-f-diiid` run the bus carries
@@ -202,8 +214,8 @@ invisible to the others. Reach for them in this order.
   `machine-f-diiid` under it. The card arm costs 35 s.
 * It skips loudly where MFEM's own `Device configuration:` line reports no
   device.
-* It runs a copy of `diverted-tokamak` with `PlasmaSupportSweeps` stripped, so
-  that a **moving** support stays covered (M-239). *A device test's cases have to
+* It runs `diverted-tokamak`, whose support **moves** inside the Newton, so
+  that a moving support stays covered (M-239). *A device test's cases have to
   exercise every way host state can move, not only every leg.*
 * **It runs `flux-surfaces` and a ToroidalFlux-pinned `q-driven`** (level 0,
   both arms: under `debug` the q loop is 45× the host's, 1254 s against 28 s
@@ -303,6 +315,13 @@ are these:
 * **`meq::DeviceConstants`** holds the per-mesh constants.
 * **`meq::DeviceCutRoute`** (`CutRoute.{hpp,cpp}`, its arithmetic in
   `CutKernels.hpp`) is the exact cut rule under a Device, below.
+* **`meq::DeviceConductorField`** (`DeviceConductors.{hpp,cpp}`) is the
+  conductors' poloidal field at a point no cache holds: the filaments' and
+  rectangles' `grad ψ` in `meq::ConductorField`'s order, Carlson's `R_F`
+  and `R_D` transcribed from Boost's AGM branches rather than called, since
+  nvcc compiles Boost.Math without exceptions and the template would be
+  instantiated two ways. It reproduces Boost and the host field to the bit,
+  on the host and on the card (`DeviceConductorsTests`).
 * **`Crossings`** and **`StageChecksum`** are the two instruments above, and
   neither is part of the solve.
 
@@ -353,8 +372,8 @@ comment says so and says what is owed.
     `= 0.0` is a host loop. Every later mode reads zero.
   * The bordered Jacobian's exterior block is then nine tenths missing while
     the exterior coupling stays exact in the **residual**: the M-187 signature,
-    the right answer at 4× the work (**31 / 16 / 4** Newton iterations per
-    support sweep against the host's **7 / 3 / 2**), linear convergence at a
+    the right answer at 4× the work (**31 / 16 / 4** Newton iterations over
+    M-187's three solves against the host's **7 / 3 / 2**), linear convergence at a
     fixed factor of about ten, which is what an inexact Jacobian looks like.
   * Neither `debug` nor any assertion can see it; the stage checksum does.
 
@@ -466,9 +485,7 @@ any Device then converges to a different equilibrium.
 
 **The signature tells semantics from arithmetic**: seven host perturbations
 agree exactly, and four device arms agree exactly with each other but not with
-the host. Read that before any code. `diverted-tokamak` carries
-`PlasmaSupportSweeps = 4`, which puts it on M-132's benchmarked branch rather
-than the other, 2.6% from its `freegs4e` reference.
+the host. Read that before any code.
 
 ### Host-filled vectors handed to SUNDIALS → [M-206](MEASUREMENTS.md#m-206)
 
@@ -527,6 +544,21 @@ never clears `VALID_HOST`, no kernel writes `Ct_data`, and only the debug
 backend protects the page. *An argument that a defect COULD corrupt something is
 not a measurement that it does.*
 
+### A solved field read by a host consumer after the solve → [M-686](MEASUREMENTS.md#m-686)
+
+A solve under a Device leaves `q_h`, `ψ_h`, `ψ̂` and `ψ*` valid on the
+device, and a consumer that reads them on the host after it must take
+`HostRead()` first. `meq::ResidualEstimator::compute()` read all four
+through `GetValue()`, `GetVectorValue()` and `operator()` without it: `debug`
+aborted in its element loop at the first estimate of an adaptive run, and
+`cuda` printed the host's cycle table, its host copies current there by
+accident. `compute()` takes `HostRead()` of each before its loops, **and after
+the cut route's kernels have read them**: with the `HostRead()` placed before
+`cutEstimatorTerms()`, `debug` faulted in the same loop on CutRouteParity's
+`j = 0` box, and placed after it the case passes. A host consumer of the
+solved fields takes `HostRead()` after the last device access, not once at
+its top.
+
 ### Pure waste: device-aware zeroing of host scratch → [M-200](MEASUREMENTS.md#m-200)
 
 `mfem::Vector::operator=( 0.0 )` is device-aware, so zeroing host-only scratch
@@ -535,7 +567,7 @@ host scratch — `assembleExteriorColumns()`'s `load` and the X-point's
 `xFluxField` / `xPotentialField` — carries `UseDevice( false )`: with it
 `machine-f-diiid` makes 3 transfers and 0.888 MB, without it 36 and 14.9 MB. No
 answer changes, and no leg profile can see it, because the waste happens once
-per support sweep.
+per solve.
 
 ## A Device and a host OpenMP region are mutually exclusive → [M-188](MEASUREMENTS.md#m-188)
 
@@ -1184,6 +1216,117 @@ checked bit for bit against the fields MFEM recovers.
   route, where the reconstruction is itself 2.5× to 50× the recovery, so a
   few per cent of a linear solve (M-389). It does not argue against the
   default.
+
+### The reds in single
+
+A single build's reds beyond double's. Of `CutBorderJacobian`'s four cold
+diverted cases (`CLAUDE.md`, *Commands*), the split's case is the only one
+that runs in single, the other three in double only; a single build adds `CutRouteParity`'s `theCutRuleSolvesAsOnTheHost` in both
+device arms: the cut rule under a Device reaches the host's answer to
+single's floor and not to every printed digit (the limited machine's
+`ψ_bnd` in its seventh digit, the `j = 0` box at the host's field in its
+Newton count on `cuda` in two runs of three and in 8 steps against 12 on
+`debug`), the route carrying the cut rule's own derivative
+(→ **[M-576](MEASUREMENTS.md#m-576)**), and the
+diverted library fixture, on which single's host already takes another
+branch than double's, ends at the relocation cap under a Device: the
+residual's round-off, M-481's
+(→ **[M-513](MEASUREMENTS.md#m-513)**, **[M-514](MEASUREMENTS.md#m-514)**,
+`TODO`); and `DriverAcceptance`, whose
+`aWarmAdaptiveCycleConvergesOnTheNewtonRung` exits 2 in single: cycle 2's
+bordered Newton stalls at 7.0e-2 of its first residual on the mesh double
+solves in 7 steps, and the retry rung fails, under every warm-start hand-off
+tried (→ **[M-562](MEASUREMENTS.md#m-562)**, M-312's crawl); the limited
+tokamak in single lands 1.7e-4 from double's cold, the flux block's residual
+noise amplified (→ **[M-478](MEASUREMENTS.md#m-478)**), three q-driven cases, and
+`MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
+`B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
+`k = 1` rates and `V′` gap hold at 1e-6 in both builds
+(→ **[M-477](MEASUREMENTS.md#m-477)**). `q_h` recovered from a `real_t` trace has a
+floor of the trace's rounding differentiated, 16× its 0.43ε at `n = 16`
+(→ **[M-479](MEASUREMENTS.md#m-479)**), and the limited tokamak's gap is the
+residual's evaluation round-off amplified, not its state's: double's residual
+on a float-rounded state holds `psi_ax` within two ulps
+(→ **[M-481](MEASUREMENTS.md#m-481)**). Under the filament split the mirrors
+already meet 5e-7 in the total field (→ **[M-482](MEASUREMENTS.md#m-482)**),
+the target for every final quantity in both builds, so that a run can stay
+wholly in single. What reaches 5e-7 for the tokamaks is a residual evaluated
+without its
+round-off, requested of MFEM
+(`../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md`); `[solver]
+CompensatedResidual` is refused until it lands (`TODO`, *Single precision at
+double's standard*). A restart whose inputs' fingerprint matches the file's
+is exact, and any other takes its first step, so a warm resolve registers a
+change of any size in single (→ **[M-484](MEASUREMENTS.md#m-484)**). A
+given start whose axis row already meets the request is an answer's
+neighbour and its first step is coupled wherever the line search takes it
+whole, so a warm resolve converges quadratically from it in both builds; a
+start from another problem's answer, or a neighbour whose coupled step
+would be damped, keeps the decoupled first step
+(→ **[M-542](MEASUREMENTS.md#m-542)**).
+`SafetyFactorSolverDevice_cuda`'s loop (1.18e-6 against 5e-7 at the
+suite's reproducible `N = 8`, where the host's `SafetyFactorSolver` reads
+9.3e-8; over `N` from 1 to 16 the two arms read 8.5e-8 to 1.18e-6, each
+deterministic, M-612) and `QDrivenCurvedBoundary`
+(converged, `g²` 1.1e-5 against 2.4e-6) read the map's own floor (`TODO`,
+*The q-driven solve in single precision*).
+`QDrivenScalePin`'s three pins sample that floor, `g²` 2.3e-8 to 5.4e-6 apart
+over nine `gg′` draws, 45ε at worst, and `DriverAcceptance`'s
+`theDriverSolvesForTheToroidalField` reads 11ε to 21ε by the take; both pass
+at the user-approved single bound of 50ε (→ **[M-413](MEASUREMENTS.md#m-413)**). `QDrivenConsistency`'s limited box
+exits 2: its inner problem is two-valued, the axis a
+root of the discontinuous `q_h` and two elements' roots two equilibria
+(→ **[M-414](MEASUREMENTS.md#m-414)**). Located on the continuous pair
+(`GradShafranovSolver::setContinuousAxis()`) it closes, but that axis is not
+the default: the bordered Newton fails on it where the `q_h` root closes
+(→ **[M-416](MEASUREMENTS.md#m-416)**, **[M-417](MEASUREMENTS.md#m-417)**,
+`CLAUDE_HDGGS.md`, *The located axis on the continuous pair*). None of them is the
+Jacobian's: the shape derivative closes the free-edge loops and the card
+(→ **[M-407](MEASUREMENTS.md#m-407)**, **[M-408](MEASUREMENTS.md#m-408)**,
+`TODO`, *The q-driven solve in single precision*). **A single run repeats to the digit**: MFEM's batched
+face kernels sum `D` in a fixed order, and two runs print all 223 failure
+messages identically (→ **[M-426](MEASUREMENTS.md#m-426)**). So its other two
+single reds are defects, not draws: `theTcvShapedSolvesFromColdOnThreeNearbyMeshes`
+(`machine-d-tcv-shaped` exits 2) and `theProfileScaleCrossesEachAdaptiveCycle`
+(`scale-gauge-adaptive-doubled` exits 2) (`TODO`, the single-precision round). `DeviceParity`'s `q-driven` card arm
+converges in 5 outer iterations in each of six single runs under batched
+assembly (→ **[M-408](MEASUREMENTS.md#m-408)**);
+in double it repeats its outer
+count, cuDSS varying the bits run to run (→ **[M-403](MEASUREMENTS.md#m-403)**). A single
+build adds `ExtractionContinuity`'s
+continuity case too, at `max( 1e-11, 20ε )`: the family moves up to about
+1e-5 between neighbouring states in single, `ψ̃`'s round-off at the located
+axis carried into the family's label and divided by the innermost `Ψ_N`
+(→ **[M-371](MEASUREMENTS.md#m-371)**). MFEM's local refinement, on by
+default, takes the recovery and `Reconstruct()` to the trace's noise and
+leaves that label's noise where it was, so the case reads 6.1e-7 in one take
+and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
+**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). It adds `RunSession`'s `aChangedTableResolvesWarmToTheColdSolve` at MEQ's
+1e-7, where the trace and `ψ_ax` agree to a few ε and `q_h`, recovered from the
+trace, reads 9.3e-6, 19 times the trace's gap as double's reads 13 times its
+own: an accuracy defect the single-parity campaign owns
+(→ **[M-SX-3](MEASUREMENTS.md#m-sx-3)**). `SessionSmoothness` holds the
+session's smoothness contract in the format's own units, the noise below
+`C κ ε` and a jump below `C′` times that (`tests/convergence/SessionContract.hpp`),
+and passes in both. `MirrorBoxCutRule` is red in single on
+three cases: its assembled Jacobian and the following `τ`'s read the
+residual's evaluation round-off through `J⁻¹` at the largest step the cut
+rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
+**[M-563](MEASUREMENTS.md#m-563)**), and its
+throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
+`TODO`); so does `PedestalConvergence`'s `internalLayerSelfConverges` at
+`k = 3`, its `q` rate 4.10 to 4.13 against 4.15 (`TODO`, the
+single-precision round, item 7). **A Newton tail that lands on single's floor cannot show its
+order**: the round-off stop sits at four ulps' worth of residual, about
+0.04 `eps` of the first, one step under the 10 `eps` gate, and an exact
+Jacobian and one ten per cent wrong both cross that in one step (the
+control 7.6e-9 of its first residual at a last contraction of 1.2e-2, the
+exact runs 4.6e-9 to 9.2e-9 at 3.3e-2 to 1.1e-1; compensated, the same).
+`RotatingMirror`'s `quadraticTail()` refuses such a history and says so, as
+it does a two-step one (M-219); the cases count steps to the floor against
+double's instead, and the control counts the wrong Jacobian's against its
+own exact run's (→ **[M-587](MEASUREMENTS.md#m-587)**). The anisotropic suites are qualified
+in single (→ **[M-350](MEASUREMENTS.md#m-350)**).
 
 ## This machine's GPU
 

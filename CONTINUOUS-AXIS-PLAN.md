@@ -33,11 +33,14 @@ Not of `psi*` and `q*`, the extraction's own pair (M-419):
 under a Device MEQ reconstructs on upstream's batched route, and still the
 reconstruction costs 80 to 160 times the solve-field pair on the card per
 evaluation (400 to 800 on the host); and the row would need the
-reconstruction's transpose, which upstream gives only as a global forward
-map, so one reconstruction per entry of the row -- 3.4 s a row on the card
-at 2048 elements. The extraction's pair is the more nearly stationary at its
+reconstruction's transpose: through the global forward map that is one
+reconstruction per entry of the row, 3.4 s a row on the card at 2048
+elements. Upstream now gives it on listed elements,
+`MixedSystemForm::BuildReconstructionOperator()` with its `MultTranspose()`,
+at one restricted reconstruction per input of each listed element, on the
+host; what a row costs through it is not measured. The extraction's pair is the more nearly stationary at its
 root, |grad psi~*| 40 to 75 times smaller than |grad psi~_h|, which is what
-an element-local reconstruction operator from upstream would buy. The
+that operator would buy. The
 interpolant is linear in the state, so the constraint is a smooth function of
 it wherever the root is transversal. `q~_h` is continuous, so its root is
 single-valued.

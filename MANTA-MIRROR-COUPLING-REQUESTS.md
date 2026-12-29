@@ -10,12 +10,11 @@ mirror case is mirror-physics' `mirror_plasma`** (`~/projects/manta/mirror-physi
 a Python case with no C++ counterpart; `src/python-physics/mirror-plasma` is a
 frozen copy and is not the one to change.
 
-**MaNTA's prerequisite is `fix/scalars-with-geometry`**:
-`SystemSolver::checkGeometrySource` refuses an equilibrium model beside a
-case with scalars (`nScalars > 0`), which the mirror case has; the branch
-lifts that, and reads the scalars' geometry at the `k + 1` basis nodes too
-under `Superconvergent`. MEQ serves its geometry at the faces and at the basis
-nodes of the first solve (section 2), which covers those points.
+MaNTA's main admits an equilibrium model beside a case with scalars
+(`nScalars > 0`), which the mirror case has, and reads the scalars' geometry
+at the `k + 1` basis nodes under `Superconvergent`. MEQ serves its geometry
+at the faces and at the basis nodes of the first solve (section 2), which
+covers those points.
 
 What MEQ asks of the mirror case:
 
@@ -39,7 +38,7 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
 
 | key | meaning |
 |---|---|
-| `Config` | MEQ's TOML for the box mirror, its species named (GF1: `tests/data/mirror-three-species.toml`) |
+| `Config` | MEQ's configuration for the box mirror, its species named: a path to its TOML (GF1: `tests/data/mirror-three-species.toml`), or the table itself as `[MEQEquilibrium.Config]`, so one TOML drives MaNTA and MEQ; relative paths in the table read against `BaseDirectory` |
 | `Ions`, `Electron`, `Charges` | the species, as MEQ's TOML names them, and each ion's `Z` |
 | `Contents` | {ion: column of `states["Variable"]`}: each ion's content `Ñ_s = V′⟨n_s⟩` per unit `x` |
 | `IonEnergy`, `ElectronEnergy` | the columns of the ions' and the electrons' energy contents `W` per unit `x`; `T = (2/3) W/Ñ`, one `T_i` for every ion (Q6), `T_e` over the electrons' quasineutral content `Σ Z_i Ñ_i` |
@@ -47,7 +46,16 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
 | `ContentScale`, `EnergyScale`, `MomentumScale` | the case's units into SI (1 by default) |
 | `MirrorNodeCount` | the nodes per line, odd, fixed for the run |
 | `PolynomialDegree` | MEQ's degree (3, D8); the band is the whole plasma, `x = ψ_N`, and `MirrorBandEdge` is refused |
+| `ReportTimings` | one line per call to stderr: its wall time, the adapter's legs and MEQ's (Newton steps, the solve and its Newton, the snapshot and the band inside it, then the Newton's own legs and `newton_other`, what none names, the content step's five parts, and the moments' points located with and without their motion and the rows' scatter, with busy cores); off by default, and the record (`model.coupling.timings`, `timing_summary()`) is kept either way |
+| `TimingsFile` | each call's record appended as one JSON line (MEQ's legs as `[wall, cpu]`), for reading a run's timings without parsing stderr; relative to the working directory; none by default |
+| `ContentChordTheta`, `ContentChordUses` | the content step held across MEQ's Newton steps and from one Solve to the next while the last step contracted by θ or better, for at most the uses given; the residual and stopping test stay exact, so the answer is unchanged. On by default at θ = 0.1 and 4 uses; `ContentChordTheta = 0` turns it off |
 | `TraceSolverReproducible` | MEQ's `[solver]` key for the session: PARDISO's reproducible mode at a fixed `N`, the same bits at every thread count and from run to run (off unless MEQ's TOML sets it) |
+| `ContentMomentOrder`, `ContentMomentSelection` | the content moments' rule order, and whether the session lowers it per knot interval where that keeps the delivered profiles within a tenth of MEQ's target (true by default). **The order is the TOP of that choice**: leave it out, or ask 6, its default; 3 is the floor, so asking 3 runs order 3 everywhere |
+| `MirrorBandPsiNodes`, `MirrorBandSigmaNodes` | the band's counts: MEQ's TOML's, else 25 each at a `Target` of 1e-3 or looser, else derived |
+| `ContinuationMinimumStep` | the smallest step of the first `Solve`'s continuation, 2⁻⁶ by default |
+| `Extension` | MEQ's `[source.extension]` table for the session (`Type = "smooth"`), off by default |
+| `RestartFile` | the `.nc` the model wrote beside MaNTA's restart file, set by the driver on a restart; without it the first `Solve` continues from the tables |
+| `BaseDirectory` | what `Config`'s and `RestartFile`'s relative paths are read against |
 
 **From MaNTA's `[configuration]`**, one source of truth: `Superconvergent`
 (false where absent) is the scheme, and `PolynomialDegree` (or its alias
@@ -59,7 +67,7 @@ with them is refused there, naming both. A `[MEQEquilibrium]` that still sets
 
 ## 2. The label and the points
 
-- **`x = (ψ_N − α)/(1 − 2α)`** on `[0, 1]` (DM1), the case's own label.
+- **`x = ψ_N`** on `[0, 1]` (DM1), the band the whole plasma, the case's own label.
 - **The geometry is served at the grid's faces, at the `k + 1` basis nodes
   every `Solve` is handed (`Y.getPoints()`, in both schemes), and, under
   `Superconvergent`, at each cell's `k + 2` star nodes**
@@ -159,8 +167,15 @@ mode).
 
 ## 6. Where to run it
 
-MaNTA's module is `build/release/python` at e279d76; the `manta` in
-`src/.venv`'s site-packages is stale and predates `EquilibriumModel`. MEQ's
-module is built for the same Python (3.14) and imports beside it, MEQ first;
-MEQ's `PythonMantaAdapter` registers the model against that build when
-`MEQ_MANTA_PYTHONPATH` names it.
+MaNTA's module must be built from its main at `960d615` or later (which
+carries `Adapt`, `WriteRestart` and `writesRestart`) for the Python MEQ's
+module is built for, 3.14: the two import into one interpreter, MEQ first.
+The `manta` in `src/.venv`'s site-packages is stale and predates
+`EquilibriumModel`. Here that build is `~/projects/manta/src/build/release`,
+configured with `-DPython3_EXECUTABLE=/usr/bin/python3.14` (MaNTA's
+`MANTA_VENV_PYTHON` names only the venv's interpreter; pybind11 builds
+against `Python3_EXECUTABLE`, which otherwise resolves to the repository's
+3.13 `.venv`) and `-DSUNDIALS_DIR=../../sundials/install/lib/cmake/sundials`
+(MaNTA's `CMakeUserPresets.json` is not tracked). MEQ's `PythonMantaAdapter` registers the model against
+that build when `MEQ_MANTA_PYTHONPATH` names its `python/` directory, and
+skips its MaNTA cases loudly otherwise.

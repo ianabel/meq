@@ -268,11 +268,11 @@ Variables: the grid coordinates; ``psi`` (which is :math:`\psi^\star` — see
 byte mask ``extrapolated``; ``node_material``, what each node is made of (see
 :ref:`output-node-material`); and the boundary curve as a pair of coordinate
 arrays. A rotating run additionally carries a density for each species
-and the electrostatic potential. A run with ``[source.anisotropy]`` carries
-``delta``, :math:`\Delta` at each node, and the attribute
-``anisotropy = "prescribed"``, and its ``B_R`` and ``B_Z`` have
+and the electrostatic potential. Under an anisotropy ``B_R`` and ``B_Z`` have
 :math:`1 - \Delta` divided out of the solved flux
-(:ref:`rotation-anisotropy`). Nodes outside the plasma are ``NaN`` *and*
+(:ref:`rotation-anisotropy`), and there are further variables:
+:ref:`output-anisotropy` for ``[source.anisotropy]``, :ref:`output-held` for a
+plasma given whole. Nodes outside the plasma are ``NaN`` *and*
 carry ``inside = 0``, so a reader that checks either one is safe.
 
 The global attributes carry the run's provenance — the configuration file name,
@@ -423,6 +423,86 @@ columns are left out.
 **varying fastest.** That is C row-major order, and it is the layout a transport
 code coupling to MEQ along :math:`(t, x)` already expects.
 
+.. _output-anisotropy:
+
+What an anisotropy adds
+~~~~~~~~~~~~~~~~~~~~~~~
+
+A run with ``[source.anisotropy]`` (:ref:`configuration-anisotropy`) carries, on
+the grid and in the attributes:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Name
+     - What it is
+   * - ``anisotropy``
+     - ``"prescribed"`` or ``"closure"``; a closure's ``anisotropy_species``,
+       ``anisotropy_pinned_species`` and ``anisotropy_fraction`` beside it.
+   * - ``delta``
+     - :math:`\Delta = \mu_0(p_\parallel - p_\perp)/B^2`, whose firehose limit
+       is one.
+   * - ``least_firehose_margin``
+     - the least of :math:`1 - \Delta` over the grid's plasma, with
+       ``_psi_N`` and ``_z`` for where. The solve refuses an answer at zero.
+   * - ``p_par``, ``p_perp``
+     - all the species' pressures, Pa. A closure's, given its
+       ``ParallelPressureFile``.
+   * - ``mirror_margin``, ``least_mirror_margin``
+     - with the pressures:
+       :math:`1 + \beta_\perp(1 - p_\perp/p_\parallel)`,
+       :math:`\beta_\perp = 2\mu_0 p_\perp/B^2`, a bi-Maxwellian's margin from the
+       mirror mode. **Nothing refuses a negative one**: the equilibrium exists
+       and is mirror-unstable, and the run prints it.
+   * - ``field_coefficients``
+     - :math:`B` at the solved flux's own nodes, what ``meq-convert`` draws; less
+       the conductors' field where they are out of the mesh.
+
+geq's ``anisotropy_stability`` gives the same two margins as :math:`-2(1 - \Delta)`
+and minus ``mirror_margin``.
+
+.. _output-held:
+
+A held plasma's own variables
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A session whose plasma was given whole (:ref:`rotation-held`) writes the
+attribute ``anisotropy = "held"``, and beside ``n_<species>`` and ``e_phi_0``,
+which here are what was given, at the answer's own field:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 36 64
+
+   * - Variable or attribute
+     - What it is
+   * - ``delta``, ``mirror_margin``
+     - on the grid, :math:`\Delta = \mu_0(p_\parallel - p_\perp)/B^2`, whose
+       firehose limit is one, and :math:`\partial[(1 - \Delta)B]/\partial B`,
+       whose mirror limit is zero. Zero and one outside the plasma
+   * - ``p_par``, ``p_perp``
+     - on the grid, the total pressures along and across the field, Pa
+   * - ``held_line_psi_N(held_line)``
+     - the field lines the rest are on, at the transport grid's nodes
+   * - ``held_content_<species>``, ``held_angular_momentum``
+     - what the answer delivers per unit :math:`\psi_N`:
+       :math:`V'\langle n_s\rangle` and
+       :math:`\omega V'\langle\sum_s m_s n_s R^2\rangle`
+   * - ``held_residual_charge``, ``held_residual_charge_z``
+     - the line's largest
+       :math:`|\sum_s Z_s n_s| / (\tfrac12\sum_s |Z_s| n_s)`, and where
+   * - ``held_delta_low``, ``held_delta_high``, ``held_delta_high_z``,
+       ``held_mirror_margin``, ``held_mirror_margin_z``
+     - each line's extremes of the two on the grid, and where
+   * - ``held_continuation_<species>``
+     - for a species with an :math:`f_s`, how far below an open edge it was
+       read, in its own cells' heights
+   * - ``least_firehose_margin``, ``least_mirror_margin``, each with
+       ``_psi_N`` and ``_z``
+     - attributes: the least of :math:`1 - \Delta` and of ``mirror_margin`` over
+       the lines, and where
+
 .. _output-restart-variables:
 
 The same file also carries the exact solution, and the conductors
@@ -451,6 +531,21 @@ of the same answer:
      - the solved trace :math:`\hat\psi` on the mesh faces. With the two above
        it is the solver's whole iterate, which is what a restart on the same
        mesh starts from
+   * - ``midplane_gauge_crossings(midplane_gauge_knot)``
+     - under the bordered midplane gauge, the crossings :math:`R_0` at its
+       knots as the solve left them: border unknowns of its Newton, which an
+       exact restart takes with the iterate
+   * - ``content_unknowns(content_unknown)``
+     - a content-driven session's unknowns, each ion's midplane density
+       :math:`N_s` and :math:`\omega` at the content knots, values and
+       slopes: border unknowns of its Newton, which an exact restart takes
+       with the iterate
+   * - ``inverse_band_*``
+     - beside a box support, the band the state's open field lines were read
+       off, where the run read them: its nodes' :math:`R` and :math:`z`, its
+       axes, its Newton history and labels, and the lines and counts the
+       session decided. An exact restart serves this band again rather than
+       solving one, so its lines are the file's to the bit
    * - ``psistar_coefficients(psistar_dof)``, ``psistar_collection``
      - the post-processed :math:`\psi^\star` and its space, which is what the
        grid above samples and what the VTK draws
@@ -459,6 +554,13 @@ of the same answer:
        write it to a file and MFEM or GLVis reads it as a ``.mesh``. It is
        byte for byte the ``<stem>.mesh`` the run writes under ``--gf``, and
        the element index of every ``element_*`` variable below is its
+   * - ``background_mesh``, ``opening_mesh_digest``
+     - on the curved adaptive path only: the background mesh ``mesh`` is cut
+       from, in MFEM's format, as the adaptive loop or a session's adapt
+       refined it, and a digest of the unrefined ``[mesh]`` background it
+       refines. A restart whose own ``[mesh]`` has that digest cuts its domain
+       from this background and so resumes on ``mesh`` itself
+       (:ref:`adaptivity-session`)
    * - ``shape_major_radius``, ``shape_centre_height``, ``shape_minor_radius``,
        ``shape_elongation``, ``shape_cosines``, ``shape_sines``
      - the ``[boundary.shape]`` curve, as MXH coefficients, when the run had
@@ -557,6 +659,15 @@ to find where each element starts. Beside them, one value per element:
      - 1 where ``[source] ExcludeAttributes`` names the element's attribute
    * - ``element_attribute(element)``
      - the element's attribute in the ``.mesh``
+   * - ``element_label_estimate(element)``
+     - an adaptive run's label term on its last cycle (:ref:`adaptivity-label-term`):
+       nonzero only in the elements a label cuts where :math:`F` jumps.
+       Beside it, the global attributes ``adaptive_label_estimate``, its
+       largest, ``adaptive_interior_estimate``, the interior's share of the
+       estimate a loop stopping on ``Target`` reads, ``adaptive_stop``, ``target`` where the loop stopped on
+       ``[accuracy] Target`` and ``target_error`` where on ``TargetError``
+       (:ref:`adaptivity-to-target`), ``adaptive_session_margin`` and
+       ``adaptive_label_rate``
 
 **The material table**, on the dimension ``material``. Row 0 is vacuum, row 1
 plasma, and the coils follow in ``[[coils]]`` order. A column that does not
@@ -996,17 +1107,44 @@ inner label and 1 at the outer, into the group ``mirror`` of
 position :math:`(R, Z)` of every point is an unknown, a function of :math:`\psi`
 and of each line's arc length, expanded in Chebyshev polynomials in both and
 solved by Newton on the inverse Grad–Shafranov equation, the run's own source
-inside and the solved flux on the band's four sides only. Every column below is
-then algebraic in that map and its derivatives, at any line asked for, so a line
-carries no fit and no kink of the solved field, and two lines are never
-interpolated between. The band's own counts are derived from its expansion's
+inside and the solved flux on the band's four sides only. Every column below but
+:math:`B`'s is then algebraic in that map and its derivatives, at any line asked
+for, so a line's shape carries no kink of the solved field, and two lines are
+never interpolated between. The band's own counts are derived from its expansion's
 coefficients, finer until the last ones are negligible or until the band is
 resolved past the error of the solved flux it is bounded by; the group's
 attributes ``band_psi_nodes``, ``band_sigma_nodes`` (a half) and
-``band_sigma_domains`` say what it settled at, and ``geometry`` is ``"inverse
+``band_sigma_domains`` say what it settled at, ``field_degree`` the degree of
+:math:`B`'s fit along each line, and ``geometry`` is ``"inverse
 band"``. Where the band cannot be solved — a fold of the map, a level no ray
 reaches — the run says why and the file is not written, as for a closed
 family.
+
+**B along a line is a fit to the solved field's.** The solved field, continuous
+across element faces with a slope that jumps there, has wells along a line no
+deeper than the mesh's error, and a bounce average along the line is refused by
+a second well of any depth. So :math:`|B|` is read at 128 Gauss points of the
+line and written as a Chebyshev series along it, truncated where its
+coefficients meet the field's noise: one degree for all the lines, chosen from
+their coefficients together and frozen for a session with the band's counts.
+Every :math:`B` below, the throats' and the midplane's included, is that
+series'. Under a closure's tables, which have a corner at :math:`z = 0`,
+:math:`B` has one too, and is a series on each half of the line, the two meeting
+at the midplane. What the series leaves out is ``field_fit_residual``. A line that still has a second well,
+or a second maximum of :math:`R`, is written, sets bit 4 of ``status``, and the
+run warns of it.
+
+**A symmetric machine's lines are their own images.** Where the coils are marked
+their own image about :math:`z = 0` (``[conductors] UpDownSymmetric``) the
+solved flux differs from its image by the mesh's error alone. The band is then
+that of the flux's even part, each value the mean of the two halves', and is
+solved on its upper half with :math:`Z = 0` and :math:`\partial R/\partial Z = 0`
+at the midplane; the lower half is its image. At :math:`-s` a line has the
+:math:`R`, the :math:`B` and the derivatives it has at :math:`s`, and minus the
+:math:`Z`, to the bit; its halves have one length, and the series for
+:math:`B` has no odd terms. The field's odd part is then in
+``field_fit_residual``, so a machine that is not symmetric shows there. The solve
+has half the unknowns.
 
 Each line is parametrised by its **arc length** :math:`s \in [-1, 1]`:
 :math:`-1` at the lower throat, :math:`0` where the line crosses the midplane
@@ -1062,12 +1200,18 @@ so their count is odd:
        minimum along the line below its value at the midplane, as in a
        diamagnetic well. Bit 2: on a half of the line,
        :math:`B_{\text{throat}}/B_{\max} < 1 - \delta_l`, the throat lying
-       beyond the coils' peak. :math:`\delta_l`, ``status_tolerance``, is
+       beyond the coils' peak. Bit 4: between the throats :math:`B` does
+       not have exactly one minimum, or :math:`R` exactly one maximum,
+       **whatever the depth of another**, so that a bounce average along the
+       line is refused; the run warns of it. The potential :math:`\varphi`
+       along a line is a function of :math:`R` alone, rising with
+       :math:`R^2`, and needs no bit of its own.
+       :math:`\delta_l`, ``status_tolerance``, is
        ``MirrorStatusTolerance`` (:math:`\delta`, the group's attribute
        ``status_threshold``, by default :math:`10^{-3}`) or the resolution of
        :math:`B` along the line relative to ``B_midplane``
        (``field_fit_residual``), whichever is larger, so that no bit is
-       claimed below it. With neither bit set,
+       claimed below it. With neither of the first two set,
        each ratio is :math:`B_{\max}/B_{\min}` on its half to within
        :math:`\delta_l`. A threshold rather than the fit's residual alone,
        because a throat at a coil's centre plane has :math:`B`'s peak just
@@ -1078,7 +1222,7 @@ so their count is odd:
        from the solved flux's contour of its level, and that flux's worst
        :math:`|\psi - c|`, at its nodes — the two discretisations of one
        equilibrium apart, which is the solve's discretisation error; and the
-       last Chebyshev coefficient of :math:`B` along the line, its resolution.
+       worst distance of the solved :math:`|B|` from its fit along the line.
 
 :math:`B` is the poloidal field, read from the solved flux :math:`q_h` at each
 line's own points (:doc:`continuous_pair` says what the band's boundary data

@@ -257,9 +257,9 @@ Two lists beside the tests shape both tiers. ``tests/known-red.txt`` names the
 tests that are red because of a known defect — the suite asserts what is
 wanted, so it is red while a defect stands — and CI runs them in a step that
 reports their status and does not block; a name leaves the list when its
-defect is fixed. ``tests/ci-excluded.txt`` names the few tests that read what a
-runner cannot have, geq's answers regenerated from a sibling checkout, with the
-reason for each.
+defect is fixed. ``tests/ci-excluded.txt`` names any test that reads what a
+runner cannot have, with the reason; it is empty at present, since geq's
+answers, which the geq benchmark's tests read, are tracked.
 
 .. important::
 

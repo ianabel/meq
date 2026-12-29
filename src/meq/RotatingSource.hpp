@@ -1,6 +1,7 @@
 #ifndef MEQ_ROTATINGSOURCE_HPP
 #define MEQ_ROTATINGSOURCE_HPP
 
+#include "ClosureTable.hpp"
 #include "Profiles.hpp"
 #include "Source.hpp"
 
@@ -306,6 +307,44 @@ namespace meq
 	class RotatingSource;
 
 	/**
+	 * ONE SPECIES' PRESSURE BRACKET READ FROM A KINETIC CLOSURE
+	 * (ANISOTROPY-PLAN.md AN-6e), geq's fast_fraction and get_dp_par_dpsin().
+	 *
+	 * A species' part of F/( mu0 R^2 ) is its distribution's psi-derivative at
+	 * fixed energy and magnetic moment and the drive of its rotation. For a
+	 * Maxwellian n = N exp( -chi ), chi = ( Z e Phi - m omega^2 R^2/2 )/T, the
+	 * first is the BRACKET
+	 *
+	 *     b = n T [ N'/N + ( 1 + chi ) T'/T ]
+	 *       = ( n T )'|_R + Z n ( e Phi )'|_R - m n R^2 omega omega',
+	 *
+	 * and the second m n R^2 omega omega'. The closure takes @a fraction w of
+	 * b out and puts w S( Psi, |z| ) in its place. The density stays the
+	 * Boltzmann one in the quasineutrality and in the rotation's drive.
+	 *
+	 * ONE SPECIES' BRACKET DEPENDS ON THE POTENTIAL'S GAUGE, which the sum
+	 * over species does not: Phi -> Phi + g( psi ) adds Z n e g', and only
+	 * Sum_s Z_s n_s = 0 removes it. So the table has a gauge, and
+	 * @a pinned says which: Phi is the potential in which that species'
+	 * chi vanishes on the gauge's curve, so that its N is its density there,
+	 *
+	 *     e Phi = e phi_0 + m_p omega^2 R_*^2/( 2 Z_p ).
+	 *
+	 * geq pins the electrons.
+	 */
+	struct SpeciesClosure
+	{
+		/// The species whose bracket is replaced.
+		std::size_t species = 0;
+		/// The species whose flux density is its density on the gauge's curve.
+		std::size_t pinned = 0;
+		/// w.
+		double fraction = 1.0;
+		/// S, in Pa per unit of the flux variable the source's profiles are in.
+		std::shared_ptr<ClosureTable const> bracket;
+	};
+
+	/**
 	 * n_s( R_c( x ), x ) ALONG A CURVE, as a Hermite table on the curve's own
 	 * knots: one species' density where the curve meets each surface, its
 	 * slope the chain rule dn_s/dpsi + ( dn_s/dR ) R_c' with both partials
@@ -510,6 +549,21 @@ namespace meq
 			};
 			CurveReading sourceAlong( std::shared_ptr<Profile const> curve, std::vector<double> const &at,
 			                          int samples = 1024 ) const;
+
+			/**
+			 * READ ONE SPECIES' PRESSURE BRACKET FROM A CLOSURE, see
+			 * meq::SpeciesClosure. It enters f(), dFdPsi(), d2FdPsi2(), the
+			 * slopes in R and z and every derivative of F in a profile or in
+			 * the crossing, each exact. pressure(), dPressureDPsi() and the
+			 * densities stay the Maxwellian species'. The table is no profile:
+			 * profileTables() does not list it.
+			 * @throws std::invalid_argument for a species that does not exist,
+			 *         a null table or a fraction that is not finite.
+			 */
+			void setSpeciesClosure( SpeciesClosure closureIn );
+
+			/// What setSpeciesClosure() was given; its table null without one.
+			SpeciesClosure const & speciesClosure() const;
 
 			/// The table setMidplaneCrossing() last gave, or null.
 			Profile const *midplaneCrossing() const;
@@ -814,6 +868,16 @@ namespace meq
 			void pressureFromSamples( StateOf<T> const & state, Samples<T> const & x,
 				T & p, T & pPrime, T & pDoublePrime ) const;
 
+			// TAKES w OF THE CLOSURE SPECIES' MAXWELLIAN BRACKET (SpeciesClosure)
+			// out of p' and p''; nothing without a closure. The table's part is
+			// added where F is formed, since it reads z and no profile.
+			template <typename T, typename H>
+			void removeBracket( StateOf<T> const & state, Samples<T> const & x, double radius, H const & h,
+				H const & hPrime, H const & hDoublePrime, T & pPrime, T & pDoublePrime ) const;
+
+			// d/dR of w times that bracket at fixed psi.
+			double bracketSlope( State const & state, Samples<double> const & x, double radius, double psi ) const;
+
 			// ( R^2 - R_*^2 )/2 and its two psi-derivatives at fixed R, R_* the
 			// gauge's radius: the constant R_ref, whose derivatives vanish, or
 			// the tabulated R_0( psi ), whose do not. The one place the two
@@ -825,7 +889,8 @@ namespace meq
 			// -( 3 R_0' R_0'' + R_0 R_0''' ) on a crossing, its thirdPrime().
 			double halfDeltaThird( double radius, double psi ) const;
 
-			// mu0 R^2 d2p/dpsi2 -- dFdPsi() less g g'' -- in the dual type D,
+			// mu0 R^2 d2p/dpsi2 -- dFdPsi() less g g'' and a closure's table --
+			// in the dual type D, @a slope if given mu0 R^2 dp/dpsi,
 			// from samples @a x and a half-delta @a h, @a hPrime,
 			// @a hDoublePrime seeded as the caller chooses, @a base and
 			// @a hValue their values: dFdPsi()'s closure, the root find's
@@ -834,7 +899,13 @@ namespace meq
 			// crossingDerivativesOfDFdPsi() each seed differently.
 			template <typename D>
 			D dFdPsiDual( double radius, double psi, Samples<D> const & x, Samples<double> const & base,
-			              D const & h, D const & hPrime, D const & hDoublePrime, double hValue ) const;
+			              D const & h, D const & hPrime, D const & hDoublePrime, double hValue,
+			              D * slope = nullptr ) const;
+
+			// dFdPsiDual() with three tangents, in h, h' and h'', the profiles
+			// held: what the crossing's derivatives read.
+			template <typename D>
+			D crossingPass( double radius, double psi, D * slope = nullptr ) const;
 
 			// p, dp/dpsi and d2p/dpsi2 at fixed R, from a State.
 			void pressureFrom( State const & state, double psi,
@@ -851,6 +922,7 @@ namespace meq
 			Closure closureChoice;
 			Gauge gaugeChoice;
 			std::shared_ptr<Profile const> midplaneTable;
+			SpeciesClosure closureSpecies;
 	};
 
 	/**
@@ -1088,6 +1160,14 @@ namespace meq
 
 			/// The source underneath, whose arguments are Psi rather than psi.
 			RotatingSource const & unnormalised() const;
+
+			/**
+			 * RotatingSource::setSpeciesClosure() on the source underneath, the
+			 * table in Psi and in Pa per unit Psi.
+			 * @throws std::logic_error for profiles in psi (setProfilesInFlux()),
+			 *         whose F no label enters: a table in Psi would put them in.
+			 */
+			void setSpeciesClosure( SpeciesClosure closure );
 
 			/// The same, to install a midplane table by hand -- what a test of
 			/// the gauge does where there is no solver to call

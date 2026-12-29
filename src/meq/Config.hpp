@@ -471,8 +471,9 @@ namespace meq
 
 		// CutRule: the exact cut rule at the plasma edge (meq::CutPlasmaEdge),
 		// or the fixed rule with the pointwise gate. Resolved at parse: true
-		// beside a box support unless the key says false, and false
-		// elsewhere, where true is refused until EDGE-NEWTON-PLAN.md CE-5. A
+		// wherever the plasma has an edge to cut -- a box support, or a
+		// normalised source confined to the plasma -- unless the key says
+		// false, and false elsewhere, where true is refused. A
 		// discretisation choice, not a solver knob (CLAUDE_DRIVER.md, *The two
 		// performance keys*). Under a Device it is meq::DeviceCutRoute's for an
 		// mhd source; refused there for a source with no device form and beside
@@ -873,13 +874,20 @@ namespace meq
 		double z = 0.0;
 	};
 
+	/// `[source.anisotropy] Type`.
+	enum class AnisotropyType
+	{
+		Prescribed,   ///< "prescribed": Delta( Psi, z ) given
+		Closure       ///< "closure": one species' pressures from a kinetic code
+	};
+
 	/**
-	 * `[source.anisotropy]` -- A PRESCRIBED PRESSURE ANISOTROPY
+	 * `[source.anisotropy]` -- A PRESSURE ANISOTROPY
 	 * Delta = mu0 sum_s ( p_par,s - p_perp,s )/B^2 in the operator,
 	 * -div_bar( ( 1 - Delta )/R grad_bar psi ) = F/R (ANISOTROPY-PLAN.md, AN-6f;
 	 * docs/rotation.rst, *A pressure anisotropy*).
 	 *
-	 * `Type = "prescribed"` is the one type: Delta( Psi, z ) =
+	 * `Type = "prescribed"`: Delta( Psi, z ) =
 	 * Amplitude f( Psi ) h( z ), f read from `FluxShapeFile` as (Psi, f,
 	 * df/dPsi) in MEQ's normalised flux, 1 at the inner label, and h from
 	 * `AxialShapeFile` as (z, h, dh/dz), z in metres, both in the format of
@@ -888,17 +896,41 @@ namespace meq
 	 *
 	 * A box mirror's only, on a normalised source with SupportShape = "box".
 	 * `DpParDpsin` and `FastFraction`, geq's [physics.anisotropy] dp_par_dpsin
-	 * and fast_fraction, are read and refused unless zero: MEQ has no
-	 * counterpart for a fast species' source term yet (AN-6e).
+	 * and fast_fraction, are read and refused unless zero: a prescribed Delta
+	 * is the operator's alone, and a species' own source term is the closure's.
+	 *
+	 * `Type = "closure"` (AN-6e): `Species`' pressures as a kinetic code
+	 * tabulated them in ( Psi, |z| ), each a meq::ClosureTable's file.
+	 * `PressureFile` is mu0 ( p_par - p_perp ) in T^2, so that Delta reads the
+	 * solve's own B (meq::TabulatedFieldAnisotropy); `BracketFile` is
+	 * dp_par/dPsi at fixed ( E, mu ), Pa per unit Psi, in the potential's gauge
+	 * where `PinnedSpecies`' flux density is its density on the source's Gauge
+	 * curve (meq::SpeciesClosure). `Fraction` of the species, 1 by default,
+	 * takes the tables' pressures and the rest stays Maxwellian.
+	 * `ParallelPressureFile`, p_par in Pa, is read by the outputs alone. A
+	 * rotating source's only.
 	 *
 	 * Absent (`given` false) is the isotropic operator, exactly as without it.
 	 */
 	struct AnisotropyConfig
 	{
 		bool given = false;
+		AnisotropyType type = AnisotropyType::Prescribed;
 		double amplitude = 1.0;
 		std::string fluxShapeFile;
 		std::string axialShapeFile;
+		/// The closure's two species, by their place in [[source.species]].
+		std::size_t species = 0;
+		std::size_t pinnedSpecies = 0;
+		double fraction = 1.0;
+		std::string pressureFile;
+		std::string bracketFile;
+		std::string parallelPressureFile;
+
+		bool isClosure() const
+		{
+			return given && type == AnisotropyType::Closure;
+		}
 	};
 
 	/**
@@ -1374,6 +1406,15 @@ namespace meq
 		/// Refused under `Model = "meshed"`, which has no `q_c`.
 		bool interpolatedFlux = false;
 
+		/// `UpDownSymmetric` -- the `[[coils]]` are their own image about
+		/// z = 0, checked at parse: each has a partner at -CentreZ with its
+		/// centre, size, current and filaments. The equilibrium's field then
+		/// has no odd part but the mesh's error, and a box mirror's band is
+		/// solved on its upper half (meq::upDownSymmetricProblem()), so that
+		/// every line served is its own image. Refused without such lines,
+		/// which are all that read it.
+		bool upDownSymmetric = false;
+
 		/// Does this configuration solve for a REMAINDER rather than for psi?
 		/// The one question every other part of MEQ asks of this table -- the
 		/// warm start's meaning, the output's, and whether the source may be
@@ -1780,38 +1821,31 @@ namespace meq
 		double newtonRelativeTolerance = 1.0e-8;
 		double newtonAbsoluteTolerance = 1.0e-12;
 
-		/*
-		 * PlasmaSupportSweeps -- THE SUPPORT'S OWN OUTER LOOP, and the one
-		 * discrete state the bordered Newton structurally cannot carry.
-		 *
-		 * With `ConfineToPlasma = true` the set of elements carrying `F` is a
-		 * functional of the iterate: the pointwise `Psi > 0` test moves with
-		 * `psi`, and so does the connected component the flood fill reaches.
-		 * Its derivative is a surface term on a moving edge and the Jacobian
-		 * does not carry it -- which is not a small error. **MEASURED, one key
-		 * changed and nothing else: on the diverted machine the bootstrap
-		 * stalls at the 200-iteration cap with the support moving and converges
-		 * in 21 steps with the confinement off.** MEASUREMENTS.md M-82.
-		 *
-		 * The answer is to fix the topology within a solve and re-decide it
-		 * between solves, applied to the support rather than to the bounding
-		 * point (docs/free_boundary.rst, *The plasma support*). This is how
-		 * many times the driver may re-decide it -- freeze at the answer just
-		 * reached, solve again, and stop when the support stops moving.
-		 *
-		 * **ZERO IS THE DEFAULT AND MEANS TODAY'S BEHAVIOUR**, the support
-		 * moving inside Newton, so every existing file is bit-unchanged. It is
-		 * opt-in rather than implied by `ConfineToPlasma` because the LIMITED
-		 * machine converges perfectly well without it -- examples/
-		 * limited-tokamak.toml takes 11 Newton steps -- and a key that silently
-		 * changed which equilibrium those runs report would be exactly the kind
-		 * of thing CLAUDE.md refuses to expose.
-		 *
-		 * One sweep is a freeze and a solve, so `1` is "decide the support from
-		 * the initial guess and hold it", and the loop below that is the whole
-		 * of the outer iteration XP-3 leaves standing.
+		// [solver] PlasmaSupportSweeps, PicardSweeps and PicardBlend are
+		// removed and refused by name (EDGE-NEWTON-PLAN.md, CE-5): the support
+		// moves inside the one bordered Newton, which carries its edge's
+		// derivative on the exact cut rule.
+
+		/**
+		 * `[solver] CurrentContinuationStart`, `CurrentContinuationGrowth` and
+		 * `CurrentContinuationRetries` -- the schedule on which a cold solve
+		 * with a prescribed `[source] PlasmaCurrent` reaches it
+		 * (meq::CurrentContinuation, EDGE-NEWTON-PLAN.md section 9): first at
+		 * `Start` of the current, where the equilibrium is unique and near the
+		 * vacuum field, then multiplied by `Growth` per converged stage, each
+		 * stage one bordered Newton warm from the last. A failed stage is cut
+		 * (the growth to its square root, or the start divided by the growth)
+		 * at most `Retries` times in a row before the run fails. `Start = 1`
+		 * asks for the requested current at once. Derived defaults: three
+		 * doublings, six cuts. OFF UNLESS ONE OF THE THREE IS GIVEN
+		 * (`continuationGiven`): from the shipped guesses it reaches no
+		 * requested equilibrium on the diverted and limited machines
+		 * (MEASUREMENTS.md M-706).
 		 */
-		int plasmaSupportSweeps = 0;
+		bool continuationGiven = false;
+		double continuationStart = 1.0/8.0;
+		double continuationGrowth = 2.0;
+		int continuationRetries = 6;
 
 		// [solver] XPointMeritWeight -- a multiplier on the length that puts
 		// XP-3's two rows into the LINE SEARCH's merit, and into nothing else.
@@ -1885,67 +1919,6 @@ namespace meq
 		// and NOT what is solved or when it stops. See
 		// meq::GradShafranovSolver::LineSearchMerit.
 		LineSearchMeritChoice lineSearchMerit = LineSearchMeritChoice::Augmented;
-
-
-		/**
-		 * `PicardSweeps` -- FIND THE BASIN BEFORE DRIVING THE NEWTON.
-		 *
-		 * A free-boundary Grad-Shafranov problem has SEVERAL solutions and
-		 * which one is reported is decided by where the iteration starts.
-		 * Measured on freegs4e's TestTokamak from a cold start -- the
-		 * conductors at their given currents, a current blob shaped by the
-		 * design profiles, and nothing from a converged equilibrium -- MEQ's
-		 * bordered Newton converges cleanly to `psi_ax = 1.30e-01` where the
-		 * reference has `8.27e-02`, at the same `I_p`. Seeding `PsiAxis` with
-		 * the reference's own converged value changes it by not one digit, so
-		 * it is the basin and not the normalisation.
-		 *
-		 * **AND THERE IS NO GLOBALISATION TO REACH FOR.**
-		 * `GradShafranovSolver::solve` refuses every
-		 * `Globalisation` but `None` once `psi_ax` is an unknown: the KINSOL
-		 * paths drive a residual of their own and the Picard ones build no
-		 * Jacobian to border. The bordered loop's own Armijo backtracking is
-		 * what there is, and on these machines the step it is damping is
-		 * already leaving the branch.
-		 *
-		 * **SO THE PICARD IS OUTSIDE THE BORDER RATHER THAN INSIDE IT.** With
-		 * `( psi_ax, psi_bnd )` held FIXED, a normalised source is an ordinary
-		 * `meq::Source` -- `F( R, z, psi )` with no unknowns in it -- and the
-		 * field solve is the unbordered problem MEQ has always been able to
-		 * solve. This key counts sweeps of
-		 *
-		 *     freeze the normalisation at the current estimate
-		 *     solve the unbordered problem
-		 *     re-read `psi_ax` at the located O-point and `psi_bnd` at the
-		 *         bounding point, and rescale the profiles to the target `I_p`
-		 *
-		 * which is freegs4e's own algorithm, and which converges globally where
-		 * a Newton converges locally. The state it reaches is handed to the
-		 * bordered solve as its initial guess.
-		 *
-		 * **IT IS AN INITIALISER AND NOT A SOLVER.** It is not asked to meet
-		 * any tolerance and its answer is not the run's; what it has to do is
-		 * choose the branch, which is a topological question and survives a
-		 * loose sweep. `Globalisation::PicardThenNewton`'s own documentation
-		 * makes the same distinction for the unbordered problem.
-		 *
-		 * Zero is the default, so every existing configuration is unchanged,
-		 * and a run that converges without it does not want it.
-		 */
-		int picardSweeps = 0;
-
-		/**
-		 * `PicardBlend` -- how much of each Picard sweep's answer is taken.
-		 *
-		 * `1.0` is the plain fixed point and `0.5` is what freegs4e's own
-		 * adaptive blending averages out at on these cases. Under-relaxation
-		 * is what stops the normalisation and the support chasing each other:
-		 * the core is `{ psi > psi_bnd }`, so a `psi_bnd` that overshoots
-		 * shrinks the plasma, which concentrates the current, which moves
-		 * `psi_bnd` further -- measured here on a standalone reimplementation,
-		 * that runaway takes the core from 310 cells to 1 in 150 sweeps.
-		 */
-		double picardBlend = 0.5;
 
 		// THERE ARE NO INNER-LINEAR-SOLVE CONTROLS HERE, AND THAT IS THE POINT.
 		// LinearMaxIterations and LinearTolerance used to sit in this struct,
@@ -2154,6 +2127,41 @@ namespace meq
 		// Stop once the estimate falls below this. Absolute, in the estimator's
 		// own norm.
 		double targetError = 1.0e-6;
+		/// Whether the file gives TargetError. Without it and with
+		/// [accuracy] Target, the loop stops on the served-slot estimate in
+		/// Target's units (servesTarget()).
+		bool targetErrorGiven = false;
+		/**
+		 * rho, ADAPTIVE-SESSION-PLAN.md section 2.1: the label term
+		 * (meq::ResidualEstimator::labelIndicator()) marks every element whose
+		 * e_K exceeds rho [accuracy] Target, and an adapt that moves the mesh
+		 * aims at rho Target. In ( 0, 1 ]. The default, 1/2, is about one
+		 * halving of h on the label strip, whose error falls 1.4 to 3.2 times
+		 * a halving (MEASUREMENTS.md M-636).
+		 */
+		double sessionMargin = defaultSessionMargin;
+		static constexpr double defaultSessionMargin = 0.5;
+		/**
+		 * [adaptivity] OneShot, ADAPTIVE-SESSION-PLAN.md section 3.3: with
+		 * the loop stopping on [accuracy] Target, an element the label term
+		 * marks is refined along the label, before the next solve, until the
+		 * prediction below meets rho Target. Off by default, the user's
+		 * decision: on gf1-jump it costs 1.05 to 1.86 times the loop's solve
+		 * time for no accuracy, the interior setting the cycle count
+		 * (MEASUREMENTS.md M-685).
+		 */
+		bool oneShot = false;
+		/**
+		 * p, ADAPTIVE-SESSION-PLAN.md section 3.3: the one-shot marking
+		 * predicts the label term of an element a label still cuts after
+		 * refinement as e_K ( h / h_K )^p, and refines it again while that
+		 * exceeds rho [accuracy] Target, before the next solve. Positive. The
+		 * default, 1, is the term's own form: e_K is linear in h_K
+		 * (meq::ResidualEstimator::labelIndicator()), and it halves on every
+		 * cycle it marks (MEASUREMENTS.md M-683).
+		 */
+		double labelRate = defaultLabelRate;
+		static constexpr double defaultLabelRate = 1.0;
 	};
 
 	/**
@@ -2182,6 +2190,8 @@ namespace meq
 	struct AccuracyConfig
 	{
 		double target = defaultAccuracyTarget;
+		/// Whether the file gives Target.
+		bool targetGiven = false;
 		std::optional< double > bandTailTolerance;
 		std::optional< double > bandStepTolerance;
 		std::optional< double > qSolveTolerance;

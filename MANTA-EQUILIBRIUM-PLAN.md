@@ -5,8 +5,7 @@ in-process, through MaNTA's `EquilibriumModel` interface: a converged
 equilibrium for each transport state (tier 0), and its **linearised response**
 (tier 1), so that MaNTA's Newton carries the coupling exactly and its adjoint
 can differentiate through the field. The response — `G'(p) dp` and its
-transpose — is what this plan is mostly about: four derivatives MEQ does not
-have today, each on its own feature branch.
+transpose — is what this plan is mostly about.
 
 **Where it comes from.** MaNTA's brief of 2026-11-06,
 `MEQ-INTERFACE-BRIEF-FROM-MANTA.md` (inbox in the project root; its final
@@ -22,8 +21,11 @@ in MaNTA's plans makes them sparse. Tiers 0 and 1 need no unknowns in MaNTA's
 vector. `PYTHON-PLAN.md`'s "no derivatives" scope is the tier-0 half of this
 plan; its PY-6 (one process, one MKL, one SUNDIALS) is a prerequisite.
 
-**It lives on feature branches, never main** until the user says a piece lands.
-§6 lists them.
+**It is on `main`** — the session, the table and shape derivatives, route A,
+the response and the adapter — but for `manta/plugin-abi` (§6). **What is
+open**: route A's rows read off the band (§8.5.3), the first solve's step
+limit (`TODO`), the session's linearisation solver (§4.3), and the coupled
+acceptance (§8.4, MC-8).
 
 ## 1. What MaNTA asks
 
@@ -170,8 +172,8 @@ exactly tiers 0 and 1; nothing needs MaNTA's tier 2.
    species and fixed `T_s, ω`; nonlinear in `T_s` (inside the exponent and φ₀),
    in `ω` (as `ω²`), and in the densities from three species (φ₀ by root find).
    The analytic Jacobian differentiates `F` in ψ through
-   `prime()`/`doublePrime()`. **`main` has no dF/d(table)**
-   (§4.2, `manta/table-derivative`); the precedent is the midplane-gauge knot
+   `prime()`/`doublePrime()`. **`∂F/∂(table)`
+   is `Source::tableDerivatives()`** (§4.2); its precedent is the midplane-gauge knot
    columns (`setMidplaneGaugeKnots()`), which are exactly dR/d(knot) for a
    spline table, with `NormalisedSource::crossingDerivatives()` on the source
    side.
@@ -180,7 +182,7 @@ exactly tiers 0 and 1; nothing needs MaNTA's tier 2.
    periodic trapezoid, and returns the family (`FluxSurfaceFamily`), an
    MFEM-free **value type**, ~55 KB at the defaults, which `GeometryCache` keys
    on the ψ vector by `memcmp`. It refuses labels outside
-   `[innerCut, outerCut]`. **No shape derivative exists** (§4.5).
+   `[innerCut, outerCut]`. Its shape derivative is §4.5's.
 
 ## 3. The map, and its derivative
 
@@ -205,14 +207,14 @@ G'^T dg =  Π'^T ( B^T z − (∂R/∂T)^T z ),     J^T z = E'^T I'^T dg
 
 Each factor is one piece of work:
 
-| | what | exists? | branch |
+| | what | exists? | where |
 |---|---|---|---|
-| `Π`, `Π'` | MaNTA rows → `T_s` knots and content right-hand sides, and its derivative | node-local; `Π_T'` a 2×2 per species per node (§4.7) | `manta/adapter` |
-| content rows, knot columns | MEQ's `V'⟨n_s⟩`, `V'Jω`, `V'⟨R⁻²⟩I` against MaNTA's, with `N_s`, `ω`, `I` knots as border unknowns | **no**; the q-driven solve does `I` by an outer loop, the midplane gauge has knot columns | `manta/content-solve` (§4.8) |
-| `∂R/∂T` | the residual's derivative in the table entries (values, slopes) — for `T_s`, and as the knot columns of §4.8 | **yes**, on `manta/table-derivative` (§4.2) | `manta/table-derivative` |
-| `J^{-1}` | the bordered solve, caller RHS, at a **retained** linearisation | pieces only | `manta/linearised-solve` |
-| `E'` | directional derivative of the extraction — of one continuous in the state (§4.5) | **no** | `manta/shape-derivative` |
-| `I'` | interpolation in the label | **not linear today**: the family's monotone cubic (`meq::monotoneCubicAt()`) takes harmonic-mean slopes, nonlinear in the values and kinked where a secant changes sign, so a session extracts at MaNTA's fixed label points (`I` the identity) or interpolates linearly | `manta/shape-derivative` |
+| `Π`, `Π'` | MaNTA rows → `T_s` knots and content right-hand sides, and its derivative | yes: node-local; `Π_T'` a 2×2 per species per node | `meq.manta` (§4.7) |
+| content rows, knot columns | MEQ's `V'⟨n_s⟩`, `V'Jω`, `V'⟨R⁻²⟩I` against MaNTA's, with `N_s`, `ω`, `I` knots as border unknowns | **for the mirror**, `N_s` and `ω` (route A, §8.5); a tokamak's, with `I`, is not built | §4.8 |
+| `∂R/∂T` | the residual's derivative in the table entries (values, slopes) — for `T_s`, and as the knot columns of §4.8 | yes | §4.2 |
+| `J^{-1}` | the bordered solve, caller RHS, at a **retained** linearisation | yes in the solver; the session's own linearisation solver is not built | §4.3 |
+| `E'` | directional derivative of the extraction — of one continuous in the state (§4.5) | yes: the closed surfaces' (M-408), the open lines' off the band | §4.5, `INVERSE-EQUILIBRIUM-PLAN.md` |
+| `I'` | interpolation in the label | **not linear**: the family's monotone cubic (`meq::monotoneCubicAt()`) takes harmonic-mean slopes, nonlinear in the values and kinked where a secant changes sign, so a session extracts at MaNTA's fixed label points (`I` the identity) | — |
 | `J^{-T}` | the transposed bordered solve | **no**, and not in MFEM | §4.4 |
 
 `(∂R/∂T)^T`, `E'^T` and `I'^T` are sparse — each node or quadrature point
@@ -261,9 +263,9 @@ earlier Jacobian), and a run with an X-point unknown (no reseed for it yet).
 A 0.1% `Omega` step on `rotating-normalised` resolves in 0.25–0.30 s against
 PY-3's 0.44–0.48 s (→ M-SESSION-3). **Transactional** by swapping
 every member the solve phase assigns aside (`SolvedState`) and back on failure.
-Refused with the run untouched: `[adaptivity]`, an `R_midplane` table (a
-crossing held for one solve and iterated across solves, PY-2b), the midplane
-gauge (DM3), `[inverse]` (shared coil set), a Device (D5). **A box mirror
+Refused with the run untouched: an `R_midplane` table (a
+crossing held for one solve and iterated across solves, PY-2b), `[inverse]`
+(shared coil set), a Device (D5). **A box mirror
 resolves** (§8.4, MC-0): its two labels are border unknowns of the one
 Newton, started at the snapshot's `ψ_inner` and `ψ_bnd` exactly. The input is
 `meq::SessionInput` — tables by slot, and each species' content as `f_s` plus
@@ -348,22 +350,15 @@ stand (the converged ones after `solve()`). For a `psi` table read by a
 normalised source the labels' own columns are the solver's; nothing new is
 needed there.
 
-**Refused**: the cut rule (`GradShafranovSolver::setCutPlasmaEdge()`,
-EDGE-NEWTON-PLAN.md; the driver reaches it at CE-5): on a
-cut element the residual integrates the plasma on the cut's own inside rule,
-and `addSourceColumns()` refuses a consumer with no `CutReading` rather than
-integrate the fixed rule's plasma beside it. Supporting it is the forward
-apply's `CutReading` — `tableDerivatives()` at the inside rule's points with
-the support's gate off, zero outside, and no edge term, since at a fixed state
-the edge `ψ_h = ψ_bnd` does not move with a table — plus an ungated
-`tableDerivatives()` on every source and the transpose's own element loop
-reading the inside rule. Not built: no run through the driver, and so no
-session, is on the cut rule yet. `setTauFollowsReaction()` (the face term would need
-`∂(dF/dψ)/∂T`, which nothing assembles — `addReactionFaceColumns()` takes the
-same integrand for the forward action, but the transpose has no gather yet),
-and an `Anisotropy` beside the source (a law held apart from it that may read
-the same species). `R_midplane` tables are host-only and held across solves;
-`CompositeProfile` refuses a derivative in its inner map.
+**On the cut rule** each cut element reads `tableDerivatives()` at its inside
+rule's points with the support's gate off, zero outside, and no edge term,
+since at a fixed state the edge `ψ_h = ψ_bnd` does not move with a table; a
+source that gives no inside values is refused there
+(`Source::tableDerivativesInsidePlasma()`). **Under a reaction-following `τ`**
+the face term reads `∂(dF/dψ)/∂T`, and a source that cannot give it is refused.
+**Refused**: an `Anisotropy` beside the source (a law held apart from it that
+may read the same species). `R_midplane` tables are host-only and held across
+solves; `CompositeProfile` refuses a derivative in its inner map.
 
 **The support and the table's end** (→ **M-TABLEDERIV-2**). At a fixed
 state neither moves with a table, so `∂R/∂T` is exact with either. In the
@@ -423,8 +418,8 @@ iteration on the same factorisation (M-376). The borders are ψ_ax (the located
 axis's exact row, its position term included), ψ_bnd where it is an unknown,
 the X-point and the exterior modes; `linearisedLayout()` says which `ds` is
 which. Refused: a prescribed current, the free circuit currents, an inverse
-solve, the bordered midplane gauge, a reaction-following `τ` and an
-anisotropy. Anything that evaluates the residual or takes a gradient on that
+solve and an anisotropy. The midplane gauge's knots, the content's rows and a
+reaction-following `τ` are carried. Anything that evaluates the residual or takes a gradient on that
 solver bumps a generation, and `solveLinearised()` refuses a stale
 linearisation rather than answering from it. The tangent converges at ψ's own
 rates (M-373, M-375), and towards a fold its error grows as `1/σ` (M-374).
@@ -433,7 +428,8 @@ rates (M-373, M-375), and towards a fold its error grows as `1/σ` (M-374).
 `Equilibrium` older than the session's state is served today by holding its
 snapshot again (`Session.hold()`, `SessionInput::hold`: its state, labels and
 gauge knots reinstated to the bit, with no Newton step, at the inputs its
-fingerprint names), which rebuilds the sources and re-solves the band. The
+fingerprint names, and the snapshot's own band), which rebuilds the sources
+and refactors at the first tangent asked for. The
 linearisation solver below would keep that state's factorisation instead.
 None of the following is built:
 
@@ -452,8 +448,6 @@ None of the following is built:
   central difference of two converged session solves in `δT`, to the solve's
   convergence error over the step.
 
-The branch carries no code of its own: it is `manta/table-derivative` and
-`manta/session` merged, the base those four build on.
 
 ### 4.4 `J^{-T}` — deferred, with a route that needs none
 
@@ -701,8 +695,7 @@ What the Python surface fixes, from MaNTA's side:
   the Python adapter against a fresh `meq` run on the same tables.
 
 `feat/field-python` is on MaNTA's `main` (`src/EquilibriumModel.hpp`,
-`PyEquilibriumModel.hpp`, `runner.set_equilibrium_model`), so nothing on
-MaNTA's side blocks `manta/adapter`.
+`PyEquilibriumModel.hpp`, `runner.set_equilibrium_model`).
 
 `Π` lives here: the slot map from MaNTA rows to MEQ table slots is the model's
 own TOML table (`[MEQEquilibrium]`), as the theta pinch's `PressureAux` is.
@@ -735,7 +728,7 @@ tangent or a response, so `applyResponse` there is refused by name. MaNTA's sche
 (`coupling_from()`), the degree required except on a restart and checked
 against the first `Solve`'s points, which fix `k`; `[MEQEquilibrium]` repeats
 neither. Its slots are DM4's and route A's outputs by name, the node
-slots one a node (`R_j_<i>`, `B_j_<i>`, `phi_j_<i>`, `n_j_<s>_<i>`). `Π` takes
+slots one a node (`R_j_<i>`, `B_j_<i>`, `Z_j_<i>`, `phi_j_<i>`, `n_j_<s>_<i>`). `Π` takes
 each ion's content and `L` per unit `x` to their moments against MEQ's
 face-knot basis, exactly: in every cell the degree-`k` polynomial its basis
 nodes fix, integrated by Gauss–Legendre at enough points for degree `p + k`
@@ -757,12 +750,24 @@ reach only by crawling halved -- its resolve stops at its first step damped
 below 1/64 (`Session.resolve`'s `stall_limit`), not at its answer -- down to
 `[MEQEquilibrium] ContinuationMinimumStep`
 (2⁻⁶), below which the solve is refused naming where it stopped; the last
-stage is MaNTA's own inputs (`continue_to()`, M-604). The step limited in the
+stage is MaNTA's own inputs (`continue_to()`, M-604). Under MEQ's
+`[adaptivity]` the session adapts once at MaNTA's state before the first
+`Solve` returns, and otherwise only at MaNTA's `Adapt`, at a safe point
+(`MirrorCoupling.adapt()`: the answer itself where nothing moved, a new one
+in the next mesh generation where the mesh did, a response at an older
+generation's refused, each call in `adapts`); the model's
+`WriteRestart( equilibrium, path )` writes MEQ's `.nc` at that equilibrium's
+state, held again where the session has solved elsewhere since (an older
+generation's refused by name), beside each of MaNTA's restart files as
+`<base>.restart.meq.nc`. On a restart the mirror-physics driver, not MaNTA,
+sets `[MEQEquilibrium] RestartFile`, which opens the session from it at MaNTA's
+state on the adapted mesh,
+the exact restart, with no continuation (`ADAPTIVE-SESSION-PLAN.md` AS-4;
+MaNTA's half built on its main from `960d615`). The step limited in the
 potential inside the one Newton loop is the fix owed (TODO). MaNTA's half, the mirror case reading the slots, is requested in
 `MANTA-MIRROR-COUPLING-REQUESTS.md`: the case is mirror-physics' `mirror_plasma`
-(`~/projects/manta/mirror-physics`, Python only), and MaNTA's prerequisite is
-`fix/scalars-with-geometry`, under which `SystemSolver::checkGeometrySource`
-admits a model beside the case's scalars, whose geometry is read at the
+(`~/projects/manta/mirror-physics`, Python only). MaNTA's main admits an
+equilibrium model beside the case's scalars, whose geometry is read at the
 `k + 1` basis nodes under `Superconvergent` — points the adapter serves.
 
 ### 4.8 `manta/content-solve` — the equilibrium that reproduces MaNTA's contents
@@ -949,27 +954,16 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
 
 ## 6. The branches
 
-All from `main`, kept off it; each merges `main` in when it needs to (no
-rebases). `manta/design` holds this plan and is where the pieces meet.
+Every piece is on `main` but one:
 
-| branch | content | needs |
-|---|---|---|
-| `manta/design` | this plan; `MANTA-COUPLING.md` marked as tier 2's; ROADMAP item 15 | — |
-| `manta/session` | `Run::resolve`, `EquilibriumSnapshot`, transactional in memory; the smoothness measurement (§4.6) | — |
-| `manta/table-derivative` | `∂R/∂T` applied and transposed, differenced-column tests; the cut rule's reading owed (§8.2) | — |
-| `manta/linearised-solve` | the session's half of §4.3: its linearisation solver, `Run::linearise(snapshot)`, batched directions, the composed acceptance (the solver's half is on `main`) | `session` (the snapshot), `table-derivative` (`∂R/∂T`) |
-| `manta/shape-derivative` | `E'`, `E'^T`, `I'`, axis limits on the continuous extraction (§4.5; what makes `G` jump, M-364, and the continuous `ψ̃` and `q̃`, M-365 to M-367, are on `main`) | `session` |
-| `manta/content-solve` | the content-driven equilibrium: `N_s`, `ω`, `I` knots as border unknowns, content rows, the fixed-point reference | `table-derivative`, `shape-derivative` |
-| `manta/plugin-abi` | MEQ built C++23 with MaNTA's `-march` and `EIGEN_USE_BLAS`, so a C++ plugin can share MaNTA's process | — |
-| `manta/adapter` | `meq.Session` binding, the Python `EquilibriumModel`, `Π`, the coupled acceptance runs | all |
+| | |
+|---|---|
+| on `main` | the session (`Run::resolve()`, `EquilibriumSnapshot`), `∂R/∂T` and its transpose, `linearise()`, the shape derivative, route A's content-driven solve, `meq.Session` and `meq.manta` |
+| `manta/plugin-abi` | off `main`, last touched 2026-11-23: MEQ built C++23 with MaNTA's `-march` and `EIGEN_USE_BLAS`, so a C++ plugin can share MaNTA's process, and the configure-time library check begun. Not on the Python route's path (D2) |
 
-**Order:** `session` (and its smoothness numbers) first; `table-derivative`
-in parallel, since it needs nothing; then `shape-derivative` and
-`linearised-solve`; then `content-solve`, which is where MaNTA's variables first
-reach MEQ correctly; `adapter` last, with tier 0 runnable as soon as `session`
-and the binding exist. The coupled acceptance is MaNTA's: tier 0 against
-tier 1-differenced against tier 1-own on one tokamak case, the same answer to
-the integration error, with the equilibrium-solve counts of brief §4.5.
+The coupled acceptance is MaNTA's: tier 0 against tier 1-differenced against
+tier 1-own on one tokamak case, the same answer to the integration error, with
+the equilibrium-solve counts of brief §4.5. The mirror's is MC-8 (§8.4).
 
 ## 7. Deliberately not in it
 
@@ -1013,9 +1007,11 @@ at `21235d6`.
 * **Its geometry** is a `FieldLineTable`, swapped by `set_field()`, read by
   name: `R` and `B` at the midplane, `ψ`, `dV/dψ`, `dx/dψ`, `dR/dx`, the
   throat's `B` and `R`, and per line `B`, `R` and `dl` at its quadrature
-  nodes. It declares no `EquilibriumModel` (no `readsGeometry` in its
-  `SystemSpec`), and refuses a moving field, so no frame or compressional
-  term is in it.
+  nodes, or from an equilibrium model's slots. **It takes route A's outputs at
+  tier 0 only**: beside them it refuses any `FieldCoupling` but
+  `"consistent"`, since at tier 1 the derivatives are MEQ's response, which
+  its author records as not yet covering everything the case reads. It
+  refuses a moving field, so no frame or compressional term is in it.
 * **The loose loop** (`tools/gf1_meq_loop.py`, PY-6) imports `meq` first,
   loads `examples/mirror-rotating.toml` at `k = 3` in the midplane gauge,
   sets the electron density, both temperatures and `Omega` in `psi_n`
@@ -1051,14 +1047,14 @@ MEQ reads its profiles as they are, `F` jumping at the labels
 | CE-2 to CE-5, CE-7 | CE-2, CE-3 measured, with reds in `PlasmaEdgeConvergence` and `CutBorderJacobian`; CE-4, CE-5, CE-7 open | T | nothing: a box has no sweeps, X-point or limiter contact, and CE-8 took of CE-5 only the driver beside a box |
 | CE-6 | merged for an mhd box (→ **[M-515](MEASUREMENTS.md#m-515)**) | both | a rotating source has no device form and stays refused under `--device`. **Off the coupling's path**: MaNTA is double and host (D5), a session refuses `--device`, and `addSourceColumns()` refuses the cut rule under a Device |
 | CE-8 | merged (→ **[M-472](MEASUREMENTS.md#m-472)** to **[M-476](MEASUREMENTS.md#m-476)**, **[M-490](MEASUREMENTS.md#m-490)** to **[M-495](MEASUREMENTS.md#m-495)**); open: GF1 untapered against geq | M | the race validates `j = 0` on GF1 and blocks no derivative; wanted before the coupled acceptance on GF1 |
-| `manta/session` | built: `Run::resolve()` on `meq::SessionInput` (tables, band tables extended by the run's own map, MaNTA's content), `EquilibriumSnapshot`, the spare solver, `RunSession`, `SessionSmoothness`, and `meq.Session` (MC-4); **a box resolves** (MC-0, MC-1, MC-3's session half, → **[M-SESSION-6](MEASUREMENTS.md#m-session-6)**, **[M-SESSION-7](MEASUREMENTS.md#m-session-7)**): `ψ_inner` with the electrode's point and the midplane gauge's knots in the snapshot, the open lines at frozen `meq::MirrorDecisions`, each line's samples among them; MC-2 measured (→ **[M-SESSION-8](MEASUREMENTS.md#m-session-8)**) | both | `V′` reads `q_h`'s face jumps at its Gauss points and departs from smooth by 1.3e-8 to 2.8e-8 (D9 for the lines, the user's); in single the warm resolve's state is 6e-6 from the cold (`TODO`, *Single precision: a mirror session's warm resolve*) |
-| `manta/table-derivative` | built: `applyTableDerivative()`, its transpose, `tableEntryOffsets()`, `Source::tableDerivatives()`, `RotatingSource::profileDerivatives()` by forward-mode AD through the root find; `solveTangent()`, `assembleSourceDerivative()` | both | `requireTableDerivative()` **refuses the cut rule**, written before `addSourceColumns()` took a `CutReading`; at fixed `ψ` a table does not move the edge, so the reading is each cut element's interior points and no edge term. Also refuses an anisotropy and a reaction-following `τ`. No case on a box |
-| `manta/linearised-solve` | the solver's half on `main` (`linearise()`, `solveLinearised()`, `linearisedTangent()`, `linearisedInverseNorm()`; → **[M-373](MEASUREMENTS.md#m-373)** to **[M-376](MEASUREMENTS.md#m-376)**); the session's half (§4.3) not built | both | `linearise()` carries the midplane gauge's knots as its last borders (DM3; `manta/session`, → **[M-SESSION-12](MEASUREMENTS.md#m-session-12)**), refuses an anisotropy, and needs the exterior's transfer path; `LinearisedSolve` has no case on a box support, the cut rule or the electrode's fixed-point row: **unmeasured, not refused** |
-| `manta/shape-derivative` | the continuous extraction (D9) is on `main` (M-364, M-365); `E'`, `E'^T` and the axis limits not started | T (closed surfaces) | **the open lines need their own `E'`**: of `meq::extractMirrorGeometry()` — the midplane crossing's root, the clipped ends, the fit, the per-line integrals — with its decisions frozen per session: `MirrorNodeCount`, each line's mode count (the fit's doubling ladder), the line set. `B` is read from `q_h` and jumps at element faces |
-| `manta/route-a` | built in double: route A's content-driven solve (§8.5) — `meq::ContentSource`, `meq::ContentBasis`, `meq::ContentSystem`, the rows in the bordered Newton, `linearise()`, the session, the response, the band edge's vanishing orders — and the gate against mirror-physics' `solve_line` (→ **[M-597](MEASUREMENTS.md#m-597)**) | both | single postponed (`TODO`); the owed responses of `dφ_j/dx`, `dn_j/dx` and the electron content |
-| `manta/plugin-abi` | built: opt-in C++23, `-march`, `EIGEN_USE_BLAS`, a hidden `libmeq.so` | both | off the Python route (D2) |
-| `manta/adapter` | **no code** beyond `meq.Session` (on `manta/session`): no `EquilibriumModel`, no `Π` | both | and on MaNTA's side `MirrorPlasma` takes no `EquilibriumModel` |
-| anisotropy, `f_s` (`ANISOTROPY-PLAN.md` AN-7) | AN-6c under way; AN-7 after AN-6e | M, after isotropic tier 1 | MaNTA's case is isotropic; a session and `linearise()` refuse an anisotropy. Every type carrying MaNTA's state into MEQ is shaped so `f_s` fits without a signature change (DM3) |
+| `manta/session` | on `main`: `Run::resolve()` on `meq::SessionInput` (tables, band tables, MaNTA's content), `EquilibriumSnapshot`, the spare solver, `RunSession`, `SessionSmoothness`, and `meq.Session` (MC-4); **a box resolves** (MC-0, MC-1, MC-3's session half, → **[M-SESSION-6](MEASUREMENTS.md#m-session-6)**, **[M-SESSION-7](MEASUREMENTS.md#m-session-7)**): `ψ_inner` with the electrode's point and the midplane gauge's knots in the snapshot, the open lines read off the band at frozen `meq::MirrorDecisions`; MC-2 measured (→ **[M-SESSION-8](MEASUREMENTS.md#m-session-8)**) | both | in single the warm resolve's state is 6e-6 from the cold (`TODO`, *Single precision: a mirror session's warm resolve*) |
+| `manta/table-derivative` | on `main`: `applyTableDerivative()`, its transpose, `tableEntryOffsets()`, `Source::tableDerivatives()`, `RotatingSource::profileDerivatives()` by forward-mode AD through the root find; `solveTangent()`, `assembleSourceDerivative()`; on the cut rule and under a following `τ`, on the box (`MirrorTableResponse`) | both | refuses an anisotropy |
+| `manta/linearised-solve` | the solver's half on `main` (`linearise()`, `solveLinearised()`, `linearisedTangent()`, `linearisedInverseNorm()`; → **[M-373](MEASUREMENTS.md#m-373)** to **[M-376](MEASUREMENTS.md#m-376)**); the session's half (§4.3) not built | both | `linearise()` carries the midplane gauge's knots as its last borders (DM3; `manta/session`, → **[M-SESSION-12](MEASUREMENTS.md#m-session-12)**), refuses an anisotropy, and needs the exterior's transfer path; the box, on either rule and under a following `τ`, is `MirrorTableResponse`'s and `ContentResponse`'s |
+| `manta/shape-derivative` | on `main`: the continuous extraction (D9; M-364, M-365) and the closed surfaces' shape derivative, which the `q`-driven loop's Jacobian is (→ **[M-408](MEASUREMENTS.md#m-408)**); the open lines' `E'` and `E'^T` are the band's own (`INVERSE-EQUILIBRIUM-PLAN.md`, IE-4) | both | the transpose carried to the HDG state |
+| `manta/route-a` | on `main`, in double: route A's content-driven solve (§8.5) — `meq::ContentSource`, `meq::ContentBasis`, `meq::ContentSystem`, the rows in the bordered Newton, `linearise()`, the session, the response with `dφ_j/dx`, `dn_j/dx` and the electron content (M-607, M-610) — and the gate against mirror-physics' `solve_line` (→ **[M-597](MEASUREMENTS.md#m-597)**) | both | its rows read off the band (§8.5.3, decided, not built); the first solve's step limit; single postponed (`TODO`) |
+| `manta/plugin-abi` | off `main`, built: opt-in C++23, `-march`, `EIGEN_USE_BLAS`, a hidden `libmeq.so` | both | off the Python route (D2) |
+| `manta/adapter` | on `main`: `meq.manta`, the `EquilibriumModel` registered with MaNTA, `Π` and its derivative (`PythonMantaAdapter`, `PythonMantaAdapterGF1`) | both | **tier 1 from the case**: mirror-physics refuses route A's outputs unless `FieldCoupling = "consistent"` (§8.1) |
+| anisotropy, `f_s` (`ANISOTROPY-PLAN.md` AN-7) | AN-7a to AN-7f, waiting on no other stage | M, **ahead of isotropic tier 1** (the user, 2026-12-26) | MaNTA's case is isotropic; a session and `linearise()` refuse an anisotropy. Every type carrying MaNTA's state into MEQ is shaped so `f_s` fits without a signature change (DM3) |
 | D7, `J^{-T}` | a request to MaNTA; deferred (§4.4) | both | the case refuses a moving field |
 
 ### 8.3 Decisions
@@ -1116,6 +1112,12 @@ in two parts:
   own iterate's lines (§8.5); MaNTA owns the equations and checks them.
   With contents and the angular momentum as MaNTA's state, `G` is a function
   of `p`, which §1's contract requires, and the response is one `J`.
+* **With a distribution function, MEQ computes neither `φ` nor `ω`** (the
+  user, 2026-12-26): GFFP owns `ω`, `n_s( l )` and `φ( l )` for mirror
+  transport, and MEQ takes them with `f_s`, `φ` as `φ( ψ_N, z )`. No content
+  row and no quasineutrality is solved, `f_s` is not rescaled, and the content
+  the answer carries is returned. `ANISOTROPY-PLAN.md` AN-7 is that mode; the
+  bullet above, and §8.5, are the isotropic runs'.
 
 * **The gauge: the midplane** (`Gauge = "midplane"`; the user, 2026-11-23).
   **A fixed `R_ref` need not cut every flux surface**, so the fixed-radius
@@ -1153,7 +1155,10 @@ slot count needs `MirrorNodeCount` fixed for the run, never re-derived per
 equilibrium. The mirror ratios and the status code are derived or bits, not
 slots. SI. Beside them, what the mirror case reads as `x`-derivatives:
 `dVprime_dx`, `dL_par_lower_dx`, `dL_par_upper_dx`, and `dR_j_dx`, `dB_j_dx`
-at fixed `s` (MC-8 item 1, → **[M-605](MEASUREMENTS.md#m-605)**).
+at fixed `s` (MC-8 item 1, → **[M-605](MEASUREMENTS.md#m-605)**); and the
+nodes' `Z_j` with `dZ_j_dx`, which a potential on the lines is carried to fixed
+`z` by. A run whose plasma is given (`ANISOTROPY-PLAN.md` AN-7f) has two more a
+line, `content_<s>` and `residual_charge`.
 
 **DM5. The coupled acceptance's working point — decided 2026-11-21: GF1 at a
 voltage where the loose loop converges.** Separately, at MC-5, the 400 kV stall
@@ -1172,11 +1177,11 @@ to MC-4; MaNTA's run as a function of its state needs MC-7.
 | **MC-1** | **The mirror family in the snapshot**, extracted at a label set fixed for the session (MaNTA's nodes and faces, both band ends), `MirrorNodeCount` fixed, each line's mode count kept while the fit's ladder still holds; geometry served from a snapshot; `I` the identity | At the family's labels the snapshot's quantities are the live run's `mirrorSurfacesAt()` to the bit; an older snapshot's geometry unchanged by newer resolves; PY-5's rates re-asserted through the snapshot in `MirrorGeometry` (M-444 to M-447). **Met** in both builds (→ **[M-SESSION-7](MEASUREMENTS.md#m-session-7)**) |
 | **MC-2** | **Smoothness on the mirror** (§4.6): `SessionSmoothness`'s mirror arm | Each table kind (`n_e`, `T_e`, `T_D`, `Ω`) perturbed at relative steps `1e-4 … 1e-10`, every DM4 slot differenced, the V under the per-format contract (§1). Every plateau attributed to a decision — a node crossing an element face (`B` from `q_h`), a mode-count change, a cut element's class — and frozen or made continuous before MC-6. **Measured** (→ **[M-SESSION-8](MEASUREMENTS.md#m-session-8)**): the trace's step positions were the fitted line's departure, and each line's samples are frozen per session; `V′` read `q_h`'s face jumps, and **the lines read `B` from `q̃` (the user's D9, 2026-11-22; → **[M-SESSION-10](MEASUREMENTS.md#m-session-10)**)**. Three of the four tables meet the contract; **the `Ω` scan is red by 11×** on the continuous reconstruction's kinks — a sample whose root crosses an element face meets `ψ̃`'s and `q̃`'s gradient jump — which bound a straddling MaNTA column's error at 5e-7 to 5e-5 of its derivative |
 | **MC-3** | **A mirror's band tables** (`PYTHON-PLAN.md`, *The band*), applied by `resolve()` | `PYTHON-PLAN.md`'s: a band table and the table of the same knots solve to the same state; a band that does not span `[0, 1]`, or a density or temperature reaching zero on it, refused (`MIRROR-BAND-PLAN.md` MB-0) |
-| **MC-4** | **`meq.Session`**: `resolve`, `snapshot`, geometry on a snapshot, band tables | The module against `meq::Run` to the bit (`PythonDriverParity`'s pattern); one loose-loop iterate replayed through `resolve` equal to `set_profile` and `solve()` at a printed cost ratio. **Tier 0 on the mirror**: MaNTA's loop can move onto it. **Met** (`PythonSession`, `manta/session`): a resolve writes the `.nc` `set_profile()` and `solve()` write, to the bit, on `rotating-normalised`; on the mirror the loop's iterate, every profile a band table, reaches the same state through either, `ψ_inner`, `ψ_bnd` and `B_Z` on the grid 0 apart, at a cost ratio of 1.45. The loop runs the midplane gauge, which a session refuses (DM3): on the session it runs the fixed radius |
+| **MC-4** | **`meq.Session`**: `resolve`, `snapshot`, geometry on a snapshot, band tables | The module against `meq::Run` to the bit (`PythonDriverParity`'s pattern); one loose-loop iterate replayed through `resolve` equal to `set_profile` and `solve()` at a printed cost ratio. **Tier 0 on the mirror**: MaNTA's loop can move onto it. **Met** (`PythonSession`, `manta/session`): a resolve writes the `.nc` `set_profile()` and `solve()` write, to the bit, on `rotating-normalised`; on the mirror the loop's iterate, every profile a band table, reaches the same state through either, `ψ_inner`, `ψ_bnd` and `B_Z` on the grid 0 apart, at a cost ratio of 1.45. The loop runs the midplane gauge, which a session carries (MC-0) |
 | **MC-5** | **`∂R/∂T` and `J^{-1}` on the box**: `requireTableDerivative()` reads cut elements through a `CutReading` with no edge term; §4.3's session half | `TableDerivative`'s differenced columns on the mirror box at `j = 0` and `j ≥ 1` on the cut rule, the transpose to round-off; a `LinearisedSolve` box case, the retained tangent with both label rows against two converged session solves at `ψ`'s rates (M-373, M-375's pattern); `linearisedInverseNorm()` along GF1's density ramp (DM5) |
 | **MC-6** | **`E'` on the open lines** (`manta/shape-derivative`): the derivative of `extractMirrorGeometry()` with MC-1's decisions frozen — the samples' roots along their frozen normals, each node's position and `B_j` through `δψ̃`, `δq̃`, the halves' lengths, `V′`, and each end's clip along its fitted polygon | `E'` against a central difference of a frozen extraction to its truncation; `E'^T` by the dot-product test; frozen equal to free where no decision changes; `G′ dp` composed with MC-5 against MC-2's differenced `G`. `ψ̃` and `q̃` are linear in `( ψ*, q*, ψ̂ )`, and `ψ*`, `q*` in the state only at fixed `τ`: under the following `τ` the reconstruction's `dτ/dψ` is owed first |
 | **MC-7** | **The content-driven solve on the mirror, route A** (`manta/route-a`, §8.5): MEQ runs the line solve inside its one Newton — each ion's `n̂_s` and `ω` on MaNTA's face-knot basis as border unknowns, `φ` the quasineutrality root at every point, `n̂_e` quasineutrality's — from MaNTA's content and angular-momentum moments and `T_e`, `T_i`; the rows Galerkin on MaNTA's band | the contents reproduced from the vacuum, Newton quadratic, on both rules and under the following `τ`; quasineutrality at every point to round-off and `φ = 0` on the gauge's crossing; the step's pieces and the point reading against their ladders; `linearise()` against differenced solves; through a session; the gate against mirror-physics' `solve_line` to round-off (§8.5.8). **Met**, the gate's numbers in §8.5.8 (→ **[M-597](MEASUREMENTS.md#m-597)**) |
-| **MC-8** | **The adapter on `MirrorPlasma`** (`manta/adapter`): the Python `EquilibriumModel` with DM4's slots and route A's outputs; on MaNTA's side the case declares its slots, takes DM1's `x` and hands its contents as moments (requests to its owner) | §6's coupled acceptance on DM5's point: tier 0, tier 1 differenced and tier 1 MEQ's own reach one steady state to the integration error, with the equilibrium-solve counts; the loose loop's fixed point (PY-6) the reference where it converges. **MEQ's half of tier 1 is built** in route A's inputs: `G′ dp` on a content-driven session (`Run::applyResponse()`, `meq.Session.apply_response()`) along `δÑ_s`, `δL̃`, `δT_e` and `δT_i`, returning DM4's slots and route A's outputs, every direction through one factorisation, against differenced resolves at MEQ's accuracy target and the module against the C++ call to the bit (→ **[M-597](MEASUREMENTS.md#m-597)**); at the held state, the adapter re-posing it at the equilibrium asked about (§4.3, `TODO`). **MEQ's adapter is built** (§4.7, `PythonMantaAdapter`): the model against a fresh session to the bit, its geometry the snapshot's lines by slot name, `Π′` against `Π` differenced, `applyResponse` against its own solves differenced at MEQ's accuracy target, and the model registered with MaNTA's `EquilibriumModel`. **Open: MaNTA's half** (`MANTA-MIRROR-COUPLING-REQUESTS.md`) and then §6's coupled acceptance |
+| **MC-8** | **The adapter on `MirrorPlasma`** (`manta/adapter`): the Python `EquilibriumModel` with DM4's slots and route A's outputs; on MaNTA's side the case declares its slots, takes DM1's `x` and hands its contents as moments (requests to its owner) | §6's coupled acceptance on DM5's point: tier 0, tier 1 differenced and tier 1 MEQ's own reach one steady state to the integration error, with the equilibrium-solve counts; the loose loop's fixed point (PY-6) the reference where it converges. **MEQ's half of tier 1 is built** in route A's inputs: `G′ dp` on a content-driven session (`Run::applyResponse()`, `meq.Session.apply_response()`) along `δÑ_s`, `δL̃`, `δT_e` and `δT_i`, returning DM4's slots and route A's outputs, every direction through one factorisation, against differenced resolves at MEQ's accuracy target and the module against the C++ call to the bit (→ **[M-597](MEASUREMENTS.md#m-597)**); at the held state, the adapter re-posing it at the equilibrium asked about (§4.3, `TODO`). **MEQ's adapter is built** (§4.7, `PythonMantaAdapter`): the model against a fresh session to the bit, its geometry the snapshot's lines by slot name, `Π′` against `Π` differenced, `applyResponse` against its own solves differenced at MEQ's accuracy target, and the model registered with MaNTA's `EquilibriumModel`. **Open: §6's coupled acceptance.** Tier 0 runs from MaNTA's GF1 case; tier 1 waits on that case reading MEQ's response (§8.1) |
 
 **Deferred under the mirror focus**, being the tokamak's: CE-2 to CE-5 and
 CE-7 (the limited and diverted machines, the X-point, the sweeps, the
@@ -1187,6 +1192,9 @@ anisotropic operator, beyond the interface's shape that DM3 asks for now; D7
 and `J^{-T}`.
 
 ### 8.5 MC-7's design: route A, the content-driven solve
+
+**This is the isotropic runs' mode.** With a distribution function `φ` and
+`ω` are given (DM3, `ANISOTROPY-PLAN.md` AN-7).
 
 **MEQ runs the line solve, inside its one Newton, on its own iterate's lines,
 and only MEQ computes `φ` between the throats** (route A, the user's,
@@ -1320,6 +1328,15 @@ table's or `ω`'s does, at the knots, and `q` leaves a global polynomial's end
 values unconstrained (→ **[M-635](MEASUREMENTS.md#m-635)**).
 `e^{A_t}` reads the unknowns through `φ`, so **the rows are nonlinear in the
 unknowns**.
+
+**DECIDED, NOT BUILT (the user, 2026-12-16): the rows read `W_t` and `V_t` off
+the band**, as the line integrals the delivery takes, in place of these volume
+moments. A delivered `V′⟨n_s⟩` and `L` are the band's integrals, the rows' are
+the HDG field's volume moments, and the gap between the two weights is the
+field's discretisation error, which the knots do not refine. The measurement
+is M-695 on `fix/delivered-convergence-floors`; what it puts inside the Newton,
+what it costs and what is to confirm first are in `TODO`, *Route A's rows read
+W_t and V_t from the inverse band*.
 
 #### 8.5.4 The one Newton: the unknowns in the border
 
@@ -1540,7 +1557,9 @@ and `n_b( l )` are MEQ's line solve, carried by MaNTA.
 - Nothing is finite-differenced across surfaces on either side. The chain
   from fixed `ψ_N` to fixed `ψ` is MEQ's, through the two labels as border
   unknowns.
-- **Mode B holds `f`'s shape at `φ_k`** (the user, 2026-11-29): within an
+- **Mode B holds `f`'s shape at `φ_k`** (the user, 2026-11-29), and applies
+  to the response under a distribution function, which AN-7's first version
+  does not have: within an
   outer step MEQ receives `f = f_k + f′_k( p − p_k )` over every input except
   the `φ` profile; MEQ's own read of each tabulated component at a point's
   current `φ`, the Liouville map in `( E, μ )`, stays exact. MaNTA's outer

@@ -29,11 +29,13 @@
 #include "meq/CutRule.hpp"
 #include "meq/ContinuousField.hpp"
 #include "meq/GradShafranov.hpp"
+#include "meq/HeldInput.hpp"
 #include "meq/Inverse.hpp"
 #include "meq/InverseBand.hpp"
 #include "meq/InverseBandFamily.hpp"
 #include "meq/InverseBandField.hpp"
 #include "meq/PointLocator.hpp"
+#include "meq/PressureSource.hpp"
 #include "meq/LevelSet.hpp"
 #include "meq/MirrorExtraction.hpp"
 #include "meq/MirrorGeometry.hpp"
@@ -209,9 +211,6 @@ namespace
 				                             "band table: give one" );
 			try
 			{
-				if ( !meq::bandSlotIsRead( entry.first ) )
-					throw std::invalid_argument( "no source reads this slot yet: the rotating source reads the "
-					                             "Maxwellians' density, temperature and Omega" );
 				tables[ entry.first ] = meq::bandTable( entry.second, entry.first );
 				summary += ( summary.empty() ? "" : "; " ) + entry.first + " ("
 				           + std::to_string( entry.second.size() ) + " knots)";
@@ -250,8 +249,11 @@ namespace
 	std::string inputFingerprint( std::string text, meq::ProfileTables const &profiles,
 	                              std::vector<meq::Knot> const &heldCrossing,
 	                              meq::BandProfiles const &contents = {},
-	                              meq::BandProfile const &angularMomentum = {} )
+	                              meq::BandProfile const &angularMomentum = {},
+	                              std::uint64_t held = 0 )
 	{
+		if ( held != 0 )
+			text += "heldPlasma:" + std::to_string( held ) + ";";
 		for ( auto const &entry : contents )
 			bandText( "content." + entry.first, entry.second, text );
 		if ( !angularMomentum.x.empty() )
@@ -293,6 +295,40 @@ namespace
 			out << ( i == 0 ? "" : " " ) << values[ i ];
 		return out.str();
 	}
+
+	/// The least of a margin over a grid, and where.
+	struct LeastMargin
+	{
+		double least = std::numeric_limits<double>::infinity();
+		double psiN = 0.0;
+		double z = 0.0;
+
+		void take( double value, double label, double height )
+		{
+			if ( value < least )
+				*this = LeastMargin{ value, label, height };
+		}
+		bool found() const { return std::isfinite( least ); }
+	};
+
+	/// [source.anisotropy]'s two, under the names a held plasma's have.
+	struct Margins
+	{
+		LeastMargin firehose, mirror;
+
+		template <typename Writer>
+		void write( Writer &writer ) const
+		{
+			for ( auto const &[ name, margin ] : { std::pair<std::string, LeastMargin>{ "least_firehose_margin", firehose },
+			                                       { "least_mirror_margin", mirror } } )
+				if ( margin.found() )
+				{
+					writer.attribute( name, margin.least );
+					writer.attribute( name + "_psi_N", margin.psiN );
+					writer.attribute( name + "_z", margin.z );
+				}
+		}
+	};
 
 	double targetSign( meq::Profile const &target )
 	{
@@ -604,6 +640,234 @@ namespace
 			meq::markMaximum( local, theta, marked );
 	}
 
+	/*
+	 * THE ONE-SHOT MARKING, ADAPTIVE-SESSION-PLAN.md section 3.3. The label
+	 * term is e_K = c h_K max |[F]|/( k R |B| ) on an element a label cuts,
+	 * so the elements a refinement makes of a cut element that the label
+	 * still cuts carry e_K ( h/h_K )^p, p = [adaptivity] LabelRate (1, the
+	 * term's own form). Those are refined again, before any solve, while
+	 * that prediction exceeds the threshold. Which of them the label cuts is
+	 * read off the solved answer: the element's level-set field (the cut
+	 * rule's, the total flux) is a polynomial on the original element, and
+	 * each new element is mapped into the original's reference coordinates
+	 * through MFEM's refinement embeddings and sampled there for a sign
+	 * change about the label's level. One solve then follows where Doerfler
+	 * would take one per halving.
+	 */
+	/// One element the label term marked, as the one-shot marking reads it
+	/// after the solver has gone.
+	struct LabelOrigin
+	{
+		int element = -1;
+		/// e_K and h_K.
+		double estimate = 0.0;
+		double diameter = 0.0;
+		/// The label's level in the field below: the field at the cut rule's
+		/// surface points, averaged.
+		double level = 0.0;
+		/// The cut rule's field on the element (GradShafranovSolver::
+		/// cutRuleField()), in the potential's basis.
+		std::vector<mfem::real_t> field;
+	};
+
+	/// The elements whose label term exceeds @a threshold by more than one
+	/// refinement's worth at @a rate, with what the one-shot marking needs of
+	/// each. Threaded over the candidates, compacted in element order.
+	std::vector<LabelOrigin> labelOrigins( meq::GradShafranovSolver &solver, mfem::Mesh &mesh,
+	                                       mfem::Vector const &label, double threshold, double rate )
+	{
+		std::vector<int> candidates;
+		for ( int e = 0; e < label.Size(); ++e )
+			if ( label( e ) > threshold*std::pow( 2.0, rate ) )
+				candidates.push_back( e );
+		std::vector<LabelOrigin> found( candidates.size() );
+		std::vector<char> valid( candidates.size(), 0 );
+		MEQ_OMP( parallel for schedule( dynamic, 8 ) if ( meq::hostLoopsAreSafe() ) )
+		for ( std::size_t i = 0; i < candidates.size(); ++i )
+		{
+			int const e = candidates[ i ];
+			mfem::Array<int> dofs;
+			mfem::DofTransformation dofTransformation;
+			solver.potentialSpace().GetElementVDofs( e, dofs, dofTransformation );
+			mfem::GridFunction const &solved = solver.potential();
+			mfem::Vector elfun( dofs.Size() );
+			for ( int j = 0; j < dofs.Size(); ++j )
+				elfun( j ) = solved( dofs[ j ] );
+			meq::CutQuadrature< mfem::real_t > cut;
+			if ( !solver.cutRuleAt( e, elfun, cut ) || cut.surface.empty() )
+				continue;
+			mfem::Vector const field = solver.cutRuleField( e, elfun );
+			mfem::FiniteElement const &element = *solver.potentialSpace().GetFE( e );
+			mfem::Vector shape( element.GetDof() );
+			mfem::IntegrationPoint at;
+			double level = 0.0;
+			for ( auto const &s : cut.surface )
+			{
+				at.Set2( s.x, s.y );
+				element.CalcShape( at, shape );
+				level += shape*field;
+			}
+			LabelOrigin &origin = found[ i ];
+			origin.element = e;
+			origin.estimate = label( e );
+			origin.diameter = meq::elementDiameter( mesh, e );
+			origin.level = level/static_cast<double>( cut.surface.size() );
+			origin.field.assign( field.GetData(), field.GetData() + field.Size() );
+			valid[ i ] = 1;
+		}
+		std::vector<LabelOrigin> origins;
+		for ( std::size_t i = 0; i < found.size(); ++i )
+			if ( valid[ i ] )
+				origins.push_back( std::move( found[ i ] ) );
+		return origins;
+	}
+
+	/// How the one-shot marking reaches the meshes: the mesh refinement
+	/// refines (the solve's own on the fitted path, AdaptiveDomain's
+	/// background on the curved), the mesh solved on, the refinement mesh's
+	/// element under a solve element, and the refinement itself, of solve
+	/// elements.
+	struct RefinementPath
+	{
+		std::function<mfem::Mesh const &()> refinementMesh;
+		std::function<mfem::Mesh &()> solveMesh;
+		std::function<int( int )> refinementElement;
+		std::function<void( mfem::Array<int> const & )> refine;
+	};
+
+	/// The one-shot marking's further passes, the mesh just refined once from
+	/// the one @a origins were read on (their elements in the refinement
+	/// mesh's numbering): at most @a passes more, each refining every element
+	/// a label cuts whose predicted term exceeds @a threshold. @a element is
+	/// the potential's element on a triangle, from a collection that
+	/// outlives the solver. Returns the passes taken and adds the elements
+	/// they refined to @a refined. Conforming triangles only: anything else
+	/// takes no pass.
+	int refineAlongLabels( RefinementPath const &path, std::vector<LabelOrigin> const &origins,
+	                       mfem::FiniteElement const &element, double threshold, double rate,
+	                       int passes, int &refined )
+	{
+		if ( origins.empty() || passes <= 0 )
+			return 0;
+		{
+			mfem::Mesh const &mesh = path.refinementMesh();
+			if ( mesh.Nonconforming() || mesh.Dimension() != 2 )
+				return 0;
+			for ( int e = 0; e < mesh.GetNE(); ++e )
+				if ( mesh.GetElementGeometry( e ) != mfem::Geometry::TRIANGLE )
+					return 0;
+		}
+
+		/// Per element of the refinement mesh before its last refinement: its
+		/// origin (an index into origins, or -1) and its vertices in the
+		/// origin's reference coordinates. Before the first pass that mesh is
+		/// the one the origins were read on, whose elements are the origins.
+		std::vector<int> originOf;
+		std::vector< std::array<double, 6> > vertices;
+		{
+			int largest = 0;
+			for ( LabelOrigin const &o : origins )
+				largest = std::max( largest, o.element + 1 );
+			originOf.assign( static_cast<std::size_t>( largest ), -1 );
+			vertices.assign( static_cast<std::size_t>( largest ), { 0.0, 0.0, 1.0, 0.0, 0.0, 1.0 } );
+			for ( std::size_t o = 0; o < origins.size(); ++o )
+				originOf[ static_cast<std::size_t>( origins[ o ].element ) ] = static_cast<int>( o );
+		}
+
+		// The lattice each new element is sampled on: degree k + 1 in its own
+		// reference coordinates, a degree past the field's.
+		int const lattice = element.GetOrder() + 1;
+		bool const threaded = meq::hostLoopsAreSafe();
+		int taken = 0;
+		for ( int pass = 0; pass < passes; ++pass )
+		{
+			// Each element of the refinement mesh traced to its origin.
+			mfem::Mesh const &fine = path.refinementMesh();
+			mfem::CoarseFineTransformations const &transforms = fine.GetRefinementTransforms();
+			int const count = fine.GetNE();
+			std::vector<int> nextOrigin( static_cast<std::size_t>( count ), -1 );
+			std::vector< std::array<double, 6> > nextVertices( static_cast<std::size_t>( count ) );
+			mfem::DenseMatrixStack const &matrices = transforms.point_matrices[ mfem::Geometry::TRIANGLE ];
+			MEQ_OMP( parallel for schedule( dynamic, 256 ) if ( threaded ) )
+			for ( int e = 0; e < count; ++e )
+			{
+				mfem::Embedding const &embedding = transforms.embeddings[ e ];
+				int const parent = embedding.parent;
+				if ( parent < 0 || static_cast<std::size_t>( parent ) >= originOf.size() )
+					continue;
+				int const o = originOf[ static_cast<std::size_t>( parent ) ];
+				if ( o < 0 )
+					continue;
+				std::array<double, 6> const &p = vertices[ static_cast<std::size_t>( parent ) ];
+				// The overload with a buffer of its own: the other returns one
+				// view the stack shares, which threads would race on.
+				mfem::DenseMatrix childBuffer;
+				mfem::DenseMatrix const &child = matrices( embedding.matrix, childBuffer );
+				std::array<double, 6> &v = nextVertices[ static_cast<std::size_t>( e ) ];
+				for ( int j = 0; j < 3; ++j )
+				{
+					double const xi = child( 0, j );
+					double const eta = child( 1, j );
+					v[ 2*j ] = p[ 0 ] + ( p[ 2 ] - p[ 0 ] )*xi + ( p[ 4 ] - p[ 0 ] )*eta;
+					v[ 2*j + 1 ] = p[ 1 ] + ( p[ 3 ] - p[ 1 ] )*xi + ( p[ 5 ] - p[ 1 ] )*eta;
+				}
+				nextOrigin[ static_cast<std::size_t>( e ) ] = o;
+			}
+
+			// Each solve element the label still cuts, above the threshold.
+			mfem::Mesh &solve = path.solveMesh();
+			int const solveCount = solve.GetNE();
+			std::vector<char> mark( static_cast<std::size_t>( solveCount ), 0 );
+			MEQ_OMP( parallel for schedule( dynamic, 256 ) if ( threaded ) )
+			for ( int e = 0; e < solveCount; ++e )
+			{
+				int const r = path.refinementElement( e );
+				if ( r < 0 || r >= count )
+					continue;
+				int const o = nextOrigin[ static_cast<std::size_t>( r ) ];
+				if ( o < 0 )
+					continue;
+				LabelOrigin const &origin = origins[ static_cast<std::size_t>( o ) ];
+				double const predicted = origin.estimate
+				                         *std::pow( meq::elementDiameter( solve, e )/origin.diameter, rate );
+				if ( !( predicted > threshold ) )
+					continue;
+				std::array<double, 6> const &v = nextVertices[ static_cast<std::size_t>( r ) ];
+				mfem::Vector shape( element.GetDof() );
+				mfem::Vector const field( const_cast<mfem::real_t *>( origin.field.data() ),
+				                          static_cast<int>( origin.field.size() ) );
+				mfem::IntegrationPoint at;
+				bool below = false;
+				bool above = false;
+				for ( int a = 0; a <= lattice && !( below && above ); ++a )
+					for ( int b = 0; a + b <= lattice; ++b )
+					{
+						double const s = static_cast<double>( a )/lattice;
+						double const t = static_cast<double>( b )/lattice;
+						at.Set2( v[ 0 ] + ( v[ 2 ] - v[ 0 ] )*s + ( v[ 4 ] - v[ 0 ] )*t,
+						         v[ 1 ] + ( v[ 3 ] - v[ 1 ] )*s + ( v[ 5 ] - v[ 1 ] )*t );
+						element.CalcShape( at, shape );
+						double const side = shape*field - origin.level;
+						below = below || side <= 0.0;
+						above = above || side >= 0.0;
+					}
+				mark[ static_cast<std::size_t>( e ) ] = below && above;
+			}
+			mfem::Array<int> marked;
+			for ( int e = 0; e < solveCount; ++e )
+				if ( mark[ static_cast<std::size_t>( e ) ] )
+					marked.Append( e );
+			if ( marked.Size() == 0 )
+				break;
+			path.refine( marked );
+			refined += marked.Size();
+			++taken;
+			originOf.swap( nextOrigin );
+			vertices.swap( nextVertices );
+		}
+		return taken;
+	}
+
 	/// One turn of the loop, kept for the report at the end.
 	struct Cycle
 	{
@@ -627,6 +891,19 @@ namespace
 		///
 		/// A string literal, so it is never owned and never dangles.
 		char const *rung = "newton";
+		/// The label term's largest e_K on this cycle's answer
+		/// (meq::ResidualEstimator::labelEstimate()), and how many elements it
+		/// marked beside eta's.
+		double label = -1.0;
+		int labelMarked = 0;
+		/// The interior's share of the served-slot estimate, in [accuracy]
+		/// Target's units (StateEstimate::interior).
+		double interiorEstimate = -1.0;
+		/// The one-shot marking's further refinement passes before the next
+		/// solve, and the elements they refined (ADAPTIVE-SESSION-PLAN.md
+		/// section 3.3).
+		int oneShotPasses = 0;
+		int oneShotRefined = 0;
 	};
 
 	/// The parenthetical the converged line carries when a fallback rung
@@ -947,11 +1224,13 @@ namespace
 				std::rethrow_exception( failure );
 	}
 
-	/// BS-5's cap on the retry rung, as a fraction of `[boundary.exterior]
-	/// Radius`. MEASUREMENTS.md M-247 measured 0.03, 0.05 and 0.10 to give the
-	/// same answers on all fourteen cold configurations and 0.25 to close
-	/// nothing, so this sits in the middle of the range that works rather than
-	/// at either end of it. Not a key: it is a branch control.
+	/// BS-5's cap on the retry rung and on the cut rule's cold branch stage,
+	/// as a fraction of `[boundary.exterior] Radius`. MEASUREMENTS.md M-247
+	/// measured 0.03, 0.05 and 0.10 to give the same answers on all fourteen
+	/// cold configurations on the frozen support and 0.25 to close nothing,
+	/// so this sits in the middle of that range. Not a key: it is a branch
+	/// control, and on the live support its length chooses the branch
+	/// (M-702).
 	constexpr double xPointRelocationFraction = 0.05;
 
 	/// Consecutive crawls -- steps below 1/64 of the Newton step -- after which
@@ -959,6 +1238,13 @@ namespace
 	/// answer's report warns. Eight of them move the iterate less than an
 	/// eighth of one Newton step; GradShafranovSolver::setStallLimit().
 	constexpr int crawlWarning = 8;
+	/// How far above psi_bnd, in Psi_N, a saddle the plasma component stops at
+	/// may sit before the run says the pinned X-point is not the plasma's
+	/// (M-814). An empirical margin: an up-down symmetric machine's mirror null
+	/// sits within 2.1e-05 of the pinned one on the shipped meshes, from the
+	/// mesh's own asymmetry, and machine-g-mastu-shaped's second X-point pair
+	/// 2e-04 to 3e-04 above it where the mesh does not resolve the null.
+	constexpr double plasmaSaddleWarning = 1.0e-4;
 
 	/// The driver's two clocks, wall and process CPU, at namespace scope
 	/// because every phase reads them.
@@ -1014,6 +1300,7 @@ struct meq::Run::Impl
 		  profiles( options.profiles ),
 		  bandProfiles( options.bandProfiles ),
 		  restartFrom( options.restartFrom ),
+		  opening( options.opening ),
 		  heldCrossing( options.heldCrossing ),
 		  version( options.version ),
 		  deviceName( options.deviceName ),
@@ -1043,7 +1330,7 @@ struct meq::Run::Impl
 	 * so a parity run compares one discretisation: the following tau's
 	 * border columns, the reconstruction and its tangent and a rotating
 	 * source's residual are host loops, DEVICE-PLAN.md section 8) and beside a
-	 * Solov'ev source (no reaction). A q-driven run takes it too: its
+	 * Solov'ev source (no reaction) and a held plasma's (no d2F/dpsi2). A q-driven run takes it too: its
 	 * tangents' psi* carry tau's derivative (MEASUREMENTS.md M-575). A fixed
 	 * tau's answer is checked against
 	 * the element fold criterion and refused past it (MEASUREMENTS.md M-560).
@@ -1053,6 +1340,42 @@ struct meq::Run::Impl
 
 	// ---- the session: Run::resolve() and Run::snapshot() ----------------
 	void buildSources();
+	/// The contents and angular momentum @a input states into
+	/// contentsInForce and angularMomentumInForce, or nothing where it
+	/// states none; throws std::invalid_argument on a partial statement.
+	void takeContents( meq::SessionInput const &input );
+	/// The held plasma @a input states into force, or the one in force kept
+	/// where it states none; a content stated in its place ends it. Throws
+	/// std::invalid_argument for a table stated beside one.
+	void takeHeld( meq::SessionInput const &input );
+	/// The held plasma's source, its pressure tabulated at heldStart unless
+	/// heldPressure is already the input's, the species' masses and charges
+	/// @a tables'. Throws std::invalid_argument.
+	std::shared_ptr<meq::PressureSource> buildHeldSource( meq::RotatingSource const &tables );
+	/// The plasma a held run's grid and lines are read through, or null.
+	meq::PressureSource const *heldSource() const
+	{
+		return heldInForce && normalised ? normalised->pressureSource() : nullptr;
+	}
+	/// EquilibriumSnapshot::heldLines, on the band's lines at the transport
+	/// cells' nodes.
+	std::vector<meq::EquilibriumSnapshot::HeldLine> readHeldLines();
+	/// What a held plasma delivers on one line: each species' content, by its
+	/// index, the angular momentum, and the largest residual charge.
+	struct HeldDelivery
+	{
+		std::vector<double> content;
+		double angularMomentum = 0.0;
+		double residualCharge = 0.0;
+		double residualChargeZ = 0.0;
+	};
+	HeldDelivery heldDelivery( meq::MirrorFieldLine const &line, double psiN ) const;
+	/// deliverContents() of a held plasma, its contentLines and the crossings
+	/// among them.
+	void deliverHeldContents( meq::EquilibriumSnapshot &snapshot ) const;
+	/// Those lines into the .nc, on a dimension of their own, and each limit's
+	/// least margin with where it is as attributes.
+	void writeHeldLines( meq::NetCDFWriter &writer );
 	/// Route A's content source beside [source.extension], acting at the
 	/// labels @a acts, where the tables' F jumps (definition's comment).
 	std::shared_ptr<meq::ContentSource> extendContentSource( std::vector<meq::ContentSpecies> content,
@@ -1128,7 +1451,7 @@ struct meq::Run::Impl
 	/// A rotating box's delivered contents and angular momentum on
 	/// @a snapshot's lines (EquilibriumSnapshot::deliveredContents,
 	/// deliveredAngularMomentum), and a content-driven session's lines
-	/// (contentLines); nothing otherwise.
+	/// and a held plasma's (contentLines); nothing otherwise.
 	void deliverContents( meq::EquilibriumSnapshot &snapshot ) const;
 	/// The bordered midplane gauge's crossing on @a snapshot's lines and
 	/// its values-only lines (EquilibriumSnapshot::gaugeCrossing and
@@ -1136,8 +1459,12 @@ struct meq::Run::Impl
 	/// gauge's knots.
 	void deliverGaugeCrossings( meq::EquilibriumSnapshot &snapshot ) const;
 	void seedFromSession( meq::GradShafranovSolver &solverIn );
+	/// A resolve, and with @a adapting an adapt: the same transaction with
+	/// the mesh generation swapped too, the loop run from the opening mesh
+	/// warm from the held answer, and the spare solver dropped.
 	int resolve( meq::SessionInput const &input,
-	             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm );
+	             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm,
+	             bool adapting = false );
 	/*
 	 * BESIDE A BOX, THE MIRROR EXTRACTION'S DECISIONS, FROZEN FOR THE RUN
 	 * (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): RunOptions'
@@ -1157,6 +1484,85 @@ struct meq::Run::Impl
 	std::uint64_t issuedSequence = 0;
 	/// What Run::snapshot() returns, until the next successful resolve.
 	std::shared_ptr<meq::EquilibriumSnapshot const> currentSnapshot;
+	/*
+	 * THE MESH GENERATION (Run::adapt(), ADAPTIVE-SESSION-PLAN.md section
+	 * 2.2): zero for the first solve's mesh, one more for each adapt that
+	 * changed it, and that generation's mesh as MFEM's text, written once
+	 * and shared by its snapshots. Both are swapped with the mesh by an
+	 * adapt's transaction (HeldMesh).
+	 */
+	std::uint64_t generation = 0;
+	mutable std::shared_ptr<std::string const> generationMesh;
+	/// Whether the solve phase may refine: the run's own solve and an
+	/// adapt's, never a resolve's (section 2.1: resolve() never remeshes).
+	bool remesh = true;
+	/// An adapt's solve: its first cycle is warm from the previous* answer,
+	/// the held state on the old mesh, transferred to the opening mesh, as a
+	/// later cycle of the loop is from the cycle before.
+	bool adaptWarm = false;
+	/// Why the last adapt failed, for its report.
+	std::string adaptFailure;
+	/// eta on a solved state as a cycle of the loop reads it: the residual
+	/// estimator on psi*, with the transferred datum on Gamma_h and the
+	/// exterior coupling where the run has them; the elements' local errors,
+	/// and the transmission term's own, the boundary marking's.
+	struct StateEstimate
+	{
+		double eta = -1.0;
+		mfem::Vector local;
+		mfem::Vector boundary;
+		/// The label term per element and its largest, kept apart from eta.
+		mfem::Vector label;
+		double labelEstimate = 0.0;
+		/// meq::ResidualEstimator::fieldNorm(): eta's scale.
+		double fieldNorm = 0.0;
+		/**
+		 * THE INTERIOR'S SHARE OF THE SERVED-SLOT ESTIMATE, in [accuracy]
+		 * Target's units (ADAPTIVE-SESSION-PLAN.md section 3.2): the root
+		 * mean square, over the elements wholly inside the plasma and cut by
+		 * no label, of eta_K over the field's own norm on K. Each ratio is
+		 * a local relative error, as the served slots are each read on their
+		 * own scale; the label lines' elements are the label term's. Where
+		 * no element is wholly inside the plasma, eta over the field's norm
+		 * on the mesh. Measured against the served slots inside on gf1-jump
+		 * (MEASUREMENTS.md M-685), where eta over the field's norm on the
+		 * whole mesh, weighted by the coils' strong field, read the interior
+		 * 2 to 6 times low.
+		 */
+		double interior = 0.0;
+	};
+	StateEstimate estimateState( meq::GradShafranovSolver &solved );
+	/// Copy @a solved's answer out onto its own mesh, the next cycle's warm
+	/// start (previousMesh and the rest), with its transfer path's search
+	/// length and Gamma_h's attribute on the curved path.
+	void keepPreviousAnswer( meq::GradShafranovSolver const &solved, mfem::Mesh const &mesh,
+	                         bool withFlux, double searchLength, int gammaH );
+	/// The opening mesh's D_h on the curved adaptive path: an
+	/// AdaptiveDomain cut from the unrefined background, as setUp() builds it.
+	std::unique_ptr<meq::AdaptiveDomain> openingDomain() const;
+	/// Why this run cannot adapt, as a message, or empty.
+	std::string adaptRefusal() const;
+	/// Whether the adaptive loop stops on the served-slot estimate against
+	/// [accuracy] Target: the file gives Target and no [adaptivity]
+	/// TargetError (ADAPTIVE-SESSION-PLAN.md section 1).
+	bool servedStop() const
+	{
+		return config->getAccuracy().targetGiven && !adapt.targetErrorGiven;
+	}
+	/// What the adaptive loop stops at: rho [accuracy] Target for the
+	/// served-slot estimate (servedStop()), TargetError for eta otherwise.
+	double stopAim() const
+	{
+		return servedStop() ? adapt.sessionMargin*config->getAccuracy().target : adapt.targetError;
+	}
+	/// The estimate stopAim() is read against: max( the interior's share,
+	/// the label term ), or eta.
+	double stopEstimate( double eta, double interiorEstimate, double label ) const
+	{
+		return servedStop() ? std::max( interiorEstimate, label ) : eta;
+	}
+	/// Run::adapt()'s body, past its refusals.
+	meq::Run::AdaptReport adaptSession();
 	/// While a resolve solves: the state its first solver starts at, psi_h
 	/// of it for setInitialGuess() (which borrows), and the solver whose
 	/// psi_c cache the new one adopts.
@@ -1221,9 +1627,22 @@ struct meq::Run::Impl
 	/// section 8.5).
 	meq::BandProfiles contentsInForce;
 	meq::BandProfile angularMomentumInForce;
+	/**
+	 * THE HELD PLASMA IN FORCE (SessionInput::held), its input's digest, and
+	 * the pressure the source reads: the table of the state the solve started
+	 * from. Null off the mode.
+	 */
+	std::shared_ptr<meq::SessionInput const> heldInForce;
+	std::uint64_t heldDigest = 0;
+	std::shared_ptr<meq::DistributionPressure const> heldPressure;
+	/// While a resolve builds its sources: the points of the state it starts
+	/// from, which a new table is made to hold.
+	std::vector<std::vector<meq::StatePoint>> heldStart;
 	std::shared_ptr<meq::ContentSystem const> contentSystem;
 	std::vector<double> contentUnknownsWarm;
 	std::string const restartFrom;
+	/// RunOptions::opening, as the caller gave it.
+	meq::SessionInput const opening;
 	std::vector<meq::Knot> const heldCrossing;
 
 	/// heldCrossing as the profile the factories compose with, or null.
@@ -1366,18 +1785,27 @@ struct meq::Run::Impl
 	/// The last band any state solved, kept across resolves as a start
 	/// ([output] MirrorBandWarmStart): never served, only started from.
 	std::shared_ptr<meq::Run::InverseBandResult const> lastBand;
+	/// THE BAND A RESTART FILE'S STATE SERVED (writeInverseBand()), read by
+	/// setUp()'s exact route and served by the first bandFamily() while the
+	/// state is still the file's -- no Newton step taken and no resolve or
+	/// adapt since -- as a snapshot's band is (resolve()); dropped
+	/// otherwise. Without its problem and ends, which bandFamily() poses.
+	std::shared_ptr<meq::Run::InverseBandResult const> fileBand;
 	meq::MirrorGeometry bandFamily( std::vector<double> const &labels, std::size_t psiNodes = 0,
 	                                std::size_t sigmaNodes = 0, std::size_t sigmaDomains = 0,
 	                                std::size_t lineNodes = 0 );
 	/// The box mirror's open field lines of the solved state at the session's
 	/// decisions, off the band (bandFamily()); freezes what is not decided.
 	meq::MirrorGeometry bandMirror();
+	/// The traced family at the file's Mirror* keys.
 	meq::MirrorGeometry extractedMirror();
 	meq::Run::Samples samplesAt( std::vector<double> const &radius,
 	                             std::vector<double> const &z );
 	int sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction const &field,
 	                  std::vector<double> &psi, std::vector<double> &bR,
 	                  std::vector<double> &bZ );
+	/// @a field, q relabelled, made B under [source.anisotropy] at its nodes.
+	void divideAnisotropyOut( mfem::GridFunction &field ) const;
 	/// writeRestart()'s stem while it writes, and empty otherwise.
 	std::string restartStem;
 	/// inputFingerprint() of this run's inputs, set by prepare() and by every
@@ -1391,6 +1819,11 @@ struct meq::Run::Impl
 	std::string const version;
 	std::string deviceName;
 	bool deviceGiven = false;
+	/// The cut elements the estimates' label terms were read on, by the cut
+	/// rule's device route and by the host loop (ADAPTIVE-SESSION-PLAN.md
+	/// AS-5), summed over the run's estimates.
+	long labelDeviceCut = 0;
+	long labelHostCut = 0;
 	bool meshReady = false;
 	bool wantProfile = false;
 	bool wantTraceSolverStats = false;
@@ -1412,14 +1845,17 @@ struct meq::Run::Impl
 	double solveSeconds = 0.0;
 	double setupCpuSeconds = 0.0;
 	double solveCpuSeconds = 0.0;
-	double supportSeconds = 0.0;
-	double supportCpuSeconds = 0.0;
 	double buildSeconds = 0.0;
 	double buildCpuSeconds = 0.0;
 	double checkSeconds = 0.0;
 	double checkCpuSeconds = 0.0;
 	double postSeconds = 0.0;
 	double postCpuSeconds = 0.0;
+	/// ResidualEstimator's estimates, the adaptive loop's and an adapt's
+	/// (estimateState()), less the postProcess() each opens with.
+	double estimateSeconds = 0.0;
+	double estimateCpuSeconds = 0.0;
+	double estimateCalls = 0.0;
 	/// The output phase's mirror legs: the band's solve (inverseBand()), the
 	/// family read off it (bandFamily() less its band), and the family's
 	/// tangent (Run::mirrorFamilyTangent()).
@@ -1429,10 +1865,11 @@ struct meq::Run::Impl
 	double bandReadCpuSeconds = 0.0;
 	double bandTangentSeconds = 0.0;
 	double bandTangentCpuSeconds = 0.0;
-	double driverPrepareSeconds = 0.0;
-	double driverPrepareCpuSeconds = 0.0;
-	double sweepOverheadSeconds = 0.0;
-	double sweepOverheadCpuSeconds = 0.0;
+	/// Run::snapshot()'s taking of the state: its capture, the lines off
+	/// the band (so bandSolve, bandRead and post's share are inside it),
+	/// the contents delivered and the gauge's crossings.
+	double snapshotSeconds = 0.0;
+	double snapshotCpuSeconds = 0.0;
 	std::unique_ptr<meq::Configuration> config;
 	std::shared_ptr<meq::Source const> source;
 	std::shared_ptr<meq::NormalisedSource> normalised;
@@ -1444,7 +1881,9 @@ struct meq::Run::Impl
 		return normalised && ( normalised->plasmaSupportLower() < 0.0 || normalised->plasmaSupportUpper() > 1.0 );
 	}
 	/// `[source.anisotropy]`'s Delta, or null; every solver borrows it.
-	std::unique_ptr<meq::SeparableAnisotropy const> anisotropy;
+	std::unique_ptr<meq::Anisotropy const> anisotropy;
+	/// A closure's p_par, Pa, where the file gives it: the outputs' alone.
+	std::shared_ptr<meq::ClosureTable const> closureParallel;
 	std::shared_ptr<meq::Source const> plasmaSource;
 	std::shared_ptr<meq::CoilSet> coils;
 	std::vector<meq::FreeCircuit> freeCircuits;
@@ -1486,6 +1925,11 @@ struct meq::Run::Impl
 	TS traceSolver = TS::UMFPack;
 	bool onCuda = false;
 	mfem::Mesh background;
+	/// The digest of the opening background's text, meshText( background ),
+	/// on the curved adaptive path and empty elsewhere: what the .nc's
+	/// `opening_mesh_digest` records, and what a restart compares before it
+	/// rebuilds its domain from the file's refined background.
+	std::string openingMeshDigest;
 	std::unique_ptr<meq::BoundaryShape> shape;
 	std::unique_ptr<meq::ExteriorDtN> exterior;
 	meq::LevelSet levelSet;
@@ -1522,22 +1966,28 @@ struct meq::Run::Impl
 	/// transfer distance.
 	double pathSearchLength = 0.0;
 	std::unique_ptr<mfem::GridFunction> carried;
-	std::unique_ptr<mfem::GridFunction> sweepState;
-	int supportSweeps = 0;
-	int picardSweeps = 0;
-	std::unique_ptr<mfem::GridFunction> picardState;
-	std::unique_ptr<meq::GradShafranovSolver> picardHome;
-	int sweepsRun = 0;
-	bool supportSettled = false;
 	int answerCrawl = 0;
 	// The answer's solve's linear tail: GradShafranovSolver::linearTail().
 	meq::LinearTail answerLinearTail;
-	bool firstFreezeTaken = false;
-	double firstFreezeAxis = 0.0;
-	double firstFreezeBoundary = 0.0;
+	// The cold diverted solve's branch stage (solveChoosingBranch()): its
+	// Newton steps, zero where it did not run.
+	int branchSteps = 0;
+	// The cold solve's continuation in the plasma current
+	// (solveContinuingInCurrent(), asked for by [solver]
+	// CurrentContinuationStart and its two companions): its stages, refused
+	// ones included, empty where it did not run.
+	std::vector<meq::ContinuationStage> continuation;
+	// Whether the first cycle's solver starts AT an answer -- a restart's
+	// whole iterate, or a session's warm snapshot -- and so has its branch
+	// already. Set by makeSolver().
+	bool startedWarm = false;
 	meq::AdaptivityConfig adapt;
 	int maxCycles = 1;
 	std::vector<Cycle> history;
+	/// The label term per element of the last cycle's answer
+	/// (meq::ResidualEstimator::labelIndicator()), on the mesh the run
+	/// holds; empty off the adaptive loop. The .nc's element_label_estimate.
+	std::vector<double> labelIndicator;
 	std::unique_ptr<meq::VtuSeries> series;
 	meq::AxisAgreement axisCheck;
 	bool axisChecked = false;
@@ -1559,8 +2009,25 @@ struct meq::Run::Impl
 	                                                      bool firstCycle,
 	                                                      bool bordered = true )
 	{
-		return makeSolverBody( mesh, firstCycle, bordered );
+		std::unique_ptr<meq::GradShafranovSolver> made = makeSolverBody( mesh, firstCycle, bordered );
+		// The held content step: the rule on every solver, and a resolve's
+		// first solver starting from the step its warm start held, so that
+		// a resolve warm from a snapshot is the same bits whatever was solved
+		// since. Not across an adapt: the step is the old mesh's.
+		made->setContentChord( contentChordTheta, contentChordUses );
+		bool const carry = firstCycle && sessionWarm && cacheDonor;
+		made->adoptContentChord( carry ? sessionWarm->contentChordStep : nullptr,
+		                         carry ? sessionWarm->contentChordUses : 0 );
+		// The moments' order chosen for the session (selectContentMomentOrders()),
+		// read where it was made on this mesh.
+		made->adoptMomentOrderSelection( momentOrderSelection );
+		return made;
 	}
+	/// Run::selectContentMomentOrders()' selection, opaque.
+	std::shared_ptr<void const> momentOrderSelection;
+	/// Run::setContentChord()'s rule.
+	double contentChordTheta = 0.0;
+	int contentChordUses = 0;
 };
 
 namespace
@@ -1585,6 +2052,9 @@ namespace
 		meq::BandProfiles bandsInForce;
 		meq::BandProfiles contentsInForce;
 		meq::BandProfile angularMomentumInForce;
+		std::shared_ptr<meq::SessionInput const> heldInForce;
+		std::uint64_t heldDigest = 0;
+		std::shared_ptr<meq::DistributionPressure const> heldPressure;
 		std::shared_ptr<meq::ContentSystem const> contentSystem;
 		std::vector<double> contentUnknownsWarm;
 		std::string bandSummary;
@@ -1610,8 +2080,11 @@ namespace
 		std::optional<double> profileScaleSeed;
 		std::unique_ptr<meq::GradShafranovSolver> solver;
 		decltype( Impl::history ) history;
+		decltype( Impl::labelIndicator ) labelIndicator;
 		int answerCrawl = 0;
 		meq::LinearTail answerLinearTail;
+		int branchSteps = 0;
+		decltype( Impl::continuation ) continuation;
 		decltype( Impl::axisCheck ) axisCheck{};
 		bool axisChecked = false;
 		bool axisRefused = false;
@@ -1620,14 +2093,6 @@ namespace
 		decltype( Impl::exteriorSource ) exteriorSource{};
 		decltype( Impl::elementRecord ) elementRecord;
 		decltype( Impl::materialTable ) materialTable{};
-		bool firstFreezeTaken = false;
-		double firstFreezeAxis = 0.0;
-		double firstFreezeBoundary = 0.0;
-		bool supportSettled = false;
-		std::unique_ptr<mfem::GridFunction> sweepState;
-		int sweepsRun = 0;
-		std::unique_ptr<mfem::GridFunction> picardState;
-		std::unique_ptr<meq::GradShafranovSolver> picardHome;
 		std::unique_ptr<mfem::GridFunction> carried;
 		std::shared_ptr<meq::Dataset const> writtenSurfaces;
 		std::shared_ptr<meq::FluxSurfaceFamily const> writtenFamily;
@@ -1645,14 +2110,13 @@ namespace
 
 		static std::vector<double *> clocksOf( Impl &impl )
 		{
-			return { &impl.solveSeconds, &impl.solveCpuSeconds, &impl.supportSeconds,
-			         &impl.supportCpuSeconds, &impl.buildSeconds, &impl.buildCpuSeconds,
-			         &impl.checkSeconds, &impl.checkCpuSeconds, &impl.postSeconds,
-			         &impl.postCpuSeconds, &impl.bandSolveSeconds, &impl.bandSolveCpuSeconds,
-			         &impl.bandReadSeconds, &impl.bandReadCpuSeconds, &impl.bandTangentSeconds,
-			         &impl.bandTangentCpuSeconds, &impl.driverPrepareSeconds,
-			         &impl.driverPrepareCpuSeconds, &impl.sweepOverheadSeconds,
-			         &impl.sweepOverheadCpuSeconds };
+			return { &impl.solveSeconds, &impl.solveCpuSeconds, &impl.buildSeconds,
+			         &impl.buildCpuSeconds, &impl.checkSeconds, &impl.checkCpuSeconds,
+			         &impl.postSeconds, &impl.postCpuSeconds, &impl.estimateSeconds,
+			         &impl.estimateCpuSeconds, &impl.estimateCalls, &impl.bandSolveSeconds,
+			         &impl.bandSolveCpuSeconds, &impl.bandReadSeconds, &impl.bandReadCpuSeconds,
+			         &impl.bandTangentSeconds, &impl.bandTangentCpuSeconds, &impl.snapshotSeconds,
+			         &impl.snapshotCpuSeconds };
 		}
 
 		/// Swap every member with the run's: from a default SolvedState that
@@ -1664,6 +2128,9 @@ namespace
 			swap( bandsInForce, impl.bandsInForce );
 			swap( contentsInForce, impl.contentsInForce );
 			swap( angularMomentumInForce, impl.angularMomentumInForce );
+			swap( heldInForce, impl.heldInForce );
+			swap( heldDigest, impl.heldDigest );
+			swap( heldPressure, impl.heldPressure );
 			swap( contentSystem, impl.contentSystem );
 			swap( contentUnknownsWarm, impl.contentUnknownsWarm );
 			swap( bandSummary, impl.bandSummary );
@@ -1689,8 +2156,11 @@ namespace
 			swap( profileScaleSeed, impl.profileScaleSeed );
 			swap( solver, impl.solver );
 			swap( history, impl.history );
+			swap( labelIndicator, impl.labelIndicator );
 			swap( answerCrawl, impl.answerCrawl );
 			swap( answerLinearTail, impl.answerLinearTail );
+			swap( branchSteps, impl.branchSteps );
+			swap( continuation, impl.continuation );
 			swap( axisCheck, impl.axisCheck );
 			swap( axisChecked, impl.axisChecked );
 			swap( axisRefused, impl.axisRefused );
@@ -1699,14 +2169,6 @@ namespace
 			swap( exteriorSource, impl.exteriorSource );
 			swap( elementRecord, impl.elementRecord );
 			swap( materialTable, impl.materialTable );
-			swap( firstFreezeTaken, impl.firstFreezeTaken );
-			swap( firstFreezeAxis, impl.firstFreezeAxis );
-			swap( firstFreezeBoundary, impl.firstFreezeBoundary );
-			swap( supportSettled, impl.supportSettled );
-			swap( sweepState, impl.sweepState );
-			swap( sweepsRun, impl.sweepsRun );
-			swap( picardState, impl.picardState );
-			swap( picardHome, impl.picardHome );
 			swap( carried, impl.carried );
 			swap( writtenSurfaces, impl.writtenSurfaces );
 			swap( writtenFamily, impl.writtenFamily );
@@ -1722,6 +2184,65 @@ namespace
 			clocks.resize( live.size(), 0.0 );
 			for ( std::size_t i = 0; i < live.size(); ++i )
 				swap( clocks[ i ], *live[ i ] );
+		}
+	};
+
+	/*
+	 * THE MESH A SOLVE PHASE RUNS ON, AND WHAT IS BUILT ON IT, HELD ASIDE
+	 * WHILE AN ADAPT SOLVES (Run::adapt()) -- and put back if it fails, which
+	 * with SolvedState is the adapt's transaction. A resolve never takes it:
+	 * it solves on the mesh the run holds. The curved adaptive path's only,
+	 * where the mesh is the AdaptiveDomain's and the background is never
+	 * refined, so the opening mesh is always there to rebuild from.
+	 *
+	 * DECLARED BEFORE SolvedState IN A TRANSACTION, so that it is destroyed
+	 * after it: the solver SolvedState holds is built on this mesh.
+	 */
+	template < typename Impl >
+	struct HeldMesh
+	{
+		decltype( Impl::domain ) domain;
+		decltype( Impl::path ) path;
+		mfem::Array<int> const *gammaHMarker = nullptr;
+		int widened = 0;
+		double pathSearchLength = 0.0;
+		mfem::Mesh *solveMesh = nullptr;
+		decltype( Impl::previousMesh ) previousMesh;
+		decltype( Impl::previousCollection ) previousCollection;
+		decltype( Impl::previousSpace ) previousSpace;
+		decltype( Impl::previousPotential ) previousPotential;
+		decltype( Impl::previousFluxCollection ) previousFluxCollection;
+		decltype( Impl::previousFluxSpace ) previousFluxSpace;
+		decltype( Impl::previousFlux ) previousFlux;
+		double previousSearchLength = 0.0;
+		int previousGammaH = 0;
+		decltype( Impl::previousPath ) previousPath;
+		std::uint64_t generation = 0;
+		std::shared_ptr<std::string const> generationMesh;
+
+		void swapWith( Impl &impl )
+		{
+			using std::swap;
+			// The previous* family in dependency order is irrelevant to a
+			// swap, which moves no object.
+			swap( domain, impl.domain );
+			swap( path, impl.path );
+			swap( gammaHMarker, impl.gammaHMarker );
+			swap( widened, impl.widened );
+			swap( pathSearchLength, impl.pathSearchLength );
+			swap( solveMesh, impl.solveMesh );
+			swap( previousMesh, impl.previousMesh );
+			swap( previousCollection, impl.previousCollection );
+			swap( previousSpace, impl.previousSpace );
+			swap( previousPotential, impl.previousPotential );
+			swap( previousFluxCollection, impl.previousFluxCollection );
+			swap( previousFluxSpace, impl.previousFluxSpace );
+			swap( previousFlux, impl.previousFlux );
+			swap( previousSearchLength, impl.previousSearchLength );
+			swap( previousGammaH, impl.previousGammaH );
+			swap( previousPath, impl.previousPath );
+			swap( generation, impl.generation );
+			swap( generationMesh, impl.generationMesh );
 		}
 	};
 }
@@ -1825,6 +2346,7 @@ void meq::Run::Impl::seedFromSession( meq::GradShafranovSolver &solverIn )
 		( *sessionGuess )( i ) = state( fluxSize + i );
 	solverIn.setInitialGuess( *sessionGuess );
 	solverIn.setInitialState( state, sessionWarm->exteriorCoefficients );
+	startedWarm = true;
 	// THE SAME INPUTS, AS THE .nc RESTART READS ITS FINGERPRINT: the state is
 	// this problem's answer, and a start under the round-off gate takes no
 	// step. Any other is a changed input, and its first step is taken
@@ -1860,9 +2382,6 @@ void meq::Run::Impl::seedFromSession( meq::GradShafranovSolver &solverIn )
 
 std::string meq::Run::Impl::sessionRefusal( meq::SessionInput const &incoming ) const
 {
-	if ( adapt.enabled )
-		return "[adaptivity] rebuilds the mesh every cycle, so there is no mesh\n"
-		       "     a re-solve could restart its state on";
 	/*
 	 * AN R_midplane TABLE, BY NAME: it is mapped into Psi through a crossing
 	 * held for one solve, the last answer's, and a front end iterates that map
@@ -1902,8 +2421,16 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 	auto out = std::make_shared<meq::EquilibriumSnapshot>();
 	out->session = sessionId;
 	out->sequence = sequence;
+	out->generation = generation;
+	if ( !generationMesh )
+		generationMesh = std::make_shared<std::string const>( meq::meshText( *solveMesh ) );
+	out->mesh = generationMesh;
 	out->profiles = profiles;
 	out->inputFingerprint = inputDigest;
+	out->heldPressure = heldPressure;
+	out->heldDigest = heldDigest;
+	out->contentChordStep = solver->heldContentChordStep();
+	out->contentChordUses = solver->heldContentChordUses();
 	mfem::Vector const &state = solver->state();
 	out->state.assign( state.HostRead(), state.HostRead() + state.Size() );
 	out->fluxSize = static_cast<std::size_t>( solver->flux().Size() );
@@ -2003,6 +2530,11 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 {
 	if ( !snapshot.mirror )
 		return;
+	if ( heldInForce )
+	{
+		deliverHeldContents( snapshot );
+		return;
+	}
 	// Any rotating box delivers its contents and angular momentum, a table
 	// state's as a content-driven one's: what a transport code's contents
 	// for that state are (MANTA-EQUILIBRIUM-PLAN.md section 8.5.9).
@@ -2134,7 +2666,7 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
  */
 void meq::Run::Impl::deliverGaugeCrossings( meq::EquilibriumSnapshot &snapshot ) const
 {
-	if ( !snapshot.mirror || snapshot.midplaneGaugeCrossings.empty() )
+	if ( !snapshot.mirror || snapshot.midplaneGaugeCrossings.empty() || heldInForce )
 		return;
 	std::shared_ptr<meq::Profile const> const crossing = meq::crossingThroughKnots(
 		std::make_shared<meq::CardinalSpline const>( solver->midplaneGaugeLower(), solver->midplaneGaugeUpper(), snapshot.midplaneGaugeCrossings.size() ),
@@ -2157,9 +2689,387 @@ void meq::Run::Impl::deliverGaugeCrossings( meq::EquilibriumSnapshot &snapshot )
 		along( snapshot.outputMirror->lines, snapshot.outputGaugeCrossing, snapshot.outputGaugeCrossingPrime );
 }
 
-int meq::Run::Impl::resolve( meq::SessionInput const &input,
-                             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm )
+std::unique_ptr<meq::AdaptiveDomain> meq::Run::Impl::openingDomain() const
 {
+	return std::make_unique<meq::AdaptiveDomain>( background, levelSet.value, 1, true );
+}
+
+std::string meq::Run::Impl::adaptRefusal() const
+{
+	if ( !adapt.enabled )
+		return "the configuration has no [adaptivity]: its mesh is the one it was\n"
+		       "     given, and adapt() has no loop to run";
+	// THE FITTED PATH REFINES ITS MESH IN PLACE, so the opening mesh an adapt
+	// rebuilds from (section 2.1) is not held.
+	if ( !domain )
+		return "an adaptive run on the fitted path refines its mesh in place and\n"
+		       "     holds no opening mesh to rebuild from; adapt() runs on the curved\n"
+		       "     path, [boundary.shape] or [boundary.exterior]";
+	if ( heldInForce )
+		return "a held plasma's operator carries ( 1 - Delta ), and the residual\n"
+		       "     estimator is the isotropic one's";
+	return sessionRefusal( meq::SessionInput{} );
+}
+
+/*
+ * RUN::ADAPT() (ADAPTIVE-SESSION-PLAN.md section 2): E of the held state
+ * against the target first, and the loop from the opening mesh only above
+ * it, to the aim, through resolve()'s transaction with the mesh taken aside
+ * too. Stopping on [accuracy] Target, the target is Target and the aim
+ * SessionMargin x Target, the hysteresis of section 2.1; stopping on
+ * TargetError, both are TargetError.
+ */
+meq::Run::AdaptReport meq::Run::Impl::adaptSession()
+{
+	fileBand.reset();   // the file's state's only
+	meq::Run::AdaptReport report;
+	report.target = servedStop() ? config->getAccuracy().target : adapt.targetError;
+	report.aim = stopAim();
+	report.generation = generation;
+	report.elementsBefore = solveMesh->GetNE();
+	report.elementsAfter = report.elementsBefore;
+	{
+		StateEstimate const held = estimateState( *solver );
+		report.estimateBefore = stopEstimate( held.eta, held.interior, held.labelEstimate );
+	}
+	report.estimateAfter = report.estimateBefore;
+	if ( report.estimateBefore <= report.target )
+	{
+		report.outcome = meq::Run::AdaptReport::Outcome::Unchanged;
+		return report;
+	}
+	adaptFailure.clear();
+	int const code = runPhase( [ this ]() { return resolve( meq::SessionInput{}, nullptr, true ); } );
+	if ( code != meq::Solved )
+	{
+		report.outcome = meq::Run::AdaptReport::Outcome::Failed;
+		report.reason = adaptFailure.empty() ? "exit code " + std::to_string( code ) : adaptFailure;
+		std::fprintf( stderr, "MEQ: the adapt failed: %s.\n"
+		                      "     The session is as it was, on mesh generation %llu.\n",
+		              report.reason.c_str(), static_cast<unsigned long long>( generation ) );
+		return report;
+	}
+	report.outcome = meq::Run::AdaptReport::Outcome::Adapted;
+	report.generation = generation;
+	report.cycles = static_cast<int>( history.size() );
+	report.elementsAfter = solveMesh->GetNE();
+	report.estimateAfter = stopEstimate( history.back().eta, history.back().interiorEstimate,
+	                                     history.back().label );
+	std::printf( "MEQ: adapted to mesh generation %llu: %s %.4e above %s = %.4e -> %.4e at or below %.4e, "
+	             "%d -> %d elements in %d cycles from the opening mesh\n",
+	             static_cast<unsigned long long>( generation ), servedStop() ? "E" : "eta",
+	             report.estimateBefore, servedStop() ? "Target" : "TargetError", report.target,
+	             report.estimateAfter, report.aim, report.elementsBefore, report.elementsAfter, report.cycles );
+	return report;
+}
+
+/*
+ * MC-7: THE CONTENTS AND phi IN FORCE, from an input: whether a session is
+ * content-driven is fixed for it (MANTA-EQUILIBRIUM-PLAN.md section 8.5.9),
+ * so an input that states no content keeps the ones in force, and one that
+ * states them states every species' and the angular momentum with them.
+ */
+void meq::Run::Impl::takeContents( meq::SessionInput const &input )
+{
+	if ( input.species.empty() && input.angularMomentum.x.empty() )
+		return;
+	meq::BandProfiles given;
+	for ( auto const &entry : input.species )
+		for ( meq::AnalyticMaxwellian const &m : entry.second.maxwellians )
+			if ( !m.content.x.empty() )
+				given[ entry.first ] = m.content;
+	if ( given.empty() && input.angularMomentum.x.empty() )
+		return;
+	if ( given.empty() || input.angularMomentum.x.empty() )
+		throw std::invalid_argument( "a content-driven session states every ion's content and the "
+		                             "angular momentum together: omega is MEQ's, from the angular "
+		                             "momentum (MANTA-EQUILIBRIUM-PLAN.md section 8.5)" );
+	if ( !contentsInForce.empty() && given.size() != contentsInForce.size() )
+		throw std::invalid_argument( "a content-driven session states every ion's content at every "
+		                             "resolve that states one" );
+	contentsInForce = given;
+	angularMomentumInForce = input.angularMomentum;
+}
+
+void meq::Run::Impl::takeHeld( meq::SessionInput const &input )
+{
+	if ( !input.held.empty() )
+	{
+		heldInForce = std::make_shared<meq::SessionInput const>( input );
+		heldDigest = meq::heldDigest( input );
+		contentsInForce.clear();
+		angularMomentumInForce = {};
+		return;
+	}
+	// A content stated ends the held plasma: a state's plasma is the last one
+	// stated whole.
+	if ( !input.angularMomentum.x.empty() )
+	{
+		heldInForce.reset();
+		heldDigest = 0;
+	}
+	if ( !heldInForce )
+		return;
+	std::string const slot = !input.profiles.empty() ? input.profiles.begin()->first
+		: !input.bandProfiles.empty() ? input.bandProfiles.begin()->first : std::string();
+	if ( !slot.empty() )
+		throw std::invalid_argument( "the plasma is held (SessionInput::held), and its source does not read the table "
+		                             "\"" + slot + "\": state the held plasma again, or a content in its place" );
+}
+
+std::shared_ptr<meq::PressureSource> meq::Run::Impl::buildHeldSource( meq::RotatingSource const &tables )
+{
+	if ( config->getSource().labelExtension.smooth )
+		throw std::invalid_argument( "[source.extension] continues tables past the labels, and a held plasma has none" );
+	if ( config->getDiscretisation().tauFollowsReaction > 0.0 )
+		throw std::invalid_argument( "[discretisation] TauFollowsReaction reads d2F/dpsi2, which a held plasma's pressure "
+		                             "does not give: remove the key" );
+	if ( config->getSource().anisotropy.given )
+		throw std::invalid_argument( "[source.anisotropy] prescribes a Delta, and a held plasma's is its own pressure's" );
+	if ( config->getSource().getRotating().ggPrime != 0.0 || !config->getSource().getRotating().ggPrimeFile.empty() )
+		throw std::invalid_argument( "[source] GGPrime states a toroidal field, which a held plasma's pressure does not carry" );
+	if ( wantVtk )
+		throw std::invalid_argument( "[output] VTK writes q relabelled as B, and a held plasma's q is ( 1 - Delta )/R "
+		                             "grad psi: the .nc's B has 1 - Delta divided out" );
+	if ( !heldPressure )
+	{
+		std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+		std::vector<meq::HeldIdentity> identities;
+		for ( std::size_t s = 0; s < named.size(); ++s )
+			identities.push_back( { named[ s ].name, tables.species()[ s ].mass,
+			                        tables.species()[ s ].charge*meq::elementaryCharge } );
+		meq::HeldPlasma plasma = meq::heldPlasma( *heldInForce, identities );
+		meq::HeldFields const &held = heldInForce->held;
+		if ( !( held.low <= -config->getSource().axialEdge && held.high >= config->getSource().axialEdge ) )
+			throw std::invalid_argument( "a held plasma: the potential is on z in [ " + std::to_string( held.low ) + ", "
+			                             + std::to_string( held.high ) + " ] m, which does not hold the box, |z| <= "
+			                             + std::to_string( config->getSource().axialEdge ) );
+		bool const cells = std::any_of( plasma.species.begin(), plasma.species.end(),
+			[]( meq::HeldSpecies const &one ) { return !one.surfaces.empty(); } );
+		auto const built = std::make_shared<meq::DistributionPressure>( std::move( plasma ) );
+		if ( cells )
+			built->tabulate( built->ranges( meq::pressureSamples( meq::TransportCells( held.faces, held.degree ), heldStart ),
+			                                held.fieldNodes, held.margin ), held.potentialNodes );
+		heldPressure = built;
+	}
+	// The labels are the solve's to set; any two that differ make a source.
+	return std::make_shared<meq::PressureSource>( heldPressure, psiAxisGuess, psiAxisGuess - 1.0, tables.mu0() );
+}
+
+void meq::Run::Impl::writeHeldLines( meq::NetCDFWriter &writer )
+{
+	using Line = meq::EquilibriumSnapshot::HeldLine;
+	std::vector<Line> const lines = currentSnapshot ? currentSnapshot->heldLines : readHeldLines();
+	char const *const dimension = "held_line";
+	auto const column = [ & ]( std::string const &name, auto const &of, std::string const &what, char const *units )
+	{
+		std::vector<double> values;
+		for ( Line const &line : lines )
+			values.push_back( of( line ) );
+		writer.vector( dimension, name, values, what, units );
+	};
+	column( "held_line_psi_N", []( Line const &l ) { return l.psiN; },
+	        "psi_N of each traced field line, 0 at the inner label: the transport cells' nodes", "1" );
+	for ( auto const &entry : lines.front().content )
+		column( "held_content_" + variableName( entry.first ), [ & ]( Line const &l ) { return l.content.at( entry.first ); },
+		        "the content the answer delivers of " + entry.first + " per unit psi_N, V' < n >", "1" );
+	column( "held_angular_momentum", []( Line const &l ) { return l.angularMomentum; },
+	        "the angular momentum the answer delivers per unit psi_N, omega V' < sum_s m_s n_s R^2 >", "kg m^2/s" );
+	column( "held_residual_charge", []( Line const &l ) { return l.residualCharge; },
+	        "the line's largest | sum_s Z_s n_s |/( sum_s | Z_s | n_s/2 )", "1" );
+	column( "held_residual_charge_z", []( Line const &l ) { return l.residualChargeZ; }, "where that is", "m" );
+	column( "held_delta_low", []( Line const &l ) { return l.deltaLow; }, "Delta's least on the line", "1" );
+	column( "held_delta_high", []( Line const &l ) { return l.deltaHigh; },
+	        "Delta's greatest on the line: the firehose limit is one", "1" );
+	column( "held_delta_high_z", []( Line const &l ) { return l.deltaHighZ; }, "where that is", "m" );
+	column( "held_mirror_margin", []( Line const &l ) { return l.mirrorMargin; },
+	        "the line's least d( ( 1 - Delta ) B )/dB: the mirror limit is zero", "1" );
+	column( "held_mirror_margin_z", []( Line const &l ) { return l.mirrorMarginZ; }, "where that is", "m" );
+	for ( auto const &entry : lines.front().continuation )
+		column( "held_continuation_" + variableName( entry.first ),
+		        [ & ]( Line const &l ) { return l.continuation.at( entry.first ); },
+		        "how far below an open edge f of " + entry.first + " is read on the line, in cells", "1" );
+	auto const firehose = std::max_element( lines.begin(), lines.end(),
+		[]( Line const &a, Line const &b ) { return a.deltaHigh < b.deltaHigh; } );
+	auto const mirror = std::min_element( lines.begin(), lines.end(),
+		[]( Line const &a, Line const &b ) { return a.mirrorMargin < b.mirrorMargin; } );
+	writer.attribute( "least_firehose_margin", 1.0 - firehose->deltaHigh );
+	writer.attribute( "least_firehose_margin_psi_N", firehose->psiN );
+	writer.attribute( "least_firehose_margin_z", firehose->deltaHighZ );
+	writer.attribute( "least_mirror_margin", mirror->mirrorMargin );
+	writer.attribute( "least_mirror_margin_psi_N", mirror->psiN );
+	writer.attribute( "least_mirror_margin_z", mirror->mirrorMarginZ );
+}
+
+meq::Run::Impl::HeldDelivery meq::Run::Impl::heldDelivery( meq::MirrorFieldLine const &line, double psiN ) const
+{
+	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+	meq::DistributionPressure const &pressure = *heldPressure;
+	std::size_t const nodes = line.radius.size(), middle = ( nodes - 1 )/2;
+	std::vector<double> const weights = meq::clenshawCurtisWeights( middle + 1 );
+	double const span = std::abs( solver->psiBoundary() - solver->psiAxis() );
+	HeldDelivery out;
+	out.content.assign( named.size(), 0.0 );
+	double inertia = 0.0;
+	for ( std::size_t j = 0; j < nodes; ++j )
+	{
+		double const radius = line.radius[ j ], z = line.z[ j ], field = line.field[ j ];
+		// 2 pi | span | dl/B: Clenshaw and Curtis's rule on each half.
+		double const weight = 2.0*M_PI*span*0.5*( ( j <= middle ? line.lengthLower*weights[ j ] : 0.0 )
+			+ ( j >= middle ? line.lengthUpper*weights[ j - middle ] : 0.0 ) )/field;
+		double net = 0.0, total = 0.0;
+		for ( std::size_t s = 0; s < named.size(); ++s )
+		{
+			double const density = pressure.species( s, psiN, radius, z, field ).density;
+			out.content[ s ] += weight*density;
+			inertia += weight*named[ s ].mass*density*radius*radius;
+			net += named[ s ].charge*density;
+			total += 0.5*std::abs( named[ s ].charge )*density;
+		}
+		if ( total > 0.0 && std::abs( net )/total > out.residualCharge )
+		{
+			out.residualCharge = std::abs( net )/total;
+			out.residualChargeZ = z;
+		}
+	}
+	out.angularMomentum = pressure.rotation( psiN )*inertia;
+	return out;
+}
+
+/*
+ * A HELD PLASMA'S LINES IN ROUTE A's TERMS (EquilibriumSnapshot::ContentLine):
+ * omega, phi, R_0 and the densities as they were handed, read at the answer's
+ * own nodes, with x-derivatives at fixed s: through psi_N, which is x, and
+ * through the node's R( x ), Z( x ) and B( x ), the band map's motion. Each
+ * line its own entries, so that the bits do not move with the count.
+ */
+void meq::Run::Impl::deliverHeldContents( meq::EquilibriumSnapshot &snapshot ) const
+{
+	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+	meq::DistributionPressure const &pressure = *heldPressure;
+	double const dpsiDx = snapshot.psiBoundary - snapshot.psiInner;
+	auto const along = [ & ]( std::vector<meq::MirrorFieldLine> const &lines,
+	                          std::vector<meq::EquilibriumSnapshot::ContentLine> &out, std::vector<double> &crossing,
+	                          std::vector<double> &crossingPrime )
+	{
+		out.assign( lines.size(), {} );
+		crossing.assign( lines.size(), 0.0 );
+		crossingPrime.assign( lines.size(), 0.0 );
+		forEachIndex( lines.size(), [ & ]( std::size_t l )
+		{
+			meq::MirrorFieldLine const &line = lines[ l ];
+			meq::EquilibriumSnapshot::ContentLine &here = out[ l ];
+			double const x = line.normalisedFlux;
+			std::size_t const nodes = line.radius.size(), middle = ( nodes - 1 )/2;
+			meq::CellwiseValue const omega = pressure.rotationReading( x ), r0 = pressure.midplaneReading( x );
+			here.omega = omega.value;
+			here.omegaX = omega.slope;
+			here.crossing = crossing[ l ] = r0.value;
+			crossingPrime[ l ] = r0.slope/dpsiDx;
+			for ( std::size_t j = 0; j < nodes; ++j )
+			{
+				meq::PotentialReading const phi = pressure.potentialReading( x, line.z[ j ] );
+				here.phi.push_back( phi.value );
+				here.phiX.push_back( phi.byPsi + phi.byZ*line.zPrime[ j ]*dpsiDx );
+			}
+			HeldDelivery const delivered = heldDelivery( line, x );
+			here.angularMomentum = delivered.angularMomentum;
+			here.residualCharge = delivered.residualCharge;
+			for ( std::size_t s = 0; s < named.size(); ++s )
+			{
+				std::string const &name = named[ s ].name;
+				here.content[ name ] = delivered.content[ s ];
+				meq::DensityReading const rest = pressure.densityAtRest( s, x, line.field[ middle ] );
+				here.prefactor[ name ] = rest.value;
+				here.prefactorX[ name ] = rest.byPsi + rest.byField*line.fieldPrime[ middle ]*dpsiDx;
+				std::vector<double> &density = here.density[ name ], &densityX = here.densityX[ name ];
+				for ( std::size_t j = 0; j < nodes; ++j )
+				{
+					meq::DensityReading const n = pressure.density( s, x, line.radius[ j ], line.z[ j ], line.field[ j ] );
+					density.push_back( n.value );
+					densityX.push_back( n.byPsi + dpsiDx*( n.byRadius*line.radiusPrime[ j ] + n.byZ*line.zPrime[ j ]
+					                                       + n.byField*line.fieldPrime[ j ] ) );
+				}
+			}
+		} );
+	};
+	along( snapshot.mirror->lines, snapshot.contentLines, snapshot.gaugeCrossing, snapshot.gaugeCrossingPrime );
+	if ( snapshot.outputMirror )
+		along( snapshot.outputMirror->lines, snapshot.outputContentLines, snapshot.outputGaugeCrossing,
+		       snapshot.outputGaugeCrossingPrime );
+	for ( meq::EquilibriumSnapshot::ContentLine const &line : snapshot.contentLines )
+	{
+		for ( auto const &entry : line.content )
+			snapshot.deliveredContents[ entry.first ].push_back( entry.second );
+		snapshot.deliveredAngularMomentum.push_back( line.angularMomentum );
+	}
+}
+
+std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines()
+{
+	std::vector<double> const labels = meq::TransportCells( heldInForce->held.faces, heldInForce->held.degree ).nodes();
+	// Off the band the answer's own lines are read off, at its counts, which
+	// the first state's lines settle.
+	if ( !mirrorDecisions.complete() )
+		static_cast<void>( bandMirror() );
+	meq::MirrorDecisions const &d = mirrorDecisions;
+	meq::MirrorGeometry const family = bandFamily( labels, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes );
+	std::size_t const nodes = family.s.size();
+	double const mu0 = config->getSource().permeability();
+	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+	std::size_t const species = named.size();
+	meq::DistributionPressure const &pressure = *heldPressure;
+	std::vector<meq::EquilibriumSnapshot::HeldLine> out( labels.size() );
+	// Each line its own entries, so that the bits do not move with the count.
+	forEachIndex( labels.size(), [ & ]( std::size_t l )
+	{
+		meq::MirrorFieldLine const &line = family.lines[ l ];
+		meq::EquilibriumSnapshot::HeldLine &here = out[ l ];
+		here.psiN = labels[ l ];
+		here.deltaLow = std::numeric_limits<double>::infinity();
+		here.deltaHigh = -std::numeric_limits<double>::infinity();
+		here.mirrorMargin = std::numeric_limits<double>::infinity();
+		std::vector<double> furthest( species, 0.0 );
+		for ( std::size_t j = 0; j < nodes; ++j )
+		{
+			double const radius = line.radius[ j ], z = line.z[ j ], field = line.field[ j ];
+			for ( std::size_t s = 0; s < species; ++s )
+				furthest[ s ] = std::max( furthest[ s ], pressure.continuation( s, l, radius, z, field ) );
+			meq::PressureValue const p = pressure.at( labels[ l ], radius, z, field );
+			double const delta = mu0*p.byField/field, margin = 1.0 - mu0*p.fieldField;
+			here.deltaLow = std::min( here.deltaLow, delta );
+			if ( delta > here.deltaHigh )
+			{
+				here.deltaHigh = delta;
+				here.deltaHighZ = z;
+			}
+			if ( margin < here.mirrorMargin )
+			{
+				here.mirrorMargin = margin;
+				here.mirrorMarginZ = z;
+			}
+		}
+		HeldDelivery const delivered = heldDelivery( line, labels[ l ] );
+		here.angularMomentum = delivered.angularMomentum;
+		here.residualCharge = delivered.residualCharge;
+		here.residualChargeZ = delivered.residualChargeZ;
+		for ( std::size_t s = 0; s < species; ++s )
+		{
+			here.content[ named[ s ].name ] = delivered.content[ s ];
+			auto const stated = heldInForce->species.find( named[ s ].name );
+			if ( stated != heldInForce->species.end() && !stated->second.numerical.empty() )
+				here.continuation[ named[ s ].name ] = furthest[ s ];
+		}
+	} );
+	return out;
+}
+
+int meq::Run::Impl::resolve( meq::SessionInput const &input,
+                             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm,
+                             bool adapting )
+{
+	// A restart file's band answers the file's state only (fileBand).
+	fileBand.reset();
 	// THE STATE TO START FROM, captured before anything is taken aside: the
 	// caller's snapshot, or the one this run holds.
 	std::shared_ptr<meq::EquilibriumSnapshot const> const start
@@ -2167,13 +3077,23 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 
 	// THE TRANSACTION. Everything a solve phase writes goes aside, and comes
 	// back unless the solve below succeeds -- however it ends, RunExit
-	// included.
+	// included. An adapt takes the mesh aside too (HeldMesh), declared first
+	// so that it outlives the solver SolvedState holds, which is built on it.
 	struct Transaction
 	{
 		Impl &impl;
+		bool const adapting;
+		HeldMesh<Impl> mesh;
 		SolvedState<Impl> saved;
 		bool committed = false;
-		explicit Transaction( Impl &in ) : impl( in ) { saved.swapWith( impl ); }
+		Transaction( Impl &in, bool adaptingIn ) : impl( in ), adapting( adaptingIn )
+		{
+			saved.swapWith( impl );
+			if ( adapting )
+				mesh.swapWith( impl );
+			impl.remesh = adapting;
+			impl.adaptWarm = adapting;
+		}
 		~Transaction()
 		{
 			impl.sessionWarm.reset();
@@ -2181,10 +3101,16 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 			impl.sessionStallLimit = 0;
 			impl.sessionHold = false;
 			impl.cacheDonor = nullptr;
+			impl.remesh = true;
+			impl.adaptWarm = false;
 			if ( !committed )
+			{
 				saved.swapWith( impl );
+				if ( adapting )
+					mesh.swapWith( impl );
+			}
 		}
-	} transaction( *this );
+	} transaction( *this, adapting );
 	sequence = transaction.saved.sequence;
 	// The phase clocks start now: a resolve has no setup, and the solve phase's
 	// wall is read against `started`.
@@ -2225,35 +3151,39 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		 */
 		contentsInForce = transaction.saved.contentsInForce;
 		angularMomentumInForce = transaction.saved.angularMomentumInForce;
-		if ( !input.species.empty() || !input.angularMomentum.x.empty() )
-		{
-			meq::BandProfiles given;
-			for ( auto const &entry : input.species )
-				for ( meq::AnalyticMaxwellian const &m : entry.second.maxwellians )
-					if ( !m.content.x.empty() )
-						given[ entry.first ] = m.content;
-			if ( !given.empty() || !input.angularMomentum.x.empty() )
-			{
-				if ( given.empty() || input.angularMomentum.x.empty() )
-					throw std::invalid_argument( "a content-driven session states every ion's content and the "
-					                             "angular momentum together: omega is MEQ's, from the angular "
-					                             "momentum (MANTA-EQUILIBRIUM-PLAN.md section 8.5)" );
-				if ( !contentsInForce.empty() && given.size() != contentsInForce.size() )
-					throw std::invalid_argument( "a content-driven session states every ion's content at every "
-					                             "resolve that states one" );
-				contentsInForce = given;
-				angularMomentumInForce = input.angularMomentum;
-			}
-		}
+		takeContents( input );
 		// The warm unknowns: the start's, where it is a content state of this
 		// session's system.
 		contentUnknownsWarm = start->contentUnknowns;
 		// The tables are inputs: what this state answers is the configuration
 		// at these tables, and a .nc written from it says so (M-480's
 		// comparison).
+		/*
+		 * AN-7: THE HELD PLASMA IN FORCE, and its pressure's table: the
+		 * start's own where it answers the same input, so that a resolve from
+		 * an answer starts at it, and otherwise one made to hold the start.
+		 * Either way a function of the input and the start alone.
+		 */
+		heldInForce = transaction.saved.heldInForce;
+		heldDigest = transaction.saved.heldDigest;
+		takeHeld( input );
+		if ( heldInForce && start->heldDigest == heldDigest )
+			heldPressure = start->heldPressure;
+		if ( heldInForce && !heldPressure )
+		{
+			mfem::Vector state( static_cast<int>( start->state.size() ) );
+			std::copy( start->state.begin(), start->state.end(), state.HostWrite() );
+			// B at the start is its own law's.
+			std::unique_ptr<meq::PressureSource const> const own = start->heldPressure
+				? std::make_unique<meq::PressureSource const>( start->heldPressure, start->psiInner, start->psiBoundary,
+				                                               config->getSource().permeability() )
+				: nullptr;
+			heldStart = transaction.saved.solver->plasmaPoints( state, start->psiInner, start->psiBoundary, own.get() );
+		}
 		inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing, contentsInForce,
-		                                angularMomentumInForce );
+		                                angularMomentumInForce, heldDigest );
 		buildSources();
+		heldStart.clear();
 	}
 	catch ( std::exception const &error )
 	{
@@ -2265,6 +3195,30 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 	// its file and an adaptive cycle from the last.
 	if ( normalised && !config->getSource().supportIsBox() )
 		psiAxisGuess = start->psiAxis;
+	/*
+	 * AN ADAPT'S SOLVE IS THE LOOP RUN AGAIN FROM THE OPENING MESH, ITS FIRST
+	 * CYCLE WARM FROM THE HELD ANSWER as any later cycle is from the one
+	 * before (ADAPTIVE-SESSION-PLAN.md section 2.1): that answer copied out
+	 * onto its own mesh, and the opening mesh's D_h cut again from the
+	 * background, which the curved path never refines. A box's labels are
+	 * read off the transferred state, as on any later cycle.
+	 */
+	if ( adapting )
+	{
+		keepPreviousAnswer( *transaction.saved.solver, *transaction.mesh.solveMesh, true,
+		                    transaction.mesh.pathSearchLength, transaction.mesh.domain->gammaHAttribute() );
+		try
+		{
+			domain = openingDomain();
+		}
+		catch ( std::exception const &error )
+		{
+			adaptFailure = std::string( "the opening mesh could not be cut again: " ) + error.what();
+			return SolveFailed;
+		}
+		generation = transaction.mesh.generation + 1;
+		generationMesh.reset();
+	}
 	if ( start->xPointLocated )
 	{
 		xPointSeedR = start->xPointR;
@@ -2301,8 +3255,10 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		return ConfigurationError;
 	}
 	sessionHold = input.hold;
-	cacheDonor = transaction.saved.solver.get();
-	if ( solverReusable() )
+	// psi_c and the spare are the held mesh's: an adapt's solver takes
+	// neither.
+	cacheDonor = adapting ? nullptr : transaction.saved.solver.get();
+	if ( !adapting && solverReusable() )
 		reusable = std::move( spareSolver );
 	int const code = solve();
 	if ( code != nextPhase )
@@ -2311,7 +3267,27 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		// the attempt never reached stays the spare.
 		if ( reusable )
 			spareSolver = std::move( reusable );
+		if ( adapting )
+			adaptFailure = "its solve failed (exit code " + std::to_string( code ) + ")";
 		return code;
+	}
+	/*
+	 * AN ADAPT THAT DOES NOT REACH THE TARGET IS A FAILED ONE, undone with
+	 * the rest: the loop ran out of cycles, or marked nothing, above it.
+	 */
+	if ( adapting && ( history.empty() || !( history.back().eta >= 0.0 )
+	                   || stopEstimate( history.back().eta, history.back().interiorEstimate, history.back().label )
+	                          > stopAim() ) )
+	{
+		char line[ 160 ];
+		std::snprintf( line, sizeof line, "%s = %.4e after %zu cycles, above %s = %.4e",
+		               servedStop() ? "E" : "eta",
+		               history.empty() ? -1.0
+		                               : stopEstimate( history.back().eta, history.back().interiorEstimate,
+		                                               history.back().label ),
+		               history.size(), servedStop() ? "SessionMargin x Target" : "TargetError", stopAim() );
+		adaptFailure = line;
+		return SolveFailed;
 	}
 
 	// THE BAND IS A FUNCTION OF THE STATE AND THE DECISIONS: a resolve that
@@ -2319,7 +3295,7 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 	// psi_inner, psi_boundary, gauge crossings and exterior -- keeps the band
 	// it had, and so serves the same open field lines to the bit. Any other
 	// resolve starts without one.
-	if ( transaction.saved.solvedBand && transaction.saved.solver
+	if ( !adapting && transaction.saved.solvedBand && transaction.saved.solver
 	     && solver->newtonIterations() == 0 && transaction.saved.inputDigest == inputDigest )
 	{
 		meq::GradShafranovSolver const &before = *transaction.saved.solver;
@@ -2361,11 +3337,20 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 	}
 
 	// The state this resolve replaced: its solver is the next spare, with the
-	// sources it points at.
-	spareSolver = std::move( transaction.saved.solver );
-	spareSources = SpareSources{ transaction.saved.source, transaction.saved.normalised,
-	                             transaction.saved.plasmaSource,
-	                             transaction.saved.toroidalDriven };
+	// sources it points at. An adapt's is the old mesh's, and goes with it,
+	// and so does any spare.
+	if ( adapting )
+	{
+		spareSolver.reset();
+		spareSources = SpareSources{};
+	}
+	else
+	{
+		spareSolver = std::move( transaction.saved.solver );
+		spareSources = SpareSources{ transaction.saved.source, transaction.saved.normalised,
+		                             transaction.saved.plasmaSource,
+		                             transaction.saved.toroidalDriven };
+	}
 	reusable.reset();
 	/*
 	 * A HOLD IS ITS SNAPSHOT: the state, the labels and the gauge's knots
@@ -2399,17 +3384,19 @@ namespace
 	 * THE CONTENT AS THE BAND TABLES MEQ's SOURCE READS (MANTA-EQUILIBRIUM-
 	 * PLAN.md, DM3 and route A): each species' one Maxwellian into its
 	 * Density and Temperature slots, the rotation into Omega, beside
-	 * `bandProfiles`, and f_s into the slot MC-3's map has for it
-	 * ("species.<Name>.Distribution"), which the run refuses until a source
-	 * reads it. A CONTENT and the angular momentum are carried through to
+	 * `bandProfiles`. A CONTENT and the angular momentum are carried through to
 	 * the content-driven solve, which reads them as moments; beside them
 	 * omega is MEQ's unknown, so a rotation is refused, and the ions share
-	 * one temperature. What the source cannot take -- a second Maxwellian,
-	 * species rotating differently -- and a slot stated twice are refused,
-	 * by name, as @a refusal, with no input returned.
+	 * one temperature. What the source cannot take -- a second Maxwellian, an
+	 * f_s on cells, species rotating differently -- and a slot stated twice
+	 * are refused, by name, as @a refusal, with no input returned. A held
+	 * plasma passes through: its source reads all of them.
 	 */
 	meq::SessionInput bandContent( meq::SessionInput const &input, std::string &refusal )
 	{
+		// A held plasma is read whole, by meq::heldPlasma().
+		if ( !input.held.empty() )
+			return input;
 		meq::SessionInput out;
 		out.profiles = input.profiles;
 		out.bandProfiles = input.bandProfiles;
@@ -2444,11 +3431,13 @@ namespace
 			meq::SpeciesContent const &content = entry.second;
 			if ( content.maxwellians.size() > 1 )
 				refusal = "species \"" + name + "\" is a sum of "
-				          + std::to_string( content.maxwellians.size() ) + " Maxwellians, and MEQ's "
-				          "source reads one a species until it reads the sum";
+				          + std::to_string( content.maxwellians.size() ) + " Maxwellians, which is read of a "
+				          "held plasma alone (SessionInput::held)";
+			else if ( !content.numerical.empty() )
+				refusal = "species \"" + name + "\" states an f_s on cells, which is read of a held plasma alone "
+				          "(SessionInput::held)";
 			if ( !refusal.empty() )
 				return {};
-			state( "species." + name + ".Distribution", content.numerical.values );
 			if ( content.maxwellians.empty() )
 				continue;
 			meq::AnalyticMaxwellian const &maxwellian = content.maxwellians.front();
@@ -2504,6 +3493,24 @@ namespace
 	}
 }
 
+void meq::Run::setContentChord( double theta, int uses )
+{
+	impl->contentChordTheta = theta;
+	impl->contentChordUses = uses;
+}
+
+bool meq::Run::selectContentMomentOrders()
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::selectContentMomentOrders(): there is no solved state" );
+	Impl &m = *impl;
+	if ( !m.solver || m.solver->contentSource() == nullptr )
+		return false;
+	m.solver->selectMomentOrders( m.solver->state() );
+	m.momentOrderSelection = m.solver->momentOrderSelection();
+	return m.momentOrderSelection != nullptr;
+}
+
 void meq::Run::releaseSpareSolver()
 {
 	impl->spareSolver.reset();
@@ -2519,6 +3526,11 @@ int meq::Run::resolve( SessionInput const &given,
 	if ( warm && warm->session != impl->sessionId )
 		throw std::invalid_argument( "meq::Run::resolve(): that snapshot is another run's; "
 		                             "its state is numbered by that run's mesh" );
+	if ( warm && warm->generation != impl->generation )
+		throw std::invalid_argument( "meq::Run::resolve(): that snapshot is of mesh generation "
+		                             + std::to_string( warm->generation ) + " and this run holds generation "
+		                             + std::to_string( impl->generation ) + " (adapt()): its state is "
+		                             "numbered by the older mesh" );
 	std::string contentRefusal;
 	SessionInput const input = bandContent( given, contentRefusal );
 	if ( !contentRefusal.empty() )
@@ -2540,6 +3552,113 @@ int meq::Run::resolve( SessionInput const &given,
 	return code;
 }
 
+meq::Run::AdaptReport meq::Run::adapt()
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::adapt(): there is no solved state to adapt from; "
+		                        "prepare() and solve() first" );
+	std::string const refusal = impl->adaptRefusal();
+	if ( !refusal.empty() )
+	{
+		std::fprintf( stderr, "MEQ: this run cannot adapt in a session: %s.\n"
+		                      "     Its solved state is unchanged.\n", refusal.c_str() );
+		AdaptReport report;
+		report.outcome = AdaptReport::Outcome::Refused;
+		report.reason = refusal;
+		report.generation = impl->generation;
+		return report;
+	}
+	AdaptReport const report = impl->adaptSession();
+	if ( report.outcome == AdaptReport::Outcome::Adapted )
+		stage = Stage::Solved;
+	return report;
+}
+
+std::uint64_t meq::Run::generation() const
+{
+	return impl->generation;
+}
+
+meq::Run::StateTimings meq::Run::stateTimings() const
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::stateTimings(): there is no solved state" );
+	Impl const &m = *impl;
+	StateTimings out;
+	out.solve = { m.solveSeconds, m.solveCpuSeconds };
+	out.build = { m.buildSeconds, m.buildCpuSeconds };
+	out.check = { m.checkSeconds, m.checkCpuSeconds };
+	out.post = { m.postSeconds, m.postCpuSeconds };
+	out.estimate = { m.estimateSeconds, m.estimateCpuSeconds };
+	out.bandSolve = { m.bandSolveSeconds, m.bandSolveCpuSeconds };
+	out.bandRead = { m.bandReadSeconds, m.bandReadCpuSeconds };
+	out.bandTangent = { m.bandTangentSeconds, m.bandTangentCpuSeconds };
+	out.snapshot = { m.snapshotSeconds, m.snapshotCpuSeconds };
+	if ( m.solver )
+	{
+		out.newtonIterations = m.solver->newtonIterations();
+		meq::GradShafranovSolver::StepProfile const &p = m.solver->stepProfile();
+		out.newtonTotal = { p.totalSeconds, p.totalCpuSeconds };
+		out.residual = { p.residualSeconds, p.residualCpuSeconds };
+		out.gradient = { p.gradientSeconds, p.gradientCpuSeconds };
+		out.traceFactor = { p.traceFactorSeconds, p.traceFactorCpuSeconds };
+		out.traceSolve = { p.traceSolveSeconds, p.traceSolveCpuSeconds };
+		out.npcTraversal = { p.npcTraversalSeconds, p.npcTraversalCpuSeconds };
+		out.constraint = { p.constraintSeconds, p.constraintCpuSeconds };
+		out.borderAssembly = { p.borderAssemblySeconds, p.borderAssemblyCpuSeconds };
+		out.borderSolve = { p.borderSolveSeconds, p.borderSolveCpuSeconds };
+		out.prepare = { p.prepareSeconds, p.prepareCpuSeconds };
+		out.component = { p.componentSeconds, p.componentCpuSeconds };
+		if ( m.solver->contentSource() != nullptr )
+		{
+			meq::GradShafranovSolver::ContentState const &c = m.solver->contentState();
+			double stepCpu = 0.0;
+			for ( double const part : c.stepPartCpuSeconds )
+				stepCpu += part;
+			out.contentStep = { c.stepSeconds, stepCpu };
+			out.contentRefresh = { c.refreshSeconds, c.refreshCpuSeconds };
+			out.contentElimination = { c.eliminationSeconds, c.eliminationCpuSeconds };
+			out.contentEliminationEntries = c.eliminationEntries;
+			out.contentEliminationDenseEntries = c.eliminationDenseEntries;
+			for ( std::size_t i = 0; i < out.contentStepParts.size(); ++i )
+				out.contentStepParts[ i ] = { c.stepPartSeconds[ i ], c.stepPartCpuSeconds[ i ] };
+			out.contentStepsPrepared = c.stepsPrepared;
+			out.contentStepsHeld = c.stepsHeld;
+			out.contentRefreshes = c.refreshes;
+			out.contentPointBuild = { c.pointBuildSeconds, c.pointBuildCpuSeconds };
+			out.contentMotionBuild = { c.motionBuildSeconds, c.motionBuildCpuSeconds };
+			out.contentPointBuilds = c.pointBuilds;
+			out.contentPointServes = c.pointServes;
+			out.contentMotionBuilds = c.motionBuilds;
+			out.contentConductorGradientThreadSeconds = c.conductorGradientThreadSeconds;
+			out.contentConductorGradientCalls = c.conductorGradientCalls;
+			out.contentPointBuildPoints = c.pointBuildPoints;
+			out.contentMotionBuildPoints = c.motionBuildPoints;
+			out.contentPointBuildRaisedPoints = c.pointBuildRaisedPoints;
+			out.contentMotionBuildRaisedPoints = c.motionBuildRaisedPoints;
+			out.contentMomentOrder = c.momentOrder;
+			out.contentMomentRaisedOrder = c.momentRaisedOrder;
+			if ( auto const selection = m.solver->momentOrderSelection() )
+			{
+				StateTimings::MomentSelection &m = out.contentMomentSelection.emplace();
+				m.floor = selection->floor;
+				m.top = selection->top;
+				m.reference = selection->reference;
+				m.orders = selection->orders;
+				m.budget = selection->budget;
+				m.estimateAtFloor = selection->estimateAtFloor;
+				m.estimateSelected = selection->estimateSelected;
+				m.seconds = selection->seconds;
+				m.atFloor = selection->atFloor;
+				m.atTop = selection->atTop;
+				m.wholeAtFloor = selection->wholeAtFloor;
+				m.cutAtFloor = selection->cutAtFloor;
+			}
+		}
+	}
+	return out;
+}
+
 meq::FluxFamilyOptions meq::Run::Impl::outputFamilyOptions() const
 {
 	meq::OutputConfig const &output = config->getOutput();
@@ -2557,6 +3676,8 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 		throw std::logic_error( "meq::Run::snapshot(): there is no solved state" );
 	if ( !impl->currentSnapshot )
 	{
+		auto const snapshotStarted = std::chrono::steady_clock::now();
+		double const snapshotStartedCpu = cpuNow();
 		std::shared_ptr<meq::EquilibriumSnapshot> const taken = impl->captureState();
 		if ( impl->config->getSource().supportIsBox() )
 		{
@@ -2579,6 +3700,8 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 			}
 			impl->deliverContents( *taken );
 			impl->deliverGaugeCrossings( *taken );
+			if ( impl->heldInForce )
+				taken->heldLines = impl->readHeldLines();
 		}
 		else
 		{
@@ -2587,6 +3710,9 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 				impl->extractFamily( impl->outputFamilyOptions() ) );
 		}
 		impl->currentSnapshot = taken;
+		impl->snapshotSeconds
+			+= std::chrono::duration<double>( std::chrono::steady_clock::now() - snapshotStarted ).count();
+		impl->snapshotCpuSeconds += cpuNow() - snapshotStartedCpu;
 	}
 	return impl->currentSnapshot;
 }
@@ -2991,6 +4117,9 @@ void meq::Run::Impl::buildSources()
 		contentSystem.reset();
 		if ( !contentsInForce.empty() )
 		{
+			if ( config->getSource().anisotropy.isClosure() )
+				throw std::invalid_argument( "a content-driven session's source is every species' Maxwellian, and "
+				                             "[source.anisotropy] Type = \"closure\" is one's that is not" );
 			auto const rotating = std::dynamic_pointer_cast<meq::NormalisedRotatingSource>( plasma );
 			if ( !rotating || rotating->unnormalised().gauge() != meq::RotatingSource::Gauge::Midplane )
 				throw std::invalid_argument( "a content-driven session needs a rotating source in the midplane "
@@ -3078,6 +4207,17 @@ void meq::Run::Impl::buildSources()
 					{ rotating->plasmaSupportLower() < 0.0, rotating->plasmaSupportUpper() > 1.0 } );
 			contentSystem = system;
 			plasma = source;
+		}
+
+		// AN-7: A HELD PLASMA'S SOURCE in the rotating one's place, which gives
+		// the species their masses and charges.
+		if ( heldInForce )
+		{
+			auto const rotating = std::dynamic_pointer_cast<meq::NormalisedRotatingSource>( plasma );
+			if ( !rotating || !config->getSource().supportIsBox() )
+				throw std::invalid_argument( "a held plasma is a mirror's: it needs [source] Type = \"rotating\", which names "
+				                             "its species, beside SupportShape = \"box\"" );
+			plasma = buildHeldSource( rotating->unnormalised() );
 		}
 
 		if ( coils )
@@ -3360,19 +4500,6 @@ int meq::Run::Impl::configure()
 	setupCpuSeconds = 0.0;
 	solveCpuSeconds = 0.0;
 	/*
-	 * THE SUPPORT MOVE BETWEEN SWEEPS, TIMED HERE BECAUSE NOTHING ELSE CAN.
-	 *
-	 * `StepProfile::componentSeconds` counts the flood fills a NEWTON STEP
-	 * takes, deliberately: the leg is charged where the call is known to
-	 * belong to a step, since refreshPlasmaComponent() is also reached from
-	 * the post-processing. The outer loop's own fill -- the one that MOVES the
-	 * support, which solve() is forbidden to do -- is therefore outside every
-	 * leg, and on a moving-support run it read as an unexplained remainder
-	 * between solves. It is the driver's call and this is the driver.
-	 */
-	supportSeconds = 0.0;
-	supportCpuSeconds = 0.0;
-	/*
 	 * AND BUILDING THE SOLVER, WHICH IS IN THE SOLVE PHASE AND NOT IN SETUP.
 	 *
 	 * makeSolver() runs LAZILY -- once per adaptive cycle, and on the ordinary
@@ -3396,36 +4523,12 @@ int meq::Run::Impl::configure()
 	/// output phase rather than the solve.
 	postSeconds = 0.0;
 	postCpuSeconds = 0.0;
+	estimateSeconds = 0.0;
+	estimateCpuSeconds = 0.0;
+	estimateCalls = 0.0;
 	bandSolveSeconds = bandSolveCpuSeconds = 0.0;
 	bandReadSeconds = bandReadCpuSeconds = 0.0;
 	bandTangentSeconds = bandTangentCpuSeconds = 0.0;
-	/*
-	 * THE TWO THAT NAME `outside solve()`'s UNNAMED REMAINDER.
-	 *
-	 * `outside solve()` is the solve phase less everything solve() itself
-	 * timed, and on the shipped machine case about HALF of it belonged to no
-	 * leg at all: the whole is 6.0% of the run and `makeSolver` (1.1%),
-	 * `support move` (0.0%) and `axis checks` (1.7%) account for 2.8% of it,
-	 * leaving 3.2% with no name. This project's own record says not to
-	 * act on an unnamed remainder -- M-126 exists because `otherSeconds()` was
-	 * 45% of a step and named nothing, and the work was in const members the
-	 * call-site timers could not see -- so the two largest
-	 * candidates get a name before anybody decides whether they are worth
-	 * doing anything about.
-	 *
-	 *   * the DRIVER's own prepare(), once per adaptive cycle before the
-	 *     support sweeps, which is a full FormLinearSystem(). Separate from
-	 *     StepProfile::prepareSeconds, which is the solve's own reprepare().
-	 *   * the per-sweep block: everything in the support loop that is neither
-	 *     the support move nor the solve -- plasmaComponentElements() twice,
-	 *     edgeFluxOf(), the printf and its fflush, and the state copy.
-	 *
-	 * Instruments, not optimisations. They cost two clock reads per sweep.
-	 */
-	driverPrepareSeconds = 0.0;
-	driverPrepareCpuSeconds = 0.0;
-	sweepOverheadSeconds = 0.0;
-	sweepOverheadCpuSeconds = 0.0;
 
 	// ---- configuration -------------------------------------------------
 	/*
@@ -3557,16 +4660,15 @@ int meq::Run::Impl::configure()
 	 *
 	 * With [source] PlasmaCurrent the scale is a border unknown, and a fresh
 	 * solver starts it at one and TELLS THE SHARED SOURCE SO before its first
-	 * residual -- so a scale left on the source by the cycle before, by the
-	 * Picard pre-stage or by a restart's file is overwritten unread. One is the
+	 * residual -- so a scale left on the source by the cycle before or by a
+	 * restart's file is overwritten unread. One is the
 	 * profile tables' own amplitude, which the current then corrects, and
 	 * starting there throws away what was established: the field handed on is
 	 * the previous answer only together with the scale it was solved at.
 	 * makeSolver() puts this on every bordered solver it builds, through
 	 * setPlasmaCurrentScaleInitial(), consumed by that solver's first solve.
 	 *
-	 * SET BY a restart's file, by the Picard pre-stage's estimate, and by each
-	 * converged cycle; a retry within a cycle starts from the cycle's, as it
+	 * SET BY a restart's file and by each converged cycle; a retry within a cycle starts from the cycle's, as it
 	 * does from the cycle's currents. Empty is one. MEASUREMENTS.md M-312:
 	 * reset to one, tables twice the size cost limited-tokamak two Newton
 	 * steps in every adaptive cycle after the first, and DIII-D after one
@@ -3615,16 +4717,9 @@ int meq::Run::Impl::configure()
 				: baseDirectory;
 			config = std::make_unique<meq::Configuration>(
 				meq::Configuration::fromDocument( document, argument, directory ) );
-			if ( config->getAdaptivity().enabled )
-			{
-				std::fprintf( stderr,
-					"MEQ: a re-solve of a configuration with [adaptivity] is refused:\n"
-					"     its mesh would be rebuilt from the file and adapted again,\n"
-					"     not the mesh the previous state was solved on, so the restart\n"
-					"     would not be exact. Solve it once, or take [adaptivity] out\n"
-					"     and name the mesh it reached.\n" );
-				return ConfigurationError;
-			}
+			// Under [adaptivity] the re-solve resumes on the file's mesh
+			// only where setUp() can rebuild its domain from the file's
+			// refined background, and is refused there otherwise.
 		}
 
 		// [source.extension]'s inner width, a fraction of the room the
@@ -3637,7 +4732,7 @@ int meq::Run::Impl::configure()
 		// a box's, on its band, each count bandFamily() takes.
 		if ( !mirrorDecisions.lines.empty() || !mirrorDecisions.outputLines.empty() || mirrorDecisions.nodes != 0
 		     || mirrorDecisions.bandPsiNodes != 0 || mirrorDecisions.bandSigmaNodes != 0
-		     || mirrorDecisions.bandSigmaDomains != 0 )
+		     || mirrorDecisions.bandSigmaDomains != 0 || mirrorDecisions.fieldDegree != 0 )
 		{
 			std::vector<double> const &lines = mirrorDecisions.lines;
 			char const *refusal = nullptr;
@@ -3648,6 +4743,8 @@ int meq::Run::Impl::configure()
 			else if ( mirrorDecisions.nodes != 0
 			          && ( mirrorDecisions.nodes < 3 || mirrorDecisions.nodes % 2 == 0 ) )
 				refusal = "the node count is odd and at least 3, or 0 to derive it";
+			else if ( mirrorDecisions.fieldDegree > meq::bandFieldDegreeCap )
+				refusal = "the degree of B's fit is at most 64, or 0 to derive it";
 			for ( std::size_t i = 0; refusal == nullptr && i < lines.size(); ++i )
 				if ( !( lines[ i ] >= -meq::bandEdgeAbscissaTolerance
 				        && lines[ i ] <= 1.0 + meq::bandEdgeAbscissaTolerance )
@@ -3672,9 +4769,52 @@ int meq::Run::Impl::configure()
 		// THE BAND TABLES, on the whole plasma, before anything reads the
 		// profiles -- the fingerprint included, which then covers what the
 		// source reads.
-		bandTablesInto( *config, bandProfiles, profiles, bandSummary );
 		bandsInForce = bandProfiles;
-		if ( !bandProfiles.empty() )
+
+		/*
+		 * THE INPUTS A SESSION OPENS AT (RunOptions::opening), taken as
+		 * resolve() takes them -- a species' Maxwellian into its band
+		 * slots, each replacing the table of its slot, and the contents and
+		 * angular momentum into force -- so that a session reopened from the
+		 * .nc a transport code's state was solved at is that state's exact
+		 * restart, its fingerprint the file's (ADAPTIVE-SESSION-PLAN.md
+		 * section 2.4). Only beside a restart file: a cold content-driven
+		 * first solve is the transport code's continuation's to make.
+		 */
+		if ( !opening.held.empty() )
+			throw std::invalid_argument(
+				"a session does not open at a held plasma (RunOptions::opening's held): its pressure table is made "
+				"at a solved state. Open it, then resolve() the plasma" );
+		if ( !opening.species.empty() || !opening.angularMomentum.x.empty()
+		     || !opening.profiles.empty() || !opening.bandProfiles.empty() )
+		{
+			if ( restartFrom.empty() )
+				throw std::invalid_argument(
+					"a session opens at given inputs (RunOptions::opening) only from a restart file "
+					"(RunOptions::restartFrom): a cold content-driven first solve is a transport code's "
+					"continuation from the configuration's tables (meq.manta's continue_to())" );
+			std::string refusal;
+			meq::SessionInput const taken = bandContent( opening, refusal );
+			if ( !refusal.empty() )
+				throw std::invalid_argument( "the opening inputs: " + refusal );
+			for ( auto const &entry : taken.bandProfiles )
+				if ( taken.profiles.count( entry.first ) != 0 || bandProfiles.count( entry.first ) != 0 )
+					throw std::invalid_argument( "the slot \"" + entry.first + "\" is given both as a table "
+					                             "and as a band table: give one" );
+			for ( auto const &entry : taken.profiles )
+			{
+				bandsInForce.erase( entry.first );
+				profiles[ entry.first ] = entry.second;
+			}
+			for ( auto const &entry : taken.bandProfiles )
+			{
+				profiles.erase( entry.first );
+				bandsInForce[ entry.first ] = entry.second;
+			}
+			takeContents( taken );
+		}
+		bandTablesInto( *config, bandsInForce, profiles, bandSummary );
+		if ( !bandsInForce.empty() )
 			std::printf( "     band tables on psi_N in [ 0, 1 ], label to label: %s\n", bandSummary.c_str() );
 
 		// THE INPUTS' FINGERPRINT, for the .nc and for a restart to compare.
@@ -3686,7 +4826,8 @@ int meq::Run::Impl::configure()
 				? std::filesystem::path( argument ).parent_path()
 				: std::filesystem::path( baseDirectory );
 			inputDocumentText = documentFingerprintText( document, base );
-			inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing );
+			inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing, contentsInForce,
+			                                angularMomentumInForce );
 		}
 
 		// THE FORMATS BESIDE THE .nc: the file's keys or the command line's,
@@ -3796,6 +4937,26 @@ int meq::Run::Impl::configure()
 			}
 		}
 
+		// THE LABEL TERMS OF A BOX'S ADAPTIVE LOOP UNDER A DEVICE ARE THE CUT
+		// RULE'S (ADAPTIVE-SESSION-PLAN.md AS-5): L1 and L2 are read on the
+		// cut elements' rules, on the device for an mhd box. A source with no
+		// device form runs there only with CutRule = false, where no element
+		// is certified cut and both terms would be zero without a word, so
+		// the loop would refine as if the labels carried no error.
+		if ( namedDevice && config->getAdaptivity().enabled && config->getSource().supportIsBox()
+		     && config->getSource().type != meq::SourceType::MHD )
+		{
+			std::fprintf( stderr,
+				"MEQ: [adaptivity] beside a box is not run under --device for this\n"
+				"     source: its label terms (L1, the label jump indicator, and L2,\n"
+				"     eta_1 on the cut elements) are read on the exact cut rule,\n"
+				"     which this source has no device form for\n"
+				"     (meq::makePlasmaSourceView()), and with CutRule = false they\n"
+				"     would be zero. Run the adaptive loop on the host, or with an\n"
+				"     mhd source (ADAPTIVE-SESSION-PLAN.md AS-5).\n" );
+			return ConfigurationError;
+		}
+
 		// EVERY ANISOTROPY IS REFUSED UNDER A DEVICE (DEVICE-PLAN.md section
 		// 10, M-470): its flux mass is a host coefficient or a flux law whose
 		// residual and gradient run in MFEM's host element loop. Refused here,
@@ -3834,17 +4995,6 @@ int meq::Run::Impl::configure()
 				"     device. Run it on the host, or remove the key.\n" );
 			return ConfigurationError;
 		}
-		// --vtk on the command line, which [output] VTK's refusal cannot see.
-		if ( wantVtk && config->getSource().anisotropy.given )
-		{
-			std::fprintf( stderr,
-				"MEQ: --vtk draws B as a relabelling of the solved flux q, and\n"
-				"     under [source.anisotropy] q is ( 1 - Delta )/R grad psi;\n"
-				"     not built beside an anisotropy. The .nc's B divides\n"
-				"     1 - Delta out.\n" );
-			return ConfigurationError;
-		}
-
 		// A tau THAT FOLLOWS THE REACTION is state dependent, which puts the
 		// face constraint on MFEM's live non-linear slot. Its residual and
 		// gradient take upstream's device seam where the device integrand
@@ -4017,6 +5167,22 @@ int meq::Run::Impl::configure()
 		 * fitted to the field are checked on the answer, where the report
 		 * reads the largest |Delta| on them.
 		 */
+		if ( config->getSource().anisotropy.isClosure() && !anisotropy )
+		{
+			// Its bracket is the source's (meq::makeNormalisedSource()).
+			meq::SourceConfig const &posed = config->getSource();
+			meq::AnisotropyConfig const &closure = posed.anisotropy;
+			std::shared_ptr<meq::ClosureTable const> const pressure
+				= meq::loadClosureTable( posed, closure.pressureFile, "PressureFile", argument );
+			anisotropy = std::make_unique<meq::TabulatedFieldAnisotropy const>( pressure, closure.fraction );
+			if ( !closure.parallelPressureFile.empty() )
+				closureParallel = meq::loadClosureTable( posed, closure.parallelPressureFile, "ParallelPressureFile", argument );
+			std::vector<meq::SpeciesParameters> const &named = posed.getRotating().species;
+			std::printf( "MEQ: [source.anisotropy] a closure for %g of the %s, on abs( z ) up to %g: Delta reads the "
+			             "solve's B, the bracket in the gauge that pins the %s\n", closure.fraction,
+			             named[ closure.species ].name.c_str(), pressure->axialEdge(),
+			             named[ closure.pinnedSpecies ].name.c_str() );
+		}
 		if ( config->getSource().anisotropy.given && !anisotropy )
 		{
 			meq::AnisotropyConfig const &posed = config->getSource().anisotropy;
@@ -4043,12 +5209,13 @@ int meq::Run::Impl::configure()
 					+ ", and the box ends at |z| = AxialEdge = " + std::to_string( edge ) + ": Delta is "
 					"mu0 sum_s ( p_par - p_perp )/B^2, zero where there is no plasma. Tabulate h( z ) "
 					"inside the box; it is zero outside its first and last knot" );
-			anisotropy = std::make_unique<meq::SeparableAnisotropy const>( posed.amplitude,
+			auto prescribed = std::make_unique<meq::SeparableAnisotropy const>( posed.amplitude,
 				std::move( flux ), std::move( axial ) );
 			std::printf( "MEQ: [source.anisotropy] Delta( Psi, z ) = %.6g f( Psi ) h( z ), f on Psi in "
 			             "( %g, %g ) and h on z in ( %g, %g ), zero outside\n", posed.amplitude,
-			             anisotropy->psiSupport().first, anisotropy->psiSupport().second,
-			             anisotropy->zSupport().first, anisotropy->zSupport().second );
+			             prescribed->psiSupport().first, prescribed->psiSupport().second,
+			             prescribed->zSupport().first, prescribed->zSupport().second );
+			anisotropy = std::move( prescribed );
 		}
 
 		buildSources();
@@ -4531,9 +5698,22 @@ double meq::Run::Impl::followingTheta() const
 	if ( discretisation.tauFollowsReaction > 0.0 )
 		return discretisation.tauFollowsReaction;
 	meq::SourceConfig const &source = config->getSource();
-	if ( discretisation.tauGiven || deviceGiven || source.type == meq::SourceType::Soloviev )
+	if ( discretisation.tauGiven || deviceGiven || heldInForce || source.type == meq::SourceType::Soloviev )
+		return 0.0;
+	// A FIXED TAU BESIDE THE CUT RULE AND THE X-POINT BORDER: the following
+	// tau's face term reads each element by its own level set, and the cut
+	// rule reads the X-point's patch by its dividing line, which that term
+	// does not (GradShafranovSolver::setTauFollowsReaction() refuses the
+	// pair). Config refuses the key there.
+	if ( discretisation.cutRule && config->getBoundary().xpoint.given )
 		return 0.0;
 	return meq::DiscretisationConfig::defaultTauFollowsReaction;
+}
+
+namespace
+{
+	meq::Run::InverseBandResult readInverseBand( meq::StoredEquilibrium const &file,
+	                                             meq::MirrorDecisions &decisions );
 }
 
 int meq::Run::Impl::setUp()
@@ -4603,67 +5783,15 @@ int meq::Run::Impl::setUp()
 	/// The guess actually handed to the next solver, on ITS space.
 	/// setInitialGuess() borrows, so this has to outlive the solve.
 
-	/// THE STATE THE SUPPORT LOOP CARRIES BETWEEN ITS SWEEPS, and out here for
-	/// `carried`'s reason: setInitialGuess() BORROWS, so a guess declared inside
-	/// the loop would leave the solver holding a dangling pointer the moment the
-	/// loop returned. Nothing dereferences it afterwards today, which is exactly
-	/// how this tree's SubMesh parent and MixedSystemForm alias defects stayed latent
-	/// for months.
-
-	/// The support's outer loop -- [solver] PlasmaSupportSweeps -- and what it
-	/// did on the LAST cycle. Out here because the summary that reports them is
-	/// outside the adaptive loop that runs them.
-	///
-	/// GATED ON A NORMALISATION, which Config has already refused a file for
-	/// wanting without one; the guard is here so that the loop below reads its
-	/// own precondition rather than relying on a check in another file.
-	///
-	/// AND NEVER ABOVE ZERO UNDER A MIRROR'S BOX, which Config refuses: the
-	/// loop's settled test is the fill's component repeating, and the box has
-	/// no component -- it would read settled at its second sweep whatever the
-	/// labels did.
-	supportSweeps =
-		normalised ? config->getSolver().plasmaSupportSweeps : 0;
-
-	/// The basin-finding pre-stage -- [solver] PicardSweeps -- and the state it
-	/// reached. Outer-scoped for setInitialGuess()'s sake: it BORROWS, so the
-	/// guess has to outlive the solve that reads it, which is sweepState's
-	/// reason above.
-	picardSweeps =
-		normalised ? config->getSolver().picardSweeps : 0;
-
-	/// AND THE SOLVER WHOSE SPACE `picardState` LIVES ON, kept alive beside it.
-	/// mfem::GridFunction's copy constructor takes the FiniteElementSpace by
-	/// POINTER, so a state copied out of a solver that then goes out of scope
-	/// is a dangling space -- which surfaces as
-	/// "Verification failed: GetLastOperation() == Mesh::REFINE" from inside
-	/// MFEM, naming neither the state nor the solver. Assignment is Vector
-	/// assignment and keeps this space, which is why one home serves every
-	/// sweep: they all share the mesh and the degree.
-
-	sweepsRun = 0;
-	supportSettled = false;
 	// The longest crawl among the solves that produced the answer -- the
 	// first attempt's, or the retry's once it starts -- for the report and
 	// the .nc. GradShafranovSolver::longestCrawl() says why it is reported.
 	answerCrawl = 0;
 	answerLinearTail = meq::LinearTail{};
+	branchSteps = 0;
+	continuation.clear();
+	startedWarm = false;
 
-	/*
-	 * THE EDGE THE FIRST ATTEMPT STARTED FROM, so the retry can start there too.
-	 *
-	 * The support loop freezes the source's plasma edge at every sweep and
-	 * leaves the last freeze in force -- deliberately, see the note at the end
-	 * of that loop. A sweep that FAILED leaves its freeze in force as well, and
-	 * the source is shared by every solver this driver builds, so the retry
-	 * rung inherited whatever edge the failed attempt had reached: identically
-	 * configured, it closed one machine or not depending on how the attempt
-	 * before it had failed. MEASUREMENTS.md M-247. A second attempt is only a
-	 * second attempt if it starts where the first did.
-	 */
-	firstFreezeTaken = false;
-	firstFreezeAxis = 0.0;
-	firstFreezeBoundary = 0.0;
 
 	adapt = config->getAdaptivity();
 	// MaxIterations counts SOLVES, not refinements: a run with MaxIterations = 1
@@ -4674,6 +5802,7 @@ int meq::Run::Impl::setUp()
 	try
 	{
 		background = buildMesh( config->getMesh() );
+		openingMeshDigest.clear();
 
 		/*
 		 * A COIL OUTSIDE THE MESH CONTRIBUTES EXACTLY NOTHING, SILENTLY.
@@ -4845,6 +5974,9 @@ int meq::Run::Impl::setUp()
 					// point; see the marking in buildSubdomain().
 					domain = std::make_unique<meq::AdaptiveDomain>( background, levelSet.value,
 					                                                1, true );
+					Digest opening;
+					opening.add( meq::meshText( background ) );
+					openingMeshDigest = opening.hex();
 				}
 				catch ( std::exception const &error )
 				{
@@ -4870,6 +6002,33 @@ int meq::Run::Impl::setUp()
 
 		if ( !curved )
 			solveMesh = &background;
+
+		// A closure's tables have a corner at z = 0, and a mesh made elsewhere
+		// need not have faces there: [mesh.generate]'s is checked as the file is
+		// read.
+		if ( config->getSource().anisotropy.isClosure() )
+		{
+			int straddling = 0;
+			for ( int e = 0; e < solveMesh->GetNE(); ++e )
+			{
+				mfem::Array<int> vertices;
+				solveMesh->GetElementVertices( e, vertices );
+				double low = std::numeric_limits<double>::infinity(), high = -low, inner = low;
+				for ( int v : vertices )
+				{
+					double const *const at = solveMesh->GetVertex( v );
+					inner = std::min( inner, static_cast<double>( at[ 0 ] ) );
+					low = std::min( low, static_cast<double>( at[ 1 ] ) );
+					high = std::max( high, static_cast<double>( at[ 1 ] ) );
+				}
+				double const small = 1.0e-9*( high - low );
+				straddling += low < -small && high > small && inner < config->getBoundary().limiter.radius ? 1 : 0;
+			}
+			if ( straddling > 0 )
+				std::printf( "MEQ: warning: %d elements inside the outer label's radius lie across z = 0, where\n"
+				             "     [source.anisotropy]'s closure has a corner: the order is lost there. Give a mesh\n"
+				             "     with faces on z = 0, as [mesh.generate] Symmetric = true makes.\n", straddling );
+		}
 
 		// The guess objects are built once. The RAMP is a coefficient and so is
 		// valid on every mesh; the GRID FUNCTION is not, and is applied on the
@@ -5060,6 +6219,64 @@ int meq::Run::Impl::setUp()
 					std::printf( "MEQ: warm start from %s: %s on its own %d elements\n",
 					             config->getInitialGuess().file.c_str(),
 					             stored.content().c_str(), guessMesh->GetNE() );
+
+					/*
+					 * A RESTART RESUMES ON THE ADAPTED MESH
+					 * (ADAPTIVE-SESSION-PLAN.md section 2.4, the user's
+					 * decision): a file from the curved adaptive path carries
+					 * the background its mesh was cut from, refined, and this
+					 * run's domain is rebuilt from it, so the first cycle
+					 * solves on the file's mesh and the restart below takes
+					 * the whole iterate -- with no Newton step at the file's
+					 * inputs. Only where the file's background refines this
+					 * run's own opening one, which its digest says; any other
+					 * file is a guess interpolated onto this run's opening
+					 * mesh. The configuration's background stays
+					 * the opening mesh an adapt starts from (openingDomain()).
+					 */
+					bool resumed = false;
+					if ( domain && stored.hasBackground() )
+					{
+						if ( stored.openingMeshDigest() == openingMeshDigest )
+						{
+							resumed = true;
+							std::istringstream backgroundStream( stored.backgroundMeshText() );
+							mfem::Mesh const refined( backgroundStream, 1, 0, false );
+							domain = std::make_unique<meq::AdaptiveDomain>( refined, levelSet.value,
+							                                                1, true );
+							std::printf( "     the domain is cut from its refined background, "
+							             "%d elements, as the file's was\n",
+							             domain->numComputational() );
+						}
+						else
+							std::printf( "     its background refines another opening mesh than "
+							             "this run's [mesh], so the guess is interpolated onto "
+							             "this run's\n" );
+					}
+
+					// A RE-SOLVE (RunOptions::restartFrom) IS EXACT OR REFUSED:
+					// under [adaptivity] that is the resumption above, and any
+					// other file would be interpolated onto the opening mesh and
+					// adapted again, not resolved on the mesh its state was
+					// solved on.
+					// AND IT SOLVES ONCE, ON THAT MESH, as a session's resolve
+					// does (section 2.1: a resolve never remeshes): the loop
+					// does not go on from the file's mesh, which would make
+					// a re-solve of unchanged tables a refinement and not
+					// the answer. A run given the file in its own
+					// [initialguess] is a run, and its loop goes on to its
+					// target. adapt() refines, from the opening mesh.
+					if ( !restartFrom.empty() && resumed )
+						remesh = false;
+					if ( !restartFrom.empty() && adapt.enabled && !resumed )
+						throw std::runtime_error(
+							"a re-solve of a configuration with [adaptivity] is refused:\n"
+							"     " + config->getInitialGuess().file + "\n"
+							"     carries no refined background of this run's [mesh] to\n"
+							"     resume on (only the curved adaptive path writes one), so its\n"
+							"     mesh would be rebuilt and adapted again and the restart would\n"
+							"     not be exact. Solve it once, or take [adaptivity] out and\n"
+							"     name the mesh it reached." );
 					if ( !conductorField && !stored.holdsTotal() )
 						std::printf(
 							"MEQ: WARNING: that file holds a REMAINDER, psi - psi_c, and\n"
@@ -5273,9 +6490,8 @@ int meq::Run::Impl::setUp()
 	 * read a point. False where the point is not in the mesh.
 	 *
 	 * ONE IMPLEMENTATION for every place the driver reads a label off a state
-	 * before the solver has one of its own: the support loop's and the Picard
-	 * pre-stage's edge estimate, and the starting psi_bnd a mirror's solver is
-	 * seeded with. A copy per caller is how two of them come to disagree about
+	 * before the solver has one of its own: the starting psi_bnd a mirror's
+	 * solver is seeded with. A copy per caller is how two of them come to disagree about
 	 * whether psi_c is in the number. Mesh::FindPoints is
 	 * O( elements ) per point and not reentrant, which is fine for the single
 	 * points it is asked here, outside any parallel region.
@@ -5337,7 +6553,10 @@ int meq::Run::Impl::setUp()
 		 */
 		// A reused solver keeps its rules, so a resolve whose source moves
 		// where the extension acts (and with it the rule) takes a fresh one.
+		// Nor does a held plasma's take a scalar source's, nor give its own:
+		// their forms differ.
 		if ( reusable && firstCycle && bordered && sessionWarm
+		     && ( reusable->pressureSource() != nullptr ) == ( heldInForce != nullptr )
 		     && reusable->cutPlasmaEdge().enabled == cutRuleInForce()
 		     && reusable->sourceQuadratureOrder()
 		        == sourceOrderInForce().value_or( meq::GradShafranovSolver::defaultSourceQuadratureExtraOrder ) )
@@ -5353,13 +6572,16 @@ int meq::Run::Impl::setUp()
 			// The new source's support, which a resolve may move past the
 			// labels, under the gauge.
 			layMidplaneGauge( *reused );
-			reused->setPlasmaSupportFrozen( false );
 			reused->setStallLimit( config->getSource().supportIsBox() ? sessionStallLimit : crawlWarning );
 			if ( traceSolver == TS::Pardiso )
 				reused->setTraceAnalysisRetained( true );
 			if ( normalised && config->getSource().plasmaCurrent() != 0.0 && profileScaleSeed )
 				reused->setPlasmaCurrentScaleInitial( *profileScaleSeed );
 			seedFromSession( *reused );
+			// The moment points the last solver laid last (makeSolverBody()'s
+			// fresh solver takes them too).
+			if ( cacheDonor )
+				reused->adoptMomentPoints( *cacheDonor );
 			return reused;
 		}
 
@@ -5391,9 +6613,9 @@ int meq::Run::Impl::setUp()
 			fresh->setTauFollowsReaction( followingTheta() );
 		// [discretisation] CutRule and [discretisation.cut]: the exact cut
 		// rule at the plasma edge, true by default beside a box support
-		// (EDGE-NEWTON-PLAN.md CE-8) and refused elsewhere until CE-5, and
-		// its parameters, so a value the rule cannot build is refused here,
-		// by the solver.
+		// (EDGE-NEWTON-PLAN.md CE-8) and a normalised source confined to the
+		// plasma (CE-5), and its parameters, so a value the rule cannot build
+		// is refused here, by the solver.
 		{
 			meq::DiscretisationConfig const &discretisation = config->getDiscretisation();
 			meq::CutPlasmaEdge cut = fresh->cutPlasmaEdge();
@@ -5406,6 +6628,24 @@ int meq::Run::Impl::setUp()
 			// The orders and R5's tolerance follow [accuracy] Target where
 			// [discretisation.cut] does not give them (CutRule.hpp).
 			cut.accuracyTarget = config->getAccuracy().target;
+			/*
+			 * THE X-POINT'S PATCH AS THE DISCRETISATION CAN HOLD IT
+			 * (EDGE-NEWTON-PLAN.md section 1.6). Its cut from the located
+			 * X-point needs k >= 2, and its quadratic part from the located
+			 * Hessian needs q_h's second derivative at x_X in closed form, which
+			 * the conductor split's q_c does not have: at k = 1 each element of
+			 * the patch is cut on its own psi_h, and beside the split on its own
+			 * Hessian. Under a Device the located Hessian is refused by name
+			 * (CE-6), never switched off, so a device run solves the host's
+			 * discretisation or none.
+			 */
+			if ( config->getDiscretisation().polynomialDegree < 2 )
+			{
+				cut.xPointAnchor = false;
+				cut.xPointLocatedHessian = false;
+			}
+			if ( conductorField )
+				cut.xPointLocatedHessian = false;
 			// PROBE: MEQ_PROBE_DOUBLY_CUT_DAMPS, the diagnostic that rejects a
 			// trial meeting a doubly cut element rather than stopping.
 			if ( std::getenv( "MEQ_PROBE_DOUBLY_CUT_DAMPS" ) )
@@ -5498,9 +6738,8 @@ int meq::Run::Impl::setUp()
 		 * `[discretisation] LabelReading = "post-processed"`: EVERY LABEL AT A
 		 * POINT READ FROM psi*, by the solver's defect-correction passes --
 		 * the located axis, and the prescribed points above. Only on the
-		 * bordered solver: the Picard pre-stage's has no label, the
-		 * normalisation being frozen there, and the solver refuses the passes
-		 * without one. Config refuses the key without Normalised = true, and
+		 * bordered solver, since the solver refuses the passes without a
+		 * label. Config refuses the key without Normalised = true, and
 		 * configure() under a Device, so on this solver a label exists.
 		 */
 		if ( normalised && bordered
@@ -5763,6 +7002,10 @@ int meq::Run::Impl::setUp()
 		if ( std::optional<int> const order = sourceOrderInForce() )
 			fresh->setSourceQuadratureOrder( *order );
 
+		// Whether the exact restart below started a box's labels at the
+		// file's, so the rule that reads them off the starting state does not.
+		bool labelsFromFile = false;
+		bool boundaryFromFile = false;
 		if ( sessionWarm && firstCycle )
 		{
 			seedFromSession( *fresh );
@@ -5775,6 +7018,10 @@ int meq::Run::Impl::setUp()
 				std::string reason;
 				fresh->adoptConductorCache( cacheDonor->conductorCacheSnapshot(), reason );
 			}
+			// The moment points the last solver laid last, at the state this
+			// one starts from where it is warm from that solver's answer.
+			if ( cacheDonor )
+				fresh->adoptMomentPoints( *cacheDonor );
 		}
 		else if ( !firstCycle && previousPotential )
 		{
@@ -5902,15 +7149,57 @@ int meq::Run::Impl::setUp()
 							             unchanged ? "are" : "are not" );
 
 							// AND psi_bnd AT THE FILE'S, ON THIS ROUTE ONLY. A
-							// fresh solver starts it at zero on purpose: a start
-							// NEAR the answer drifts or changes branch
-							// (CLAUDE_FB.md, *The diverted machine's support*).
+							// fresh solver starts it at zero, or beside the
+							// X-point at the starting state's flux at the seed
+							// (makeSolverBody(), below).
 							// This is a start AT it, the whole iterate with it,
 							// so the border row is satisfied rather than seeded
 							// nearby, and the branch is the file's own. M-298
 							// measures that it lands there.
 							if ( storedGuess->hasPsiBoundary() )
+							{
 								fresh->setBoundaryFluxInitial( storedGuess->psiBoundary() );
+								boundaryFromFile = true;
+							}
+							// AND ITS BRANCH: no branch stage (solveChoosingBranch()).
+							startedWarm = true;
+
+							// AND A BOX'S LABELS AND THE MIDPLANE GAUGE'S KNOTS AT
+							// THE FILE'S, EXACTLY, as a session's resolve takes
+							// them from its snapshot (seedFromSession()): border
+							// unknowns of the same Newton, and re-read off the
+							// state at their points they are the file's only to
+							// round-off. psi_inner is the file's psi_axis.
+							if ( normalised && config->getSource().supportIsBox()
+							     && storedGuess->hasPsiAxis() && storedGuess->hasPsiBoundary() )
+							{
+								fresh->setAxisFluxInitial( storedGuess->psiAxis() );
+								labelsFromFile = true;
+							}
+							fresh->setMidplaneGaugeCrossingsInitial(
+								storedGuess->midplaneGaugeCrossings() );
+							if ( contentSystem
+							     && storedGuess->contentUnknowns().size() == contentSystem->size() )
+								fresh->setContentUnknowns( storedGuess->contentUnknowns() );
+
+							// AND THE BAND THE FILE'S STATE SERVED, with the
+							// decisions it was solved at where this run has
+							// none of its own: served again while the state is
+							// the file's (fileBand), so the lines are the
+							// file's to the bit.
+							fileBand.reset();
+							if ( unchanged && config->getSource().supportIsBox()
+							     && storedGuess->hasInverseBand() )
+							{
+								meq::MirrorDecisions decided;
+								fileBand = std::make_shared<meq::Run::InverseBandResult const>(
+									readInverseBand( *storedGuess, decided ) );
+								if ( !mirrorDecisions.complete() && decided.complete() )
+								{
+									decided.outputLines = std::move( mirrorDecisions.outputLines );
+									mirrorDecisions = std::move( decided );
+								}
+							}
 
 							// THE PROFILE SCALE IS THE FILE'S TOO, through
 							// profileScaleSeed, set where the file was read. The
@@ -5996,11 +7285,9 @@ int meq::Run::Impl::setUp()
 		/*
 		 * A MIRROR'S STARTING LABELS ARE READ OFF THE STATE IT STARTS FROM.
 		 *
-		 * psi_bnd starts every bordered solve at zero on a fresh solver. On a
-		 * tokamak that is the right place: a limited machine started NEAR its
-		 * answer drifts to the iteration cap, and a diverted one reaches a
-		 * different equilibrium -- which is why setBoundaryFluxInitial() is not
-		 * a key. On a mirror zero is the wrong side: the first span is then
+		 * psi_bnd starts a fresh solver at zero. Beside the X-point it starts
+		 * at the starting state's flux at the seed (below), and a limited
+		 * tokamak keeps zero. On a mirror zero is the wrong side: the first span is then
 		 * psi_ax - 0 > 0 where the answer's is negative, and the box sits
 		 * around the axis instead of between the labels. MR-4b measured that as
 		 * five Newton steps instead of three to the same answer -- a cost, but
@@ -6011,8 +7298,7 @@ int meq::Run::Impl::setUp()
 		 * starting state's total flux at its own point, on the box path only.
 		 * prepare() is what puts the guess -- whichever route supplied it, the
 		 * previous adaptive cycle's included -- into potential(); it costs one
-		 * assembly, and solve() repeats it. The Picard pre-stage, which sets
-		 * its guess after this lambda returns, is refused beside the box.
+		 * assembly, and solve() repeats it.
 		 *
 		 * AND THE INNER LABEL, psi_inner, BY THE SAME RULE AT THE ELECTRODE.
 		 * It is not a choice either: the electrode's position sets it, and it
@@ -6027,7 +7313,7 @@ int meq::Run::Impl::setUp()
 		// A SESSION'S RESOLVE STARTS BOTH LABELS AT ITS WARM SNAPSHOT'S,
 		// seedFromSession() above, and not at the state's flux re-read here.
 		if ( bordered && normalised && config->getSource().supportIsBox()
-		     && !( sessionWarm && firstCycle ) )
+		     && !( sessionWarm && firstCycle ) && !labelsFromFile )
 		{
 			fresh->prepare();
 			meq::LimiterConfig const &outer = config->getBoundary().limiter;
@@ -6087,6 +7373,33 @@ int meq::Run::Impl::setUp()
 			}
 		}
 
+		/*
+		 * A DIVERTED MACHINE'S psi_bnd STARTS AT THE STARTING STATE'S FLUX AT
+		 * THE X-POINT SEED, by the mirror's rule above and for its reason: the
+		 * row XP-3 closes is psi_bnd - psi_h( x_X ) = 0, and this is the start
+		 * that meets it. From zero the first step carries psi_bnd across the
+		 * whole plasma's flux, the support with it, and the X-point unknown
+		 * walks off a seed the answer's null is within a millimetre of: TCV
+		 * shaped stalls on about half of nearby meshes, and on CE-5's live
+		 * support the relocation cap stops five machines (MEASUREMENTS.md
+		 * M-703, M-808). A FIXED RULE AND NOT A KEY. The start selects nothing
+		 * the run promises: a cold diverted solve reports an equilibrium it
+		 * reaches, not a named one of several (EDGE-NEWTON-PLAN.md section 9).
+		 * Not under a session's warm resolve, nor where a restart read the
+		 * file's own psi_bnd back, which start where they were.
+		 */
+		if ( bordered && normalised && !config->getSource().supportIsBox() && fresh->xPointIsAnUnknown()
+		     && !( sessionWarm && firstCycle ) && !boundaryFromFile )
+		{
+			fresh->prepare();
+			double seed = 0.0;
+			if ( !totalFluxAt( fresh->potential(), xPointSeedR, xPointSeedZ, seed ) )
+				throw std::runtime_error( "[boundary.xpoint] R, Z -- the X-point's seed -- is not inside the mesh" );
+			fresh->setBoundaryFluxInitial( seed );
+			std::printf( "MEQ: psi_bnd starts at %.6e, the starting state's flux at the X-point seed ( %g, %g )\n",
+			             seed, xPointSeedR, xPointSeedZ );
+			std::fflush( stdout );
+		}
 		return fresh;
 	};
 
@@ -6110,6 +7423,206 @@ int meq::Run::Impl::setUp()
 	return nextPhase;
 }
 
+
+/*
+ * ETA ON A SOLVED STATE, AS A CYCLE OF THE ADAPTIVE LOOP READS IT, and as an
+ * adapt reads the state a session holds before deciding whether to move the
+ * mesh (Run::adapt()): one function, so the two cannot read different
+ * estimates of one state.
+ */
+meq::Run::Impl::StateEstimate meq::Run::Impl::estimateState( meq::GradShafranovSolver &solved )
+{
+	solved.postProcess();
+	double const estimateStart = elapsedSince( started );
+	double const estimateStartCpu = cpuNow();
+	meq::ResidualEstimator estimator( solved, *source );
+
+	/*
+	 * ON THE EXTENSION PATH eta_5 HAS TO LEAVE Gamma_h OUT, AND THE DRIVER
+	 * SAYS SO RATHER THAN LEAVING THE USER TO FIND OUT.
+	 *
+	 * On such a face psihat_h is not the condition that was imposed: phi_h
+	 * is, and the trace dofs there are pinned to zero because nothing
+	 * references them. So eta_5 compares the potential against zero and the
+	 * difference is O( dist( Gamma_h, Gamma ) ) = O( h ), not O( h^(k+2) ).
+	 * Unmitigated that gives eta = 4.09e-1 where eta_1 = 2.12e-3, converging at
+	 * about 0.5 -- the loop would run, produce plausible pictures and refine
+	 * the WRONG ELEMENTS, which is the quietest possible way for this to fail.
+	 *
+	 * THAT WAS AN OMISSION AND IT IS NOW A REPAIR, so the paragraph above is
+	 * history rather than current behaviour. eta_5 is rebuilt on the datum
+	 * actually imposed -- GradShafranovSolver::transferredDatum(), which is
+	 * mfem::TransferredDatumCoefficient -- so those faces are IN, compared
+	 * against phi_h instead of against a zero standing in for it. Measured on
+	 * the extension benchmark at k = 2, eta_5 drops from 4.07e-1 to 9.6e-5 on
+	 * the coarsest mesh and converges at 2.78 rather than 0.40, and eta keeps
+	 * its rate. theTransferredDatumRestoresEtaFive has the table.
+	 *
+	 * IT IS REBUILT EVERY CYCLE ON PURPOSE. The datum is a lifting of the
+	 * SOLVED FLUX along the transfer paths, so it goes stale the moment the
+	 * solver is solved again -- and in this loop it is, on a new mesh with a
+	 * new path family. Hoisting it out of the loop would compare psi* against
+	 * the previous cycle's boundary condition, which is exactly the class of
+	 * quiet error this whole block is about.
+	 */
+	std::unique_ptr<mfem::Coefficient> datum;
+	if ( gammaHMarker )
+	{
+		/*
+		 * THE DATUM ON THE TRUE GAMMA, AND ON THE COUPLED PATH IT IS NOT
+		 * ZERO. transferredDatum()'s default `g` is the zero function, which
+		 * is right for every fixed-boundary case in this tree -- Gamma
+		 * carries psi = 0 there -- and WRONG the moment [boundary.exterior]
+		 * is present, where Gamma carries the Gegenbauer trace
+		 * `sum a_n C_n` that setExteriorDatum() deposits as a load.
+		 *
+		 * LEFT AT ZERO, eta_5 COMPARES psi* AGAINST A CONDITION NOBODY
+		 * IMPOSED, and the term does not merely become inaccurate -- it
+		 * DIVERGES. eta_5^2 carries an h_e^-1 weight, so an O(1) per-face
+		 * mismatch contributes one copy of its square per face and eta_5
+		 * grows as sqrt( faces ): measured under near-uniform refinement,
+		 * 2.864e-01, 4.262e-01, 6.151e-01, 8.787e-01 over 71, 142, 282, 570
+		 * faces, a ratio settling on 1.429 against sqrt( 2 ) = 1.414. Passing
+		 * the datum takes eta_5 from 2.864e-01 to 1.554e-04 -- a factor of
+		 * 1844 -- and eta from RISING ( 3.100e-01 -> 5.519e-01 ) to falling
+		 * ( 1.186e-01 -> 7.530e-02 ) over the same three cycles.
+		 *
+		 * AND IT WAS CORRUPTING THE MARKING, NOT ONLY THE NUMBER. The loop
+		 * spent its budget crowding Gamma_h against an indicator measuring
+		 * nothing: 33 and 68 elements marked against 13 and 29 once repaired.
+		 * That is the "refines the wrong elements" failure Estimator.hpp
+		 * warns about, in production.
+		 *
+		 * Rebuilt every cycle for the reason above: `a` moves with the
+		 * Newton, so a hoisted lambda would carry the previous cycle's trace.
+		 *
+		 * AND UNDER [conductors] THE DATUM IS THE REMAINDER'S, `sum a_n C_n
+		 * - psi_c`, BECAUSE THAT IS WHAT THE LOAD CARRIES. The modal sum is
+		 * the PHYSICAL flux on Gamma, and prepare() transfers it less psi_c
+		 * since the solved field is psi_p (CS-3's Dirichlet half). Left
+		 * physical, eta_5 compares psi*_p against a trace the solve never
+		 * imposed, off by psi_c on Gamma, and it is the divergence above
+		 * again: on examples/mirror-rotating.toml with three adaptive
+		 * cycles, eta_5 read 2.68, 3.58, 4.49 against eta_1's 1.48e-02, so
+		 * eta ROSE, the marking chased eta_5's faces, and eta_1 to eta_4
+		 * did not move in the fifth digit. Shifted, eta_5 is 2.0e-05.
+		 * RotatingMirrorAdaptive is the regression, MEASUREMENTS.md
+		 * M-279. conductorPsi() is EXACTLY ZERO without a split, so every
+		 * other run builds the datum it always built.
+		 */
+		if ( exterior )
+		{
+			meq::ExteriorDtN const *dtn = exterior.get();
+			std::vector<double> const *a = &solved.exteriorCoefficients();
+			meq::GradShafranovSolver const *state = &solved;
+			datum = solved.transferredDatum(
+				[ dtn, a, state ]( mfem::Vector const &x )
+			{
+				double total = 0.0;
+				for ( std::size_t m = 0; m < a->size(); ++m )
+					total += ( *a )[ m ]*dtn->basis(
+						meq::ExteriorDtN::firstMode() + static_cast<int>( m ),
+						x( 0 ), x( 1 ) );
+				return total - state->conductorPsi( x( 0 ), x( 1 ) );
+			} );
+		}
+		else
+		{
+			datum = solved.transferredDatum();
+		}
+		estimator.setTransferredBoundary( *gammaHMarker, datum.get() );
+	}
+	if ( exterior )
+		estimator.setExteriorCoupling( exterior.get() );
+
+	StateEstimate out;
+	out.local = estimator.GetLocalErrors();
+	out.eta = estimator.GetTotalError();
+	out.label = estimator.labelIndicator();
+	out.labelEstimate = estimator.labelEstimate();
+	out.fieldNorm = estimator.fieldNorm();
+	labelDeviceCut += estimator.deviceCutElements();
+	labelHostCut += estimator.hostCutElements();
+	{
+		mfem::Vector const &field = estimator.localFieldSquares();
+		std::vector<double> const fraction =
+			solved.elementMaterials( meq::buildMaterialTable( config->getCoils() ) ).plasmaFraction;
+		// Each element's ratio on its own (threaded), then summed in element
+		// order, so the bits do not change with the thread count.
+		int const elements = out.local.Size();
+		std::vector<double> ratio( static_cast<std::size_t>( elements ), -1.0 );
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elements; ++e )
+			if ( fraction[ static_cast<std::size_t>( e ) ] >= 1.0 && out.label( e ) == 0.0 && field( e ) > 0.0 )
+				ratio[ static_cast<std::size_t>( e ) ] = out.local( e )*out.local( e )/field( e );
+		double sum = 0.0;
+		long count = 0;
+		for ( double const r : ratio )
+			if ( r >= 0.0 )
+			{
+				sum += r;
+				++count;
+			}
+		out.interior = count > 0 ? std::sqrt( sum/static_cast<double>( count ) )
+		             : out.fieldNorm > 0.0 ? out.eta/out.fieldNorm : std::numeric_limits<double>::infinity();
+	}
+	if ( exterior )
+	{
+		out.boundary = estimator.localSquares( meq::ResidualEstimator::Term::Transmission );
+		for ( int e = 0; e < out.boundary.Size(); ++e )
+			out.boundary( e ) = std::sqrt( out.boundary( e ) );
+	}
+	estimateSeconds += elapsedSince( started ) - estimateStart;
+	estimateCpuSeconds += cpuNow() - estimateStartCpu;
+	estimateCalls += 1.0;
+	return out;
+}
+
+
+/*
+ * A SOLVED ANSWER COPIED OUT ONTO ITS OWN MESH, the warm start of the next
+ * solve on another mesh: the adaptive loop's next cycle, and an adapt's
+ * first cycle on the opening mesh (Run::adapt()). A deep copy, since the
+ * mesh it was solved on may be refined in place or released.
+ *
+ * Reset in dependency order. previousSpace holds raw pointers to the mesh
+ * and the collection, so replacing either first would leave it pointing at
+ * freed memory even though nothing reads it in between.
+ */
+void meq::Run::Impl::keepPreviousAnswer( meq::GradShafranovSolver const &solved, mfem::Mesh const &mesh,
+                                         bool withFlux, double searchLength, int gammaH )
+{
+	previousPath.reset();
+	previousFlux.reset();
+	previousFluxSpace.reset();
+	previousPotential.reset();
+	previousSpace.reset();
+	previousMesh.reset();
+	previousCollection.reset( mfem::FiniteElementCollection::New(
+		solved.potential().FESpace()->FEColl()->Name() ) );
+	previousMesh = std::make_unique<mfem::Mesh>( mesh );
+	previousSpace = std::make_unique<mfem::FiniteElementSpace>(
+		previousMesh.get(), previousCollection.get() );
+	previousPotential = std::make_unique<mfem::GridFunction>( previousSpace.get() );
+	*previousPotential = solved.potential();
+	// q_h too, on the curved path, where the refined mesh has nodes in the
+	// band this one leaves to Gamma: the warm start continues psi across
+	// it with the flux, as the extension carries the datum.
+	if ( withFlux )
+	{
+		mfem::GridFunction const &flux = solved.flux();
+		previousFluxCollection.reset( mfem::FiniteElementCollection::New(
+			flux.FESpace()->FEColl()->Name() ) );
+		previousFluxSpace = std::make_unique<mfem::FiniteElementSpace>(
+			previousMesh.get(), previousFluxCollection.get(), flux.FESpace()->GetVDim(),
+			flux.FESpace()->GetOrdering() );
+		previousFlux = std::make_unique<mfem::GridFunction>( previousFluxSpace.get() );
+		*previousFlux = flux;
+		previousSearchLength = searchLength;
+		previousGammaH = gammaH;
+	}
+}
+
 int meq::Run::Impl::solve()
 {
 	// ---- solve, and refine if that is what was asked for ----------------
@@ -6127,7 +7640,10 @@ int meq::Run::Impl::solve()
 	// estimator never saw. The field is the better one either way, and a series
 	// whose last frame disagreed with the answer for no stated reason would be
 	// a small trap of its own.
-	if ( adapt.enabled && wantVtk )
+	//
+	// THE RUN'S OWN LOOP'S, the first solve's: a resolve solves once and an
+	// adapt's cycles are a session's, whose frames the run does not keep.
+	if ( adapt.enabled && wantVtk && remesh && !adaptWarm )
 		series = std::make_unique<meq::VtuSeries>(
 			config->getOutput().directory + "/" + config->getOutput().prefix,
 			config->getDiscretisation().polynomialDegree + 1 );
@@ -6217,8 +7733,11 @@ int meq::Run::Impl::solve()
 	for ( int cycle = 0; cycle < maxCycles; ++cycle )
 	{
 		// The curved adaptive path rebuilds D_h's dependants every cycle. The
-		// other two set these once, in the setup block above.
-		if ( domain )
+		// other two set these once, in the setup block above. A RESOLVE KEEPS
+		// THE PATHS IT FOUND: its mesh is the one they were built on, and the
+		// held solver and the spare are built on them, so a rebuild would
+		// leave both pointing at freed paths.
+		if ( domain && ( remesh || !path ) )
 		{
 			solveMesh = &domain->computational();
 			// TWELVE times the LARGEST element, not the mesh parameter. On a
@@ -6268,7 +7787,7 @@ int meq::Run::Impl::solve()
 			// Built here rather than inside the retry so that a configuration
 			// which cannot produce a solver at all stays exit 1. That has nothing
 			// to do with whether Newton converges.
-			solver = makeSolver( *solveMesh, cycle == 0 );
+			solver = makeSolver( *solveMesh, cycle == 0 && !adaptWarm );
 		}
 		catch ( std::exception const &error )
 		{
@@ -6518,592 +8037,110 @@ int meq::Run::Impl::solve()
 			             : "PlasmaCurrent" );
 		};
 
-		/*
-		 * THE SUPPORT'S OWN OUTER LOOP, [solver] PlasmaSupportSweeps: the one
-		 * discrete state XP-3 leaves outside the Newton.
-		 *
-		 * WITH ConfineToPlasma THE SET OF ELEMENTS CARRYING F IS A FUNCTIONAL OF
-		 * THE ITERATE, and its derivative is a surface term on a moving edge that
-		 * the Jacobian does not carry. Measured, one key changed and nothing
-		 * else: the diverted machine's bootstrap stalls at the 200 cap with the
-		 * support moving and converges in 21 steps with the confinement off.
-		 * MEASUREMENTS.md M-82. So the support is FIXED within a solve and
-		 * RE-DECIDED between solves, which is what this loop is.
-		 *
-		 * BOTH HALVES OF THE FREEZE, because either alone leaves the support
-		 * moving. The THRESHOLD insidePlasma() tests against is the source's --
-		 * meq::NormalisedSource::freezePlasmaEdge -- and the connected COMPONENT
-		 * the fill reaches is the solver's. The mask is element granular, so
-		 * freezing it while the pointwise test drifts still moves the edge inside
-		 * every element the fill reached.
-		 *
-		 * AND IT IS A FIXED POINT RATHER THAN A CONVERGENT ITERATION, which is
-		 * why the loop stops on the support REPEATING rather than on a tolerance:
-		 * the element count is an integer and the honest test is that a sweep
-		 * changed nothing. Alternation between two supports is a real possibility
-		 * and the cap is what bounds it; a run that
-		 * reaches the cap says so rather than reporting the last sweep as an
-		 * answer.
-		 */
-
-		/*
-		 * psi_bnd OF THE ITERATE THE FIRST SWEEP WILL START FROM, which is the
-		 * one number the freeze needs and the one the solver cannot yet supply:
-		 * psiBoundary() is the CONVERGED value and there is no converged value
-		 * before the first solve.
-		 *
-		 * It is read at the bounding point of whichever border the file named --
-		 * the X-point seed, the limiter contact, or the maximum over the meshed
-		 * limiter surface, which is what setLimiterSurface() itself computes. A
-		 * file with no border at all has psi_bnd fixed at zero and this returns
-		 * it, which is correct rather than a fallback.
-		 *
-		 * **AND A BAD ESTIMATE COSTS SWEEPS RATHER THAN CORRECTNESS**, which is
-		 * what makes this an acceptable amount of arithmetic to do here. The
-		 * loop is a fixed-point iteration over the support: whatever it starts
-		 * from, every sweep after the first re-decides it at the answer just
-		 * reached, and the run reports whether it settled. So this only has to
-		 * be in the right neighbourhood.
-		 *
-		 * **AND THE BOUND ABOVE HOLDS ONLY FOR AN ESTIMATE OF psi_bnd, WHICH IS
-		 * THE ONE WAY OUT OF IT AND HAS BEEN TAKEN.** "A bad estimate costs
-		 * sweeps rather than correctness" is a property of the fixed point over
-		 * the SUPPORT: any starting psi_bnd in the neighbourhood is recovered by
-		 * the next sweep. An estimate of a DIFFERENT QUANTITY is not in that
-		 * neighbourhood, and the loop then converges rather than failing.
-		 *
-		 * **THE QUANTITY THAT IS EASIEST TO REACH BY MISTAKE IS THE LIMITER
-		 * REGION'S MAXIMUM.** "max psi over the meshed limiter surface"
-		 * describes the maximum over the region the attribute marks exactly as
-		 * well as it describes the maximum over the faces BOUNDING it, and only
-		 * the second is what setLimiterSurface() imposes. The region contains
-		 * the magnetic axis, so the first IS psi_ax: measured on
-		 * examples/limited-tokamak-filament-curve.toml, 7.545003e-02 against a
-		 * psiAxisGuess of 7.543374e-02, a span of -1.63e-05 where the true one
-		 * is +4.76e-02 -- NEGATIVE, so the support inverts and the run reaches a
-		 * wall-hugging annulus from two starting points a whole equilibrium
-		 * apart, in every printed digit. MEASUREMENTS.md M-165.
-		 *
-		 * So the branch below CALLS the constraint rather than restating it, and
-		 * meq::limiterPolygonMaximum() is the only implementation there is.
-		 */
-		/*
-		 * AND IT RETURNS THE TOTAL, WHICH UNDER [conductors] Model IS NOT WHAT
-		 * THE FIELD HOLDS.
-		 *
-		 * `field` is the solver's own potential, and with a subtracting
-		 * conductor model that is `psi_p`, the REMAINDER. Every consumer of
-		 * this function pairs the value with `psi_ax` -- `freezePlasmaEdge(
-		 * axis, boundary )` and `setNormalisation( axis, boundary )` -- and
-		 * `psi_ax` is a TOTAL, from `[source] PsiAxis` before the first solve
-		 * and from `psiAxis()` after it. Returning a remainder beside a total
-		 * makes the normalised flux a ratio of two different fields.
-		 *
-		 * MEASURED, ON machine-f-diiid UNDER Model = "filament": `psi_c` at the
-		 * X-point seed is -8.945e-02, so this returned 1.602e-01 where the
-		 * physical `psi_bnd` is 7.076e-02 -- a factor of 2.26, and a span
-		 * `psi_ax - psi_bnd` 41% short. The support the first sweep freezes is
-		 * then cut at a contour well inside the plasma: 517 elements against
-		 * the 1159 the answer carries, and Newton spends 114 iterations on it
-		 * against the 6, 3 and 2 of the sweeps that follow.
-		 * MEASUREMENTS.md M-160.
-		 *
-		 * IT IS ONLY EVER APPLIED TO A STATE, which is what makes adding a
-		 * constant right here and wrong in `rowDot()`. M-154a's
-		 * `limiterValue()`/`limiterTotal()` split is the same question answered
-		 * for the border, where the Jacobian differences this and the constant
-		 * must not survive; there are no directions here.
-		 *
-		 * AND IT COSTS THE SHIPPED MESHED PATH NOTHING: with no subtracting
-		 * model `conductorField` is null and every branch below is unchanged.
-		 */
-		auto edgeFluxOf = [ & ]( mfem::GridFunction const &field ) -> double
-		{
-			double value = 0.0;
-			meq::LimiterConfig const &l = config->getBoundary().limiter;
-			meq::XPointConfig const &x = config->getBoundary().xpoint;
-
-			// totalFluxAt() adds psi_c at the point, exactly; see it.
-			if ( x.given && totalFluxAt( field, xPointSeedR, xPointSeedZ, value ) )
-				return value;
-			if ( l.given && l.surfaceAttribute == 0
-			     && totalFluxAt( field, l.radius, l.z, value ) )
-				return value;
-			if ( l.surfaceAttribute > 0 )
-				// THE CURVE, AND IT IS THE CURVE AND NOT THE DISC -- see the
-				// note above for what the disc costs and what it measures.
-				// meq::limiterPolygonMaximum() is the ONE implementation of the
-				// constraint setLimiterSurface() imposes, so this estimate and
-				// the border it is an estimate of cannot drift apart.
-				return meq::limiterPolygonMaximum( field, l.surfaceAttribute,
-				                                   conductorField.get() );
-			return 0.0;
-		};
-
-		/**
-		 * `mu0 I_p` OF A STATE, BY QUADRATURE, AND WHY THE DRIVER OWNS IT.
-		 *
-		 * `GradShafranovSolver::plasmaCurrent()` answers only where
-		 * `setPlasmaCurrent()` made the current an unknown, and the Picard
-		 * pre-stage below deliberately has no borders at all -- that is the
-		 * whole of what makes its field solve an ordinary one. So the delivered
-		 * current has to be measured rather than read, and `int F/R` over the
-		 * domain IS `mu0 I_p`, which is the same identity the solver's own
-		 * constraint is assembled from.
-		 *
-		 * THE PLASMA SOURCE AND NOT THE SUM. `source` is a
-		 * meq::CoilAugmentedSource wherever the file carries [[coils]], and the
-		 * conductors current is not the plasma’s -- integrating it would
-		 * rescale the profiles to make the coils' contribution up.
-		 * `plasmaSource` is the handle kept for exactly this kind of question.
-		 */
-		auto plasmaCurrentOf = [ & ]( mfem::GridFunction const &field ) -> double
-		{
-			meq::Source const &f = plasmaSource ? *plasmaSource : *source;
-			mfem::FiniteElementSpace const &space = *field.FESpace();
-			mfem::Mesh &mesh = *space.GetMesh();
-
-			double total = 0.0;
-			mfem::Vector shape;
-			mfem::Array<int> dofs;
-			for ( int e = 0; e < mesh.GetNE(); ++e )
-			{
-				mfem::FiniteElement const &element = *space.GetFE( e );
-				// Two orders above the field, as the source integrator itself
-				// takes: F is a profile of psi and is not a polynomial in it.
-				mfem::IntegrationRule const &rule = mfem::IntRules.Get(
-					element.GetGeomType(), 2*element.GetOrder() + 4 );
-				mfem::ElementTransformation &map = *mesh.GetElementTransformation( e );
-				space.GetElementDofs( e, dofs );
-				shape.SetSize( element.GetDof() );
-
-				/*
-				 * ON THE SOLVER'S CUT RULE WHERE IT CERTIFIES THE ELEMENT CUT,
-				 * the plasma the residual integrates (EDGE-NEWTON-PLAN.md
-				 * section 5.1): the inside points read the source ungated, the
-				 * outside points what survives there. picardHome is the solver
-				 * whose space the field lives on.
-				 * TODO(CE-6): K3; the cut path is host-only until then.
-				 */
-				{
-					mfem::Vector elfun( dofs.Size() );
-					for ( int i = 0; i < dofs.Size(); ++i )
-						elfun( i ) = field( dofs[ i ] );
-					meq::CutQuadrature< mfem::real_t > cut;
-					if ( picardHome && picardHome->cutRuleAt( e, elfun, cut ) )
-					{
-						mfem::Vector const levelSet = picardHome->cutRuleField( e, elfun );
-						auto const *confined = dynamic_cast< meq::NormalisedSource const * >( &f );
-						mfem::IntegrationPoint at;
-						for ( auto const *side : { &cut.inside, &cut.outside } )
-							for ( auto const &p : *side )
-							{
-								at.Set2( p.x, p.y );
-								map.SetIntPoint( &at );
-								element.CalcShape( at, shape );
-								mfem::real_t coordinates[ 3 ] = { 0.0, 0.0, 0.0 };
-								mfem::Vector here( coordinates, mesh.Dimension() );
-								map.Transform( at, here );
-								double const radius = here( 0 );
-								if ( !( radius > 0.0 ) )
-									continue;
-								double const psi = shape*levelSet;
-								double const value
-									= side == &cut.outside
-									  ? ( confined ? confined->fOutsidePlasma( radius, here( 1 ) ) : f.f( radius, here( 1 ), psi ) )
-									  : ( confined && confined->admitsCutEdge()
-									      ? confined->fInsidePlasma( radius, here( 1 ), psi )
-									      : f.f( radius, here( 1 ), psi ) );
-								total += p.weight*map.Weight()*value/radius;
-							}
-						continue;
-					}
-				}
-
-				for ( int q = 0; q < rule.GetNPoints(); ++q )
-				{
-					mfem::IntegrationPoint const &point = rule.IntPoint( q );
-					map.SetIntPoint( &point );
-					element.CalcShape( point, shape );
-
-					double psi = 0.0;
-					for ( int i = 0; i < dofs.Size(); ++i )
-						psi += shape( i )*field( dofs[ i ] );
-
-					mfem::real_t coordinates[ 3 ] = { 0.0, 0.0, 0.0 };
-					mfem::Vector here( coordinates, mesh.Dimension() );
-					map.Transform( point, here );
-					double const radius = here( 0 );
-					if ( !( radius > 0.0 ) )
-						continue;          // the axis carries no area anyway
-					total += point.weight*map.Weight()
-					         *f.f( radius, here( 1 ), psi )/radius;
-				}
-			}
-			return total;
-		};
-
-		/**
-		 * psi AT THE MAGNETIC AXIS OF A STATE -- a zero of `q_h` OUTSIDE EVERY
-		 * CONDUCTOR, and the filter is the point.
-		 *
-		 * The largest nodal value will not do and the reason is measured: MEQ's
-		 * domain is a half-disc that CONTAINS the conductors, where the
-		 * reference codes' boxes stop short of them, so a coil carrying current
-		 * of the plasma's own sign has an O-point in the same field and can
-		 * WIN. On case A's cold guess it does -- 8.24e-02 inside P1L against
-		 * 6.02e-02 at the plasma -- and a normalisation taken from it puts the
-		 * first frozen support inside the conductor.
-		 *
-		 * This is the same filter GradShafranovSolver's own located-axis
-		 * constraint applies, and for the same reason: a plasma has no magnetic
-		 * axis inside a conductor.
-		 */
-		double axisR = 0.0;
-		double axisZ = 0.0;
-		auto axisFluxOf = [ & ]( meq::GradShafranovSolver const &from,
-		                         double span, double &out ) -> bool
-		{
-			meq::CriticalPointFinder const finder( from );
-			meq::CriticalPointType const wanted =
-				span >= 0.0 ? meq::CriticalPointType::Maximum
-				            : meq::CriticalPointType::Minimum;
-
-			bool found = false;
-			double best = 0.0;
-			for ( meq::CriticalPoint const &point : finder.sweep() )
-			{
-				if ( point.type != wanted )
-					continue;
-				if ( conductorGeometry
-				     && conductorGeometry->indexContaining( point.radius,
-				                                            point.z ) >= 0 )
-					continue;
-				double const score = span >= 0.0 ? point.psi : -point.psi;
-				if ( !found || score > best )
-				{
-					found = true;
-					best = score;
-					out = point.psi;
-					axisR = point.radius;
-					axisZ = point.z;
-				}
-			}
-			return found;
-		};
-
-		/**
-		 * psi AT THE ACTIVE NULL OF A STATE, and why a FIXED point will not do.
-		 *
-		 * `edgeFluxOf` reads `psi` at the seed the file named, which is exactly
-		 * right for a limiter -- the tile is where the drawings say -- and
-		 * exactly wrong inside a fixed-point iteration on a DIVERTED machine.
-		 * The seed is a target, so it sits somewhere inside the plasma rather
-		 * than on its boundary, and `psi` there RISES as the current
-		 * concentrates: the core `{ psi > psi_bnd }` then shrinks, which
-		 * concentrates the current further. Measured, that runaway takes case
-		 * A's pre-stage from `psi_ax 4.5e-02` to `4.6e-01` and an `I_p` of
-		 * 4.5e+06 against a target of 2.0e+05 in one sweep, and the sweep after
-		 * it finds no O-point at all.
-		 *
-		 * The separatrix is what bounds the closed surfaces, so the null has to
-		 * be FOUND on each iterate. It is the same search XP-3's border does
-		 * with a Newton row; here it is a sweep and a nearest-to-the-seed pick,
-		 * which is cheap and is all an initialiser needs.
-		 */
-		auto nullFluxOf = [ & ]( meq::GradShafranovSolver const &from,
-		                         double reach, double &out ) -> bool
-		{
-			if ( !config->getBoundary().xpoint.given )
-				return false;
-
-			meq::CriticalPointFinder const finder( from );
-			bool found = false;
-			double nearest = 0.0;
-			for ( meq::CriticalPoint const &point : finder.sweep() )
-			{
-				if ( point.type != meq::CriticalPointType::Saddle )
-					continue;
-				double const gap = std::hypot( point.radius - xPointSeedR,
-				                               point.z - xPointSeedZ );
-				if ( gap > reach )
-					continue;
-				if ( !found || gap < nearest )
-				{
-					found = true;
-					nearest = gap;
-					out = point.psi;
-				}
-			}
-			return found;
-		};
-
 		/// One solve, whichever kind this configuration asks for.
 		auto runSolve = [ & ]()
 		{
 			if ( toroidalDriven )
 				runToroidalLoop();
+			else if ( cycle == 0 && !startedWarm && config->getSolver().continuationGiven )
+			{
+				// A COLD SOLVE CONTINUED IN THE PLASMA CURRENT, WHERE THE FILE
+				// ASKS FOR IT ([solver] CurrentContinuationStart, Growth or
+				// Retries; solveContinuingInCurrent(), EDGE-NEWTON-PLAN.md
+				// section 9): from that fraction of [source] PlasmaCurrent to
+				// the request, each stage one bordered Newton warm from the
+				// last, no relocation cap. NOT THE DEFAULT: from the shipped
+				// guesses it reaches no requested equilibrium on the diverted
+				// and limited machines, whose small-current equilibria sit at
+				// a saddle of the vacuum field, far from the requested plasma
+				// (M-706). Config refuses the keys without a prescribed
+				// current and beside the box.
+				meq::SolverConfig const &options = config->getSolver();
+				meq::CurrentContinuation schedule;
+				schedule.enabled = true;
+				schedule.start = options.continuationStart;
+				schedule.growth = options.continuationGrowth;
+				schedule.retries = options.continuationRetries;
+				schedule.report = [ & ]( meq::ContinuationStage const &stage )
+				{
+					std::printf( "MEQ: the current at %.6g of [source] PlasmaCurrent: %s in %d Newton steps%s; "
+					             "psi_ax %.9e, psi_bnd %.9e",
+					             stage.fraction, stage.converged ? "converged" : "FAILED", stage.steps,
+					             stage.crawl >= crawlWarning ? " (it CRAWLED)" : "", stage.psiAxis,
+					             stage.psiBoundary );
+					if ( solver->xPointIsAnUnknown() )
+						std::printf( ", X ( %.6f, %.6f )", stage.xPointR, stage.xPointZ );
+					if ( !stage.converged )
+						std::printf( "\n     %s", stage.failure.c_str() );
+					std::printf( "\n" );
+					std::fflush( stdout );
+				};
+				try
+				{
+					solver->solveContinuingInCurrent( schedule );
+				}
+				catch ( ... )
+				{
+					continuation = solver->continuationStages();
+					throw;
+				}
+				continuation = solver->continuationStages();
+				for ( meq::ContinuationStage const &stage : continuation )
+					answerCrawl = std::max( answerCrawl, stage.crawl );
+			}
+			else if ( cycle == 0 && !startedWarm )
+			{
+				// A COLD DIVERTED SOLVE ON THE CUT RULE CHOOSES ITS BRANCH FIRST,
+				// on this mesh, the coarsest the run solves on
+				// (solveChoosingBranch(), EDGE-NEWTON-PLAN.md section 9); every
+				// later cycle starts from the one before, warm. Anything else
+				// is solve().
+				//
+				// WITH THE X-POINT HELD NEAR ITS SEED while it does: uncapped,
+				// the branch stage walks the null to the machine's other one
+				// and converges there (diverted-tokamak-xpoint.toml: 1.26 m
+				// from the seed, psi_ax 1.58e-01 against 8.27e-02; M-440 in
+				// the library). The retry rung's cap, for the cold solve only;
+				// a warm cycle is not capped. THE CAP'S LENGTH CHOOSES THE
+				// BRANCH there (M-702): 0.08 m reaches B, 0.1 m A, 0.11 m and
+				// this 0.12 m stop at the cap and the retry reaches B.
+				meq::ExteriorConfig const &exterior = config->getBoundary().exterior;
+				double const cap = cutRuleInForce() && solver->xPointIsAnUnknown() && exterior.given
+				                   ? xPointRelocationFraction*exterior.radius : 0.0;
+				double const capBefore = solver->xPointRelocationCap();
+				if ( cap > 0.0 )
+				{
+					solver->setXPointRelocationCap( cap );
+					std::printf( "MEQ: the cold solve holds the X-point within %.4g m of its seed "
+					             "( %.4f, %.4f ): %.2f of Gamma's radius\n",
+					             cap, xPointSeedR, xPointSeedZ, xPointRelocationFraction );
+				}
+				try
+				{
+					solver->solveChoosingBranch();
+				}
+				catch ( ... )
+				{
+					if ( cap > 0.0 )
+						solver->setXPointRelocationCap( capBefore );
+					throw;
+				}
+				if ( cap > 0.0 )
+					solver->setXPointRelocationCap( capBefore );
+				if ( solver->branchStageRan() )
+				{
+					std::printf( "MEQ: the branch chosen on the X-point element alone, on its own psi_h, in %d "
+					             "Newton steps%s; the answer under the X-point's patch from it\n",
+					             solver->branchStageSteps(),
+					             solver->branchStageCrawl() > 0 ? " (it CRAWLED)" : "" );
+					answerCrawl = std::max( answerCrawl, solver->branchStageCrawl() );
+					branchSteps = solver->branchStageSteps();
+				}
+			}
 			else
 				solver->solve();
 			answerCrawl = std::max( answerCrawl, solver->longestCrawl() );
 			answerLinearTail = solver->linearTail();
-		};
-
-		/// The support loop, or the single solve it degenerates to at zero
-		/// sweeps -- which is what every file without the key gets, bit for bit.
-		/**
-		 * PICARD ON THE NORMALISATION, OUTSIDE THE BORDER: find the basin, then
-		 * let the Newton have it.
-		 *
-		 * WHAT IT IS FOR. A free-boundary Grad-Shafranov problem has several
-		 * solutions and which one is reported is decided by where the iteration
-		 * starts. Measured on freegs4e's TestTokamak from a cold start, MEQ's
-		 * bordered Newton converges CLEANLY -- seven steps, then six, then four
-		 * -- to psi_ax = 1.41e-01 where the reference has 8.27e-02, at the same
-		 * I_p and with psi_bnd right to 3.4%. It is not a failure to converge;
-		 * it is the wrong root, and seeding [source] PsiAxis with the
-		 * reference's own converged value moves it by not one digit.
-		 *
-		 * AND THERE IS NO GLOBALISATION TO REACH FOR. solve() refuses every
-		 * Globalisation but None once psi_ax is an unknown -- the KINSOL paths
-		 * drive a residual of their own and the Picard ones build no Jacobian
-		 * to border -- so the bordered loop's Armijo backtracking is all there
-		 * is, and it is damping a step that is already leaving the branch.
-		 *
-		 * SO THE PICARD GOES OUTSIDE. With ( psi_ax, psi_bnd ) HELD FIXED a
-		 * normalised source is an ordinary meq::Source, and the field solve is
-		 * the unbordered problem MEQ has always been able to solve. Each sweep
-		 *
-		 *     freezes the normalisation at the current estimate,
-		 *     solves that unbordered problem,
-		 *     re-reads psi_ax at the located O-point and psi_bnd at the
-		 *         bounding point, and rescales the profiles to the target I_p,
-		 *
-		 * under-relaxed by [solver] PicardBlend. That is freegs4e's own
-		 * algorithm, and it converges globally where a Newton converges
-		 * locally -- which is why freegs4e reaches these equilibria from a bare
-		 * Gaussian with no coil field in it at all.
-		 *
-		 * IT IS AN INITIALISER. It is not asked to meet a tolerance and its
-		 * answer is not the run's; the state it reaches becomes the bordered
-		 * solve's initial guess and its psi_ax becomes that solve's starting
-		 * value. Globalisation::PicardThenNewton's own documentation draws the
-		 * same line for the unbordered problem: "Picard's job here is NOT to
-		 * solve the problem."
-		 */
-		auto runPicardPrestage = [ & ]()
-		{
-			bool const confinedSource = config->getSource().confinesToPlasma();
-
-			picardHome = makeSolver( *solveMesh, cycle == 0, false );
-			picardHome->prepare();
-			picardState =
-				std::make_unique<mfem::GridFunction>( picardHome->potential() );
-
-			double axis = psiAxisGuess;
-			double boundary = edgeFluxOf( *picardState );
-			double scale = profileScaleSeed.value_or( 1.0 );
-			// A q-driven run's PlasmaCurrent is its loop's pin and not a
-			// profile scale; see makeSolver().
-			double const target = toroidalDriven ? 0.0
-			                      : config->getSource().permeability()
-			                        *config->getSource().plasmaCurrent();
-
-			/*
-			 * THE AMPLITUDE BEFORE THE FIRST SOLVE, AND WITHOUT IT THE FIRST
-			 * SOLVE DOES NOT CONVERGE.
-			 *
-			 * The profile tables carry the reference's own SHAPE and not the
-			 * scale its control system found -- fgsref.py records
-			 * `Ip_logic_for_saved_profile: false` and an `Ip_logic_L` of
-			 * 3.45e+05 for case A -- so on the bordered path the scale is an
-			 * unknown and here it is nothing at all. Solving the unbordered
-			 * problem at scale 1 asks for an equilibrium carrying a current
-			 * five orders from the one wanted, and it diverges.
-			 *
-			 * One Picard update of the scale on the GUESS fixes it: `int F/R`
-			 * evaluated at the guess is not the delivered current of any
-			 * equilibrium, but it is the right order, which is all the first
-			 * solve needs.
-			 */
-			if ( target != 0.0 )
-			{
-				normalised->setNormalisation( axis, boundary );
-				normalised->setCurrentScale( scale );
-				if ( confinedSource )
-					normalised->freezePlasmaEdge( axis, boundary );
-				double const atGuess = plasmaCurrentOf( *picardState );
-				if ( std::isfinite( atGuess ) && atGuess != 0.0 )
-					scale *= target/atGuess;
-			}
-			double const blend = config->getSolver().picardBlend;
-
-			std::printf( "MEQ: %d Picard sweep%s on the normalisation before the "
-			             "bordered Newton, blend %.2f\n", picardSweeps,
-			             picardSweeps == 1 ? "" : "s", blend );
-			std::printf( "     %-6s %6s %14s %14s %14s %10s\n", "sweep", "its",
-			             "psi_ax", "psi_bnd", "I_p", "move" );
-			std::fflush( stdout );
-
-			for ( int sweep = 0; sweep < picardSweeps; ++sweep )
-			{
-				normalised->setNormalisation( axis, boundary );
-				normalised->setCurrentScale( scale );
-				if ( confinedSource )
-					normalised->freezePlasmaEdge( axis, boundary );
-
-				auto step = makeSolver( *solveMesh, cycle == 0, false );
-				// THE GLOBALISATION IS LEGAL HERE AND NOWHERE ELSE IN THIS RUN.
-				// solve() refuses anything but None once psi_ax is an unknown;
-				// with the normalisation frozen there is no such unknown, so
-				// Anderson-accelerated Picard into Newton is available -- which
-				// is the whole reason this stage is outside the border.
-				step->setGlobalisation(
-					meq::GradShafranovSolver::Globalisation::PicardThenNewton );
-
-				/*
-				 * A LOOSE TOLERANCE, BECAUSE THIS IS AN INITIALISER.
-				 *
-				 * The file's is 1e-10, which is right for the answer and wrong
-				 * for a stage whose only job is to choose a branch. Measured on
-				 * case A: the sweep drops from 8.985e-01 to 1.26e-01 in two
-				 * steps and then STALLS at about 1e-03, oscillating in the
-				 * fourth digit -- a limit cycle, not a divergence -- so at the
-				 * run's own tolerance every sweep "fails" while sitting on a
-				 * state that is a 0.1% solve of the problem it was posed.
-				 *
-				 * 1e-04 relative is three digits of the normalisation, which is
-				 * more than a topological question needs.
-				 */
-				step->setNewtonControl(
-					1.0e-4,
-					config->getSolver().newtonAbsoluteTolerance,
-					std::min( 60, config->getSolver().newtonMaxIterations ) );
-				if ( confinedSource )
-				{
-					step->setPlasmaSupportFrozen( false );
-					step->refreshPlasmaComponent( *picardState );
-					step->setPlasmaSupportFrozen( true );
-				}
-				step->setInitialGuess( *picardState );
-				bool stalled = false;
-				try
-				{
-					step->solve();
-				}
-				catch ( std::exception const &error )
-				{
-					// A SWEEP THAT DOES NOT CONVERGE IS NOT AN ERROR AND IS NOT
-					// THE END OF THE LOOP, for the reason
-					// Globalisation::PicardThenNewton's stage 1 is neither:
-					// this is a globalisation, and the state it has reached is
-					// very often already in the right basin. Take it and carry
-					// on -- the next sweep re-poses the problem anyway, and a
-					// normalisation read off a 1e-03 solve is a better estimate
-					// than the one it replaces.
-					stalled = true;
-					std::printf( "     %-6d %6s  %s\n", sweep, "-",
-					             error.what() );
-					// THE HISTORY, because "did not converge" on a stage whose
-					// whole job is robustness is the one place a reader needs
-					// to see whether it was wandering or diverging.
-					std::vector<double> const &history = step->newtonResiduals();
-					std::printf( "            residuals:" );
-					for ( std::size_t i = 0; i < history.size(); ++i )
-						if ( i < 4 || i + 4 >= history.size() )
-							std::printf( " %.3e", history[ i ] );
-						else if ( i == 4 )
-							std::printf( " ..." );
-					std::printf( "\n" );
-					std::fflush( stdout );
-				}
-
-				// AFTER THE CATCH AND NOT INSIDE THE TRY. A solve that threw
-				// still leaves its last iterate in the solver, which is the
-				// state this stage is after; what it does not leave is a
-				// converged one, and nothing here claims otherwise.
-				//
-				// AND THE FIELD IS UNDER-RELAXED WITH THE NORMALISATION, not
-				// instead of it. Blending ( psi_ax, psi_bnd ) while taking the
-				// field whole leaves the two inconsistent -- the source is
-				// evaluated at a normalisation the field it came from never
-				// had -- and measured, that is the runaway: I_p goes from
-				// 3.2e+05 to 4.4e+06 in one sweep. freegs4e blends psi itself,
-				// which is what this is.
-				{
-					mfem::GridFunction const &latest = step->potential();
-					*picardState *= ( 1.0 - blend );
-					picardState->Add( blend, latest );
-				}
-				if ( stalled && !std::isfinite( picardState->Normlinf() ) )
-				{
-					std::printf( "            the iterate is not finite; "
-					             "stopping\n" );
-					break;
-				}
-
-				double freshAxis = axis;
-				if ( !axisFluxOf( *step, axis - boundary, freshAxis ) )
-				{
-					std::printf( "     %-6d %6d  no O-point outside the "
-					             "conductors; stopping\n", sweep,
-					             step->newtonIterations() );
-					break;
-				}
-				// THE NULL IF THERE IS ONE WITHIN REACH, else the seed. `reach`
-				// is the plasma's own scale -- the seed to the axis -- which is
-				// generous enough to follow a null that moves and tight enough
-				// not to adopt one of the coils'.
-				double freshBoundary = edgeFluxOf( *picardState );
-				if ( config->getBoundary().xpoint.given )
-				{
-					double atNull = freshBoundary;
-					double const reach = std::max(
-						0.5*std::hypot( xPointSeedR - axisR,
-						                xPointSeedZ - axisZ ), 0.1 );
-					if ( nullFluxOf( *step, reach, atNull ) )
-						freshBoundary = atNull;
-				}
-
-				// THE AMPLITUDE, freegs4e's Ip_logic by another name. Without
-				// it the tables deliver whatever current their own amplitude
-				// gives, which for these cases is out by the very factor the
-				// bordered solve exists to find.
-				double delivered = 0.0;
-				if ( target != 0.0 )
-				{
-					delivered = plasmaCurrentOf( *picardState );
-					// UNDER-RELAXED TOO, and by the same factor: a scale that
-					// jumped while the normalisation crept would be the same
-					// inconsistency from the other side.
-					if ( std::isfinite( delivered ) && delivered != 0.0
-					     && target/delivered > 0.0 )
-						scale *= std::pow( target/delivered, blend );
-				}
-
-				double const move =
-					( std::fabs( freshAxis - axis )
-					  + std::fabs( freshBoundary - boundary ) )
-					/std::max( std::fabs( axis - boundary ), 1.0e-300 );
-				axis += blend*( freshAxis - axis );
-				boundary += blend*( freshBoundary - boundary );
-
-				std::printf( "     %-6d %6d %14.6e %14.6e %14.6e %10.3e%s\n",
-				             sweep, step->newtonIterations(), axis, boundary,
-				             delivered/config->getSource().permeability(),
-				             move, stalled ? "  (stalled)" : "" );
-				std::fflush( stdout );
-			}
-
-			// THE ESTIMATE THE BORDERED SOLVE STARTS FROM. psi_ax is an initial
-			// value there, so this is the one number the pre-stage exists to
-			// produce; the state it reached is the other. AND THE SCALE, AS A
-			// SEED: the field it hands on was solved at this scale, and a fresh
-			// bordered solver started at one is a solve of the tables' own
-			// amplitude from that field. See profileScaleSeed.
-			psiAxisGuess = axis;
-			if ( target != 0.0 )
-				profileScaleSeed = scale;
 		};
 
 		/*
@@ -7111,26 +8148,26 @@ int meq::Run::Impl::solve()
 		 *
 		 * REBUILT, for the reason the unbordered rung below rebuilds: a caught
 		 * mfem::ErrorException leaves a solver unusable. STARTED FROM WHERE THE
-		 * FIRST ATTEMPT STARTED; see firstFreezeTaken. And with the X-point held
+		 * FIRST ATTEMPT STARTED: makeSolver() from the run's own guess, the
+		 * support live, as the first attempt's was. And with the X-point held
 		 * near its seed: BS-5, MEASUREMENTS.md M-248, a trial that carries the
 		 * null further than a twentieth of Gamma's radius from where the file put
-		 * it is halved. HERE AND NOWHERE ELSE, because it is a branch control: on
-		 * the first attempt it loses two machines that converge today, and here --
-		 * reached only by a run that has already failed or found no axis -- it
-		 * closes the two X-point excursions among the cold failures and the two
-		 * annuli, and moves nothing. MEASUREMENTS.md M-247.
+		 * it is halved. A branch control: on the frozen support's first attempt
+		 * it lost two machines, and here -- reached only by a run that has
+		 * already failed or found no axis -- it closed the two X-point
+		 * excursions among the cold failures and the two annuli and moved
+		 * nothing (MEASUREMENTS.md M-247). The cut rule's cold branch stage
+		 * carries it too (runSolve(), M-702).
 		 */
 		auto runRetryRung = [ & ]()
 		{
-			solver = makeSolver( *solveMesh, cycle == 0 );
+			solver = makeSolver( *solveMesh, cycle == 0 && !adaptWarm );
 			solver->setGlobalisation(
 				meq::GradShafranovSolver::Globalisation::BorderedPicardThenNewton );
 			// The last rung: nothing stands behind it, so a crawl runs on.
 			solver->setStallLimit( 0 );
 			answerCrawl = 0;
 			answerLinearTail = meq::LinearTail{};
-			if ( firstFreezeTaken )
-				normalised->freezePlasmaEdge( firstFreezeAxis, firstFreezeBoundary );
 
 			meq::ExteriorConfig const &exterior = config->getBoundary().exterior;
 			double const cap = solver->xPointIsAnUnknown() && exterior.given
@@ -7151,161 +8188,38 @@ int meq::Run::Impl::solve()
 		};
 
 		/*
-		 * THE SUPPORT LOOP, AND THE RETRY RUNG IS ITS FIRST SWEEP WHEN `retry`.
-		 *
-		 * A retry that solves once and stops reports the support it froze from
-		 * the COLD guess: the edge at the guess's psi_ax and psi_bnd, never
-		 * re-decided at the answer. Every target row is met on that answer and
-		 * it is a different equilibrium -- 8.2e-03 to 8.5e-03 in the free
-		 * currents from the settled one, at every rung of F shaped, and
-		 * self-consistent across them, so refining does not show it. A retry
-		 * is a different ITERATION and the same problem only if it is swept
-		 * like the first attempt.
+		 * THE THIRD RUNG: PSEUDO-TRANSIENT CONTINUATION (meq::PseudoTransientPolicy),
+		 * reached only where the bordered Picard rung has failed too. Newton's
+		 * linearisation with a shift on the field block that follows the
+		 * merit down and hands to Newton: a cold start the Newton model does
+		 * not reach, where a damped Newton crawls with its X-point walking to
+		 * the cap (MEASUREMENTS.md M-810). Built as the retry rung is, from
+		 * the run's own start and under the same cap; the crawl test on, which
+		 * is where the policy raises the shift. Its fixed points are the
+		 * residual's zeros, and it may reach another of a machine's discrete
+		 * equilibria than a Newton would: a cold diverted solve reports an
+		 * equilibrium it reaches (EDGE-NEWTON-PLAN.md section 9).
 		 */
-		auto runSolveWithSupportLoop = [ & ]( bool retry )
+		std::unique_ptr< meq::PseudoTransientPolicy > pseudoTransient;
+		auto runPseudoTransientRung = [ & ]()
 		{
-			if ( supportSweeps < 1 )
-			{
-				if ( retry )
-					runRetryRung();
-				else
-					runSolve();
-				return;
-			}
+			solver = makeSolver( *solveMesh, cycle == 0 && !adaptWarm );
+			pseudoTransient = std::make_unique< meq::PseudoTransientPolicy >( 1.0, 1.0e-3, 1.0e-3 );
+			solver->setLinearisationPolicy( pseudoTransient.get() );
+			solver->setStallLimit( crawlWarning );
+			answerCrawl = 0;
+			answerLinearTail = meq::LinearTail{};
 
-			/*
-			 * THE FIRST SWEEP'S STATE IS THE INITIAL GUESS, and prepare() is how
-			 * it is read. setInitialGuess() only records the guess; what puts it
-			 * into potential() is the projection prepare() does, and solve()
-			 * would do it a moment later anyway. So this costs one assembly per
-			 * cycle and is the only route that works for every guess route --
-			 * including the ramp and the bump, which arrive as Coefficients and
-			 * have no field to read.
-			 */
-			if ( !retry )
-			{
-				double const prepareStart = elapsedSince( started );
-				double const prepareStartCpu = cpuNow();
-				solver->prepare();
-				driverPrepareSeconds += elapsedSince( started ) - prepareStart;
-				driverPrepareCpuSeconds += cpuNow() - prepareStartCpu;
-			}
-
-			// PER CYCLE, not per run: a refined mesh re-decides its own support
-			// from the carried field, and the summary reports the last cycle's
-			// loop rather than the sum of every cycle's.
-			sweepsRun = 0;
-			supportSettled = false;
-
-			// A COPY, because this is handed back to setInitialGuess() and
-			// prepare() overwrites potential() from it. Aliasing the two would
-			// project a field onto itself while reading it. On a retry it is
-			// taken after the rung's own solve, from the rebuilt solver: a copy
-			// carries its space by pointer, and the failed solver's is gone.
-			if ( !retry )
-				sweepState = std::make_unique<mfem::GridFunction>(
-					solver->potential() );
-			double axis = psiAxisGuess;
-			double boundary = retry ? 0.0 : edgeFluxOf( *sweepState );
-
-			std::printf( "MEQ: the plasma support is frozen within each solve and "
-			             "re-decided between them, at most %d sweeps%s\n",
-			             supportSweeps,
-			             retry ? ", the retry rung's solve the first" : "" );
-			std::printf( "     %-6s %6s %14s %14s %14s %s\n", "sweep", "its",
-			             "psi_ax", "psi_bnd", "X-point", "support" );
-
-			for ( int sweep = 0; sweep < supportSweeps; ++sweep )
-			{
-				// THE RETRY'S FIRST SWEEP IS THE RUNG, AS IT WAS MEASURED: a
-				// rebuilt solver from the first attempt's freeze (M-247, M-248).
-				// Its `before` is never read, since the first sweep cannot settle.
-				int before = 0;
-				if ( retry && sweep == 0 )
-				{
-					runRetryRung();
-					sweepState = std::make_unique<mfem::GridFunction>(
-						solver->potential() );
-				}
-				else
-				{
-					double const overheadStart = elapsedSince( started );
-					double const overheadStartCpu = cpuNow();
-					before = solver->plasmaComponentElements();
-					sweepOverheadSeconds += elapsedSince( started ) - overheadStart;
-					sweepOverheadCpuSeconds += cpuNow() - overheadStartCpu;
-
-					double const supportStart = elapsedSince( started );
-					double const supportStartCpu = cpuNow();
-					normalised->freezePlasmaEdge( axis, boundary );
-					if ( sweep == 0 )
-					{
-						firstFreezeTaken = true;
-						firstFreezeAxis = axis;
-						firstFreezeBoundary = boundary;
-					}
-					// The PUBLIC refresh, which setPlasmaSupportFrozen()
-					// deliberately does not suppress: this is the outer loop
-					// moving the support, and it is the only thing that may.
-					solver->setPlasmaSupportFrozen( false );
-					solver->refreshPlasmaComponent( *sweepState );
-					solver->setPlasmaSupportFrozen( true );
-
-					if ( sweep > 0 )
-						solver->setInitialGuess( *sweepState );
-					supportSeconds += elapsedSince( started ) - supportStart;
-					supportCpuSeconds += cpuNow() - supportStartCpu;
-
-					runSolve();
-				}
-				++sweepsRun;
-
-				double const tailStart = elapsedSince( started );
-				double const tailStartCpu = cpuNow();
-
-				int const after = solver->plasmaComponentElements();
-				std::printf( "     %-6d %6d %14.6e %14.6e", sweep,
-				             solver->newtonIterations(), solver->psiAxis(),
-				             solver->psiBoundary() );
-				if ( solver->xPointIsAnUnknown() )
-					std::printf( "  (%6.3f,%7.3f)", solver->xPointR(),
-					             solver->xPointZ() );
-				else
-					std::printf( " %14s", "-" );
-				std::printf( "  %d/%d\n", after, solver->plasmaCandidateElements() );
-				std::fflush( stdout );
-
-				*sweepState = solver->potential();
-				axis = solver->psiAxis();
-				boundary = solver->psiBoundary();
-
-				sweepOverheadSeconds += elapsedSince( started ) - tailStart;
-				sweepOverheadCpuSeconds += cpuNow() - tailStartCpu;
-
-				// THE SUPPORT REPEATING IS THE FIXED POINT. The count alone
-				// would miss a swap of one element for another, so the mask is
-				// what the solver compares -- see refreshPlasmaComponent().
-				if ( sweep > 0 && after == before )
-				{
-					supportSettled = true;
-					break;
-				}
-			}
-
-			/*
-			 * AND THE FREEZE IS LEFT IN FORCE, DELIBERATELY.
-			 *
-			 * The answer is the solution of the problem the LAST sweep posed --
-			 * that support, that threshold -- and everything downstream reads
-			 * the source: the post-processing, the estimator, the flux surfaces
-			 * and the axis check. Thawing here would evaluate F on a support the
-			 * residual was never driven to zero on, which on a settled loop is
-			 * the same support to round-off and on an unsettled one is a
-			 * different problem wearing the answer's numbers.
-			 *
-			 * So the fixed-point question is answered by the loop and reported,
-			 * rather than smoothed over by a last refresh nobody solved with.
-			 */
+			meq::ExteriorConfig const &exterior = config->getBoundary().exterior;
+			double const cap = solver->xPointIsAnUnknown() && exterior.given
+			                   ? xPointRelocationFraction*exterior.radius : 0.0;
+			if ( cap > 0.0 )
+				solver->setXPointRelocationCap( cap );
+			std::printf( "MEQ: the pseudo-transient rung: Newton with a shift on the field block, from\n"
+			             "     sigma = 1 of each element's diffusion, following the merit\n" );
+			solver->solve();
+			answerCrawl = std::max( answerCrawl, solver->longestCrawl() );
+			answerLinearTail = solver->linearTail();
 		};
 
 		/*
@@ -7332,22 +8246,9 @@ int meq::Run::Impl::solve()
 
 		try
 		{
-			// THE BASIN FIRST, WHEN ASKED FOR, AND THE SOLVER IS REBUILT AFTER
-			// IT. psi_ax is bound into the bordered solver at construction --
-			// setSource( NormalisedSource &, double ) takes it -- so a
-			// pre-stage that moved it has to be followed by a fresh one.
-			if ( picardSweeps > 0 && normalised )
-			{
-				runPicardPrestage();
-				solver = makeSolver( *solveMesh, cycle == 0 );
-				if ( picardState )
-					solver->setInitialGuess( *picardState );
-			}
-
-			firstFreezeTaken = false;
 			answerCrawl = 0;
 			answerLinearTail = meq::LinearTail{};
-			runSolveWithSupportLoop( false );
+			runSolve();
 
 			/*
 			 * A DIVERTED RUN THAT CONVERGES WITH NO MAGNETIC AXIS HAS FAILED,
@@ -7398,25 +8299,16 @@ int meq::Run::Impl::solve()
 						"     psi_h -- an annulus, not a plasma with an axis. Retrying on\n"
 						"     the bordered Picard-then-Newton rung; the first answer stands\n"
 						"     if the retry does not find one.\n" );
-					// THE FIRST ANSWER'S SUPPORT LOOP TOO, declared before the
-					// solver that borrows its state so that it outlives it: the
-					// retry runs a loop of its own and the summary reports one.
-					std::unique_ptr<mfem::GridFunction> firstState = std::move( sweepState );
-					int const keptSweeps = sweepsRun;
-					bool const keptSettled = supportSettled;
 					std::unique_ptr<meq::GradShafranovSolver> first = std::move( solver );
 					double const keptAxis = normalised->normalisation();
 					double const keptBoundary = normalised->boundaryNormalisation();
 					double const keptScale = normalised->currentScale();
-					bool const keptFrozen = normalised->plasmaEdgeIsFrozen();
-					double const keptFrozenAxis = normalised->supportAxis();
-					double const keptFrozenBoundary = normalised->supportBoundary();
 
 					bool adopted = false;
 					bool retryConverged = false;
 					try
 					{
-						runSolveWithSupportLoop( true );
+						runRetryRung();
 						retryConverged = true;
 						std::optional<meq::AxisAgreement> const again
 							= checkSolvedAxis( *solver );
@@ -7435,9 +8327,6 @@ int meq::Run::Impl::solve()
 					else
 					{
 						solver = std::move( first );
-						sweepState = std::move( firstState );
-						sweepsRun = keptSweeps;
-						supportSettled = keptSettled;
 						// THE COIL SET IS SHARED STATE TOO: the retry wrote its
 						// own currents into it, and the first answer was solved
 						// with the first solver's.
@@ -7446,10 +8335,6 @@ int meq::Run::Impl::solve()
 							                         solver->freeCircuitCurrents() );
 						normalised->setNormalisation( keptAxis, keptBoundary );
 						normalised->setCurrentScale( keptScale );
-						if ( keptFrozen )
-							normalised->freezePlasmaEdge( keptFrozenAxis, keptFrozenBoundary );
-						else
-							normalised->thawPlasmaEdge();
 						std::fprintf( stderr, "MEQ: %sthe first answer stands.\n",
 						              retryConverged ? "the retry found no axis either; " : "" );
 					}
@@ -7552,13 +8437,26 @@ int meq::Run::Impl::solve()
 			 * one that one label cuts into more than one arc at the state the
 			 * solve ends on is refused (EDGE-NEWTON-PLAN.md section 1.9): the
 			 * solve names them, and the cure is resolution there.
+			 *
+			 * WHERE THE RUN CANNOT REFINE, A TOKAMAK'S MULTI-ARC STOP GOES TO
+			 * THE RETRY RUNG FIRST, as any other stop does: the elements are
+			 * where the first attempt stopped, not a property of the problem,
+			 * and the rung starts again from the run's own start.
+			 * limited-tokamak-filament-curve's first attempt stops beside two
+			 * such elements and the rung converges in 20 steps (M-809). A
+			 * doubly cut element is a box's, which has no rung. Refused, with
+			 * the advice below, only if the rung fails too.
 			 */
-			if ( auto const *refused = dynamic_cast< meq::RefusedCutElementsError const * >( &firstAttempt ) )
+			auto const *refusedSeen = dynamic_cast< meq::RefusedCutElementsError const * >( &firstAttempt );
+			bool const refusalRetried = refusedSeen != nullptr && !( adapt.enabled && remesh ) && normalised
+			                            && !config->getSource().supportIsBox()
+			                            && dynamic_cast< meq::MultiArcElementsError const * >( refusedSeen ) != nullptr;
+			if ( auto const *refused = refusalRetried ? nullptr : refusedSeen )
 			{
 				bool const doubly = dynamic_cast< meq::DoublyCutElementsError const * >( refused ) != nullptr;
 				char const *const what = doubly ? "are cut by both of the box's labels"
 				                                : "are cut by one label into more than one arc";
-				if ( adapt.enabled && refusedCutRounds < refusedCutRoundLimit )
+				if ( adapt.enabled && remesh && refusedCutRounds < refusedCutRoundLimit )
 				{
 					++refusedCutRounds;
 					mfem::Array<int> named;
@@ -7596,7 +8494,10 @@ int meq::Run::Impl::solve()
 					"     %s\n"
 					"     %s\n",
 					refused->elements().size(), what, named.c_str(), firstAttempt.what(),
-					adapt.enabled
+					!remesh
+						? "A resolve solves on the mesh the session holds: adapt() refines\n"
+						  "     the mesh, at a safe point."
+					: adapt.enabled
 						? ( doubly ? "They were refined as deep as the cut rule refines, and two labels\n"
 						             "     still meet in them."
 						           : "They were refined as deep as the cut rule refines, and one label\n"
@@ -7656,14 +8557,16 @@ int meq::Run::Impl::solve()
 					"     same, only the iteration differs.\n",
 					firstAttempt.what() );
 
+				std::string secondFailure;
 				try
 				{
-					runSolveWithSupportLoop( true );
+					runRetryRung();
 					globalised = true;
 					rung = "bordered-picard-then-newton";
 				}
 				catch ( std::exception const &secondAttempt )
 				{
+					secondFailure = secondAttempt.what();
 					if ( solver )
 					{
 						reportResiduals( solver->newtonResiduals() );
@@ -7672,16 +8575,44 @@ int meq::Run::Impl::solve()
 					}
 					std::fprintf( stderr,
 						"MEQ: the bordered Picard-then-Newton did not converge either: %s\n"
-						"     %d of its iterations ran under the Picard linearisation and it\n"
-						"     %s its handoff tolerance.\n"
-						"     The levers left are a better [source] PsiAxis guess, an\n"
-						"     [initialguess] that puts psi near the right size, and\n"
-						"     RESOLUTION.\n",
-						secondAttempt.what(),
-						solver ? solver->borderedPicardIterations() : 0,
-						solver && solver->borderedPicardConverged() ? "reached"
-						                                            : "did not reach" );
-					return SolveFailed;
+						"     Retrying by pseudo-transient continuation.\n",
+						secondAttempt.what() );
+				}
+				if ( !secondFailure.empty() )
+				{
+					try
+					{
+						runPseudoTransientRung();
+						globalised = true;
+						rung = "pseudo-transient-continuation";
+					}
+					catch ( std::exception const &thirdAttempt )
+					{
+						if ( solver )
+						{
+							reportResiduals( solver->newtonResiduals() );
+							if ( wantProfile )
+								reportBorderSteps( solver.get() );
+						}
+						std::fprintf( stderr,
+							"MEQ: pseudo-transient continuation did not converge either: %s\n"
+							"     Its shift %s.\n"
+							"     The levers left are a better [source] PsiAxis guess, an\n"
+							"     [initialguess] that puts psi near the right size, and\n"
+							"     RESOLUTION.\n",
+							thirdAttempt.what(),
+							pseudoTransient && pseudoTransient->handedOff() ? "had been handed to Newton"
+							                                                : "was still in force" );
+						if ( refusalRetried )
+							std::fprintf( stderr,
+								"MEQ: the first attempt stopped beside %zu element(s) one label cuts into\n"
+								"     more than one arc, which the cut rule refuses: refine there --\n"
+								"     [adaptivity] refines them and solves again (set Enabled = true\n"
+								"     under [adaptivity]), or a smaller [mesh.generate] PlasmaSize\n"
+								"     resolves the plasma there.\n",
+								refusedSeen->elements().size() );
+						return SolveFailed;
+					}
 				}
 			}
 			else
@@ -7696,7 +8627,7 @@ int meq::Run::Impl::solve()
 
 			try
 			{
-				solver = makeSolver( *solveMesh, cycle == 0 );
+				solver = makeSolver( *solveMesh, cycle == 0 && !adaptWarm );
 				solver->setGlobalisation(
 					meq::GradShafranovSolver::Globalisation::PicardThenNewton );
 				solver->solve();
@@ -7742,9 +8673,11 @@ int meq::Run::Impl::solve()
 		Cycle record{ solveMesh->GetNE(), solver->numTraceDofs(), 0, widened,
 		              -1.0, solver->newtonIterations(), globalised, rung };
 
-		if ( !adapt.enabled )
+		// A RESOLVE NEVER REMESHES: it solves once on the mesh the run holds.
+		if ( !adapt.enabled || !remesh )
 		{
 			history.push_back( record );
+			labelIndicator.clear();
 			break;
 		}
 
@@ -7771,115 +8704,42 @@ int meq::Run::Impl::solve()
 		 * thePostProcessedPotentialIsCorrectWhereTheJacobianVanishes is what says
 		 * so, and it is what would say if it came back.
 		 */
-		solver->postProcess();
-		meq::ResidualEstimator estimator( *solver, *source );
+		StateEstimate const estimate = estimateState( *solver );
+		mfem::Vector const &local = estimate.local;
+		record.eta = estimate.eta;
+		record.label = estimate.labelEstimate;
+		labelIndicator.assign( estimate.label.GetData(), estimate.label.GetData() + estimate.label.Size() );
 
 		/*
-		 * ON THE EXTENSION PATH eta_5 HAS TO LEAVE Gamma_h OUT, AND THE DRIVER
-		 * SAYS SO RATHER THAN LEAVING THE USER TO FIND OUT.
-		 *
-		 * On such a face psihat_h is not the condition that was imposed: phi_h
-		 * is, and the trace dofs there are pinned to zero because nothing
-		 * references them. So eta_5 compares the potential against zero and the
-		 * difference is O( dist( Gamma_h, Gamma ) ) = O( h ), not O( h^(k+2) ).
-		 * Unmitigated that gives eta = 4.09e-1 where eta_1 = 2.12e-3, converging at
-		 * about 0.5 -- the loop would run, produce plausible pictures and refine
-		 * the WRONG ELEMENTS, which is the quietest possible way for this to fail.
-		 *
-		 * THAT WAS AN OMISSION AND IT IS NOW A REPAIR, so the paragraph above is
-		 * history rather than current behaviour. eta_5 is rebuilt on the datum
-		 * actually imposed -- GradShafranovSolver::transferredDatum(), which is
-		 * mfem::TransferredDatumCoefficient -- so those faces are IN, compared
-		 * against phi_h instead of against a zero standing in for it. Measured on
-		 * the extension benchmark at k = 2, eta_5 drops from 4.07e-1 to 9.6e-5 on
-		 * the coarsest mesh and converges at 2.78 rather than 0.40, and eta keeps
-		 * its rate. theTransferredDatumRestoresEtaFive has the table.
-		 *
-		 * IT IS REBUILT EVERY CYCLE ON PURPOSE. The datum is a lifting of the
-		 * SOLVED FLUX along the transfer paths, so it goes stale the moment the
-		 * solver is solved again -- and in this loop it is, on a new mesh with a
-		 * new path family. Hoisting it out of the loop would compare psi* against
-		 * the previous cycle's boundary condition, which is exactly the class of
-		 * quiet error this whole block is about.
+		 * THE STOP. With [accuracy] Target and no TargetError, on the
+		 * served-slot estimate in Target's units (ADAPTIVE-SESSION-PLAN.md
+		 * AS-2): E = max( the interior's share, the label term ), eta's
+		 * local relative error over the plasma (StateEstimate::interior) and
+		 * the label lines' pointwise one, each a relative error and never
+		 * summed. The loop
+		 * aims at rho Target, as an adapt does (section 2.1). With
+		 * TargetError, on eta in its own norm as the driver has always
+		 * stopped.
 		 */
-		std::unique_ptr<mfem::Coefficient> datum;
-		if ( gammaHMarker )
-		{
-			/*
-			 * THE DATUM ON THE TRUE GAMMA, AND ON THE COUPLED PATH IT IS NOT
-			 * ZERO. transferredDatum()'s default `g` is the zero function, which
-			 * is right for every fixed-boundary case in this tree -- Gamma
-			 * carries psi = 0 there -- and WRONG the moment [boundary.exterior]
-			 * is present, where Gamma carries the Gegenbauer trace
-			 * `sum a_n C_n` that setExteriorDatum() deposits as a load.
-			 *
-			 * LEFT AT ZERO, eta_5 COMPARES psi* AGAINST A CONDITION NOBODY
-			 * IMPOSED, and the term does not merely become inaccurate -- it
-			 * DIVERGES. eta_5^2 carries an h_e^-1 weight, so an O(1) per-face
-			 * mismatch contributes one copy of its square per face and eta_5
-			 * grows as sqrt( faces ): measured under near-uniform refinement,
-			 * 2.864e-01, 4.262e-01, 6.151e-01, 8.787e-01 over 71, 142, 282, 570
-			 * faces, a ratio settling on 1.429 against sqrt( 2 ) = 1.414. Passing
-			 * the datum takes eta_5 from 2.864e-01 to 1.554e-04 -- a factor of
-			 * 1844 -- and eta from RISING ( 3.100e-01 -> 5.519e-01 ) to falling
-			 * ( 1.186e-01 -> 7.530e-02 ) over the same three cycles.
-			 *
-			 * AND IT WAS CORRUPTING THE MARKING, NOT ONLY THE NUMBER. The loop
-			 * spent its budget crowding Gamma_h against an indicator measuring
-			 * nothing: 33 and 68 elements marked against 13 and 29 once repaired.
-			 * That is the "refines the wrong elements" failure Estimator.hpp
-			 * warns about, in production.
-			 *
-			 * Rebuilt every cycle for the reason above: `a` moves with the
-			 * Newton, so a hoisted lambda would carry the previous cycle's trace.
-			 *
-			 * AND UNDER [conductors] THE DATUM IS THE REMAINDER'S, `sum a_n C_n
-			 * - psi_c`, BECAUSE THAT IS WHAT THE LOAD CARRIES. The modal sum is
-			 * the PHYSICAL flux on Gamma, and prepare() transfers it less psi_c
-			 * since the solved field is psi_p (CS-3's Dirichlet half). Left
-			 * physical, eta_5 compares psi*_p against a trace the solve never
-			 * imposed, off by psi_c on Gamma, and it is the divergence above
-			 * again: on examples/mirror-rotating.toml with three adaptive
-			 * cycles, eta_5 read 2.68, 3.58, 4.49 against eta_1's 1.48e-02, so
-			 * eta ROSE, the marking chased eta_5's faces, and eta_1 to eta_4
-			 * did not move in the fifth digit. Shifted, eta_5 is 2.0e-05.
-			 * RotatingMirrorAdaptive is the regression, MEASUREMENTS.md
-			 * M-279. conductorPsi() is EXACTLY ZERO without a split, so every
-			 * other run builds the datum it always built.
-			 */
-			if ( exterior )
-			{
-				meq::ExteriorDtN const *dtn = exterior.get();
-				std::vector<double> const *a = &solver->exteriorCoefficients();
-				meq::GradShafranovSolver const *solved = solver.get();
-				datum = solver->transferredDatum(
-					[ dtn, a, solved ]( mfem::Vector const &x )
-				{
-					double total = 0.0;
-					for ( std::size_t m = 0; m < a->size(); ++m )
-						total += ( *a )[ m ]*dtn->basis(
-							meq::ExteriorDtN::firstMode() + static_cast<int>( m ),
-							x( 0 ), x( 1 ) );
-					return total - solved->conductorPsi( x( 0 ), x( 1 ) );
-				} );
-			}
-			else
-			{
-				datum = solver->transferredDatum();
-			}
-			estimator.setTransferredBoundary( *gammaHMarker, datum.get() );
-		}
-		if ( exterior )
-			estimator.setExteriorCoupling( exterior.get() );
-
-		mfem::Vector const &local = estimator.GetLocalErrors();
-		record.eta = estimator.GetTotalError();
-
+		bool const servesTarget = servedStop();
+		double const aim = adapt.sessionMargin*config->getAccuracy().target;
+		record.interiorEstimate = estimate.interior;
+		double const stopping = stopEstimate( record.eta, record.interiorEstimate, record.label );
 		mfem::Array<int> marked;
 		bool const lastCycle = cycle + 1 == maxCycles;
-		bool const reachedTarget = record.eta <= adapt.targetError;
+		bool const reachedTarget = stopping <= stopAim();
+		/// The label term's threshold, the one-shot marking's too (below).
+		double labelThreshold = aim;
+		// PROBE: MEQ_PROBE_LABEL_THRESHOLD, the label term's threshold given
+		// apart from [accuracy] Target, which also sets the cut rule's
+		// orders and the band's tolerances: to measure the marking alone.
+		if ( char const *probe = std::getenv( "MEQ_PROBE_LABEL_THRESHOLD" ) )
+			labelThreshold = std::strtod( probe, nullptr );
 
-		if ( !lastCycle && !reachedTarget )
+		// Against Target, eta marks only while it is above the aim itself:
+		// a mesh whose interior already meets it is refined by the label
+		// term alone.
+		if ( !lastCycle && !reachedTarget && ( !servesTarget || record.interiorEstimate > aim ) )
 		{
 			markElements( adapt.strategy, adapt.theta, local, marked );
 
@@ -7911,10 +8771,7 @@ int meq::Run::Impl::solve()
 			 */
 			if ( exterior )
 			{
-				mfem::Vector boundary( estimator.localSquares(
-					meq::ResidualEstimator::Term::Transmission ) );
-				for ( int e = 0; e < boundary.Size(); ++e )
-					boundary( e ) = std::sqrt( boundary( e ) );
+				mfem::Vector const &boundary = estimate.boundary;
 
 				mfem::Array<int> boundaryMarked;
 				markElements( adapt.strategy, adapt.theta, boundary, boundaryMarked );
@@ -7937,6 +8794,82 @@ int meq::Run::Impl::solve()
 				}
 				marked.Sort();
 			}
+		}
+
+		/// The one-shot marking's origins and the collection it samples them
+		/// in, which outlives this cycle's solver.
+		std::vector<LabelOrigin> origins;
+		std::unique_ptr<mfem::FiniteElementCollection> originCollection;
+		if ( !lastCycle && !reachedTarget )
+		{
+			/*
+			 * THE LABEL TERM MARKS ON ITS OWN THRESHOLD, IN THE SERVED SLOTS'
+			 * UNITS, and the sets are unioned (ADAPTIVE-SESSION-PLAN.md
+			 * section 3.2, The composition): every element a label cuts whose
+			 * e_K exceeds rho [accuracy] Target. eta is an energy norm and the
+			 * label slots are pointwise on the label lines, where the O( h )
+			 * gradient error is the whole error, so a Doerfler competition on
+			 * eta passes them by (M-641) and the two are never summed.
+			 */
+			{
+				std::vector<char> already( static_cast<std::size_t>( local.Size() ), 0 );
+				for ( int i = 0; i < marked.Size(); ++i )
+					already[ static_cast<std::size_t>( marked[ i ] ) ] = 1;
+				for ( int e = 0; e < estimate.label.Size(); ++e )
+					if ( estimate.label( e ) > labelThreshold && !already[ static_cast<std::size_t>( e ) ] )
+					{
+						already[ static_cast<std::size_t>( e ) ] = 1;
+						marked.Append( e );
+						++record.labelMarked;
+					}
+				marked.Sort();
+			}
+
+			/*
+			 * AND AGAINST TARGET, IN ONE SHOT (section 3.3): an element the
+			 * term marks more than one refinement's worth above its threshold
+			 * is refined along the label until the prediction meets it, before
+			 * the next solve (refineAlongLabels()), within the refinements the
+			 * loop has left. On the curved path the refinement is the
+			 * background's (AdaptiveDomain), and an origin is traced through
+			 * it from the background element under it, whose vertices are
+			 * the computational element's in the same order (SubMesh keeps
+			 * them; an origin where they are not is left out). Only under
+			 * [adaptivity] OneShot, off by default (M-685).
+			 */
+			bool const oneShot = servesTarget && adapt.oneShot;
+			if ( oneShot && estimate.labelEstimate > labelThreshold )
+			{
+				origins = labelOrigins( *solver, *solveMesh, estimate.label, labelThreshold, adapt.labelRate );
+				if ( domain )
+				{
+					mfem::Mesh const &background = domain->background();
+					mfem::Array<int> const &parent = domain->computational().GetParentElementIDMap();
+					std::vector<LabelOrigin> traced;
+					for ( LabelOrigin &o : origins )
+					{
+						int const b = parent[ o.element ];
+						mfem::Array<int> mine, theirs;
+						solveMesh->GetElementVertices( o.element, mine );
+						background.GetElementVertices( b, theirs );
+						bool same = mine.Size() == theirs.Size();
+						for ( int j = 0; same && j < mine.Size(); ++j )
+						{
+							double const *x = solveMesh->GetVertex( mine[ j ] );
+							double const *y = background.GetVertex( theirs[ j ] );
+							same = x[ 0 ] == y[ 0 ] && x[ 1 ] == y[ 1 ];
+						}
+						if ( !same )
+							continue;
+						o.element = b;
+						traced.push_back( std::move( o ) );
+					}
+					origins.swap( traced );
+				}
+				if ( !origins.empty() )
+					originCollection.reset( mfem::FiniteElementCollection::New(
+						solver->potentialSpace().FEColl()->Name() ) );
+			}
 
 			record.marked = marked.Size();
 		}
@@ -7952,7 +8885,7 @@ int meq::Run::Impl::solve()
 		// (ER-2). The table needs only the geometry
 		// here -- the frame carries rows, not currents -- so the file's
 		// currents stand in for the solved ones the `.nc` gets.
-		if ( series )
+		if ( series && !adaptWarm )
 		{
 			mfem::GridFunction cycleField( solver->flux().FESpace() );
 			meq::poloidalField( solver->flux(), cycleField );
@@ -7967,17 +8900,28 @@ int meq::Run::Impl::solve()
 
 		if ( reachedTarget )
 		{
-			std::printf( "MEQ: eta = %.4e is at or below TargetError = %.4e "
-			             "after %d cycle%s\n", record.eta, adapt.targetError,
-			             cycle + 1, cycle == 0 ? "" : "s" );
+			if ( servesTarget )
+				std::printf( "MEQ: E = max( the interior = %.4e, the label term = %.4e ) is at or below "
+				             "SessionMargin x Target = %.4e after %d cycle%s\n", record.interiorEstimate,
+				             record.label, stopAim(), cycle + 1, cycle == 0 ? "" : "s" );
+			else
+				std::printf( "MEQ: eta = %.4e is at or below TargetError = %.4e "
+				             "after %d cycle%s\n", record.eta, adapt.targetError,
+				             cycle + 1, cycle == 0 ? "" : "s" );
 			break;
 		}
 		if ( lastCycle )
 		{
-			std::printf( "MEQ: reached MaxIterations = %d with eta = %.4e, above "
-			             "TargetError = %.4e. The answer is the finest one "
-			             "computed, not a converged one.\n",
-			             maxCycles, record.eta, adapt.targetError );
+			if ( servesTarget )
+				std::printf( "MEQ: reached MaxIterations = %d with E = max( the interior = %.4e, the label "
+				             "term = %.4e ) above SessionMargin x Target = %.4e. The answer is the "
+				             "finest one computed, not a converged one.\n",
+				             maxCycles, record.interiorEstimate, record.label, stopAim() );
+			else
+				std::printf( "MEQ: reached MaxIterations = %d with eta = %.4e, above "
+				             "TargetError = %.4e. The answer is the finest one "
+				             "computed, not a converged one.\n",
+				             maxCycles, record.eta, adapt.targetError );
 			break;
 		}
 		if ( marked.Size() == 0 )
@@ -7995,40 +8939,9 @@ int meq::Run::Impl::solve()
 		 * IN PLACE, so the coarse mesh ceases to exist a few lines below and a
 		 * borrowed pointer would dangle rather than merely go stale -- hence a
 		 * deep copy of the mesh and not a reference to it.
-		 *
-		 * Reset in dependency order. previousSpace holds raw pointers to the mesh
-		 * and the collection, so replacing either first would leave it pointing
-		 * at freed memory even though nothing reads it in between.
 		 */
-		previousPath.reset();
-		previousFlux.reset();
-		previousFluxSpace.reset();
-		previousPotential.reset();
-		previousSpace.reset();
-		previousMesh.reset();
-		previousCollection.reset( mfem::FiniteElementCollection::New(
-			solver->potential().FESpace()->FEColl()->Name() ) );
-		previousMesh = std::make_unique<mfem::Mesh>( *solveMesh );
-		previousSpace = std::make_unique<mfem::FiniteElementSpace>(
-			previousMesh.get(), previousCollection.get() );
-		previousPotential = std::make_unique<mfem::GridFunction>( previousSpace.get() );
-		*previousPotential = solver->potential();
-		// q_h too, on the curved path, where the refined mesh has nodes in the
-		// band this one leaves to Gamma: the warm start continues psi across
-		// it with the flux, as the extension carries the datum.
-		if ( domain )
-		{
-			mfem::GridFunction const &flux = solver->flux();
-			previousFluxCollection.reset( mfem::FiniteElementCollection::New(
-				flux.FESpace()->FEColl()->Name() ) );
-			previousFluxSpace = std::make_unique<mfem::FiniteElementSpace>(
-				previousMesh.get(), previousFluxCollection.get(), flux.FESpace()->GetVDim(),
-				flux.FESpace()->GetOrdering() );
-			previousFlux = std::make_unique<mfem::GridFunction>( previousFluxSpace.get() );
-			*previousFlux = flux;
-			previousSearchLength = pathSearchLength;
-			previousGammaH = domain->gammaHAttribute();
-		}
+		keepPreviousAnswer( *solver, *solveMesh, domain != nullptr, pathSearchLength,
+		                    domain ? domain->gammaHAttribute() : 0 );
 
 		// EVERYTHING BUILT ON THIS MESH DIES FIRST. See the declarations above.
 		solver.reset();
@@ -8037,14 +8950,32 @@ int meq::Run::Impl::solve()
 
 		try
 		{
+			RefinementPath route;
 			if ( domain )
 			{
 				domain->refine( marked );
+				meq::AdaptiveDomain *held = domain.get();
+				route.refinementMesh = [ held ]() -> mfem::Mesh const & { return held->background(); };
+				route.solveMesh = [ held ]() -> mfem::Mesh & { return held->computational(); };
+				route.refinementElement = [ held ]( int e ) { return held->computational().GetParentElementIDMap()[ e ]; };
+				route.refine = [ held ]( mfem::Array<int> const &list ) { held->refine( list ); };
 			}
 			else
 			{
 				// Conforming refinement, so it propagates beyond the marked set.
 				solveMesh->GeneralRefinement( marked );
+				mfem::Mesh *held = solveMesh;
+				route.refinementMesh = [ held ]() -> mfem::Mesh const & { return *held; };
+				route.solveMesh = [ held ]() -> mfem::Mesh & { return *held; };
+				route.refinementElement = []( int e ) { return e; };
+				route.refine = [ held ]( mfem::Array<int> const &list ) { held->GeneralRefinement( list ); };
+			}
+			if ( originCollection )
+			{
+				Cycle &last = history.back();
+				last.oneShotPasses = refineAlongLabels(
+					route, origins, *originCollection->FiniteElementForGeometry( mfem::Geometry::TRIANGLE ),
+					labelThreshold, adapt.labelRate, maxCycles - 2 - cycle, last.oneShotRefined );
 			}
 		}
 		catch ( std::exception const &error )
@@ -8147,12 +9078,8 @@ int meq::Run::Impl::solve()
 			             "abs( z ) <= %g, live within Newton\n",
 			             config->getSource().axialEdge );
 		else if ( config->getSource().confinesToPlasma() )
-			std::printf( "MEQ: the plasma support %s: F = 0 wherever the "
-			             "normalised flux is non-positive\n",
-			             supportSweeps > 0
-			                 ? "is FIXED within each solve and re-decided "
-			                   "between them"
-			                 : "MOVES" );
+			std::printf( "MEQ: the plasma support MOVES: F = 0 wherever the "
+			             "normalised flux is non-positive\n" );
 
 		Cycle const &last = history.back();
 		/*
@@ -8484,15 +9411,34 @@ int meq::Run::Impl::solve()
 				             solver->xPointWasLocated()
 				                 ? "" : "; IT LEFT THE MESH -- the value is the "
 				                        "last one inside it" );
+				/*
+				 * A SADDLE THE PLASMA REACHES ABOVE psi_bnd. The border closes
+				 * psi_bnd on the saddle it was seeded at; another saddle the
+				 * component reaches at a higher flux bounds the plasma first, so
+				 * the reported X-point is not the plasma's (M-814).
+				 */
+				for ( auto const &saddle : solver->plasmaSaddles() )
+					if ( saddle.psiN > plasmaSaddleWarning )
+						std::printf( "     WARNING: the plasma reaches a saddle at ( %.4f, %.4f ), %.2e above "
+						             "psi_bnd in Psi_N,\n"
+						             "     so it is bounded there and not at the X-point psi_bnd is "
+						             "closed on. On an up-down\n"
+						             "     symmetric machine this is the mesh's asymmetry; otherwise "
+						             "seed [boundary.xpoint] at that\n"
+						             "     saddle, or refine the mesh about both, which can be one "
+						             "null under-resolved.\n",
+						             saddle.r, saddle.z, saddle.psiN );
 			}
-			if ( sweepsRun > 0 )
-				std::printf( "     the plasma support took %d sweep%s and %s\n",
-				             sweepsRun, sweepsRun == 1 ? "" : "s",
-				             supportSettled
-				                 ? "settled"
-				                 : "DID NOT SETTLE -- raise [solver] "
-				                   "PlasmaSupportSweeps, and see whether it is "
-				                   "alternating rather than converging" );
+			// THE DECISIONS (EDGE-NEWTON-PLAN.md section 2.5): how often the
+			// plasma component or the limiter contact changed between accepted
+			// iterates, how often the safeguard held one, and how often a held
+			// one was released at convergence.
+			std::printf( "     decisions: %d flip%s, %d hold%s, %d release%s%s\n", solver->decisionFlips(),
+			             solver->decisionFlips() == 1 ? "" : "s", solver->decisionHolds(),
+			             solver->decisionHolds() == 1 ? "" : "s", solver->decisionReleases(),
+			             solver->decisionReleases() == 1 ? "" : "s",
+			             branchSteps > 0 ? ( "; the branch stage took " + std::to_string( branchSteps )
+			                                 + " Newton steps" ).c_str() : "" );
 		}
 		// Every bordered run, fixed boundary too, and outside the block above.
 		if ( answerCrawl >= crawlWarning )
@@ -9083,7 +10029,10 @@ int meq::Run::Impl::solve()
 					}
 					// The ratio reads B as |q| and the isotropic operator's
 					// current: true where Delta vanishes. The angle holds.
-					if ( throat.largestAnisotropy > 0.0 )
+					if ( throat.largestAnisotropy > 0.0 && config->getSource().anisotropy.isClosure() )
+						std::printf( "     the closure's abs( Delta ) on the box's ends is up to %.3e, by which abs( q ), the "
+						             "throat's B, is not the field\n", throat.largestAnisotropy );
+					else if ( throat.largestAnisotropy > 0.0 )
 					{
 						std::fflush( stdout );
 						std::fprintf( stderr,
@@ -9224,15 +10173,18 @@ int meq::Run::Impl::solve()
 					"     Such an element's local problem is singular, and the equilibrium\n"
 					"     converged to may be a SPURIOUS one: GF1 at a fixed tau0 = 3 lands\n"
 					"     6.1e-4 from the resolved answer this way (MEASUREMENTS.md M-560).\n"
-					"     This run's tau is fixed%s. [discretisation]\n"
-					"     TauFollowsReaction = theta raises tau where the reaction needs it\n"
+					"     This run's tau is fixed%s.\n"
+					"     [discretisation] TauFollowsReaction = theta raises tau where the\n"
+					"     reaction needs it%s\n"
 					"     and keeps every element below the criterion: the host's default,\n"
 					"     theta = %g, with no Tau key in the file (M-348, M-349). A finer\n"
 					"     mesh or a larger Tau also lowers the ratio. Nothing has been\n"
 					"     written.\n",
 					config->getDiscretisation().tauGiven ? " (the file sets Tau)"
 					: deviceGiven ? " (under --device the following tau is not solved)"
+					: heldSource() ? " (a held plasma's is)"
 					: " (a q-driven run does not take the following tau)",
+					heldSource() ? " (not a held plasma's: a larger Tau is its way)," : "",
 					meq::DiscretisationConfig::defaultTauFollowsReaction );
 				return SolveFailed;
 			}
@@ -9243,18 +10195,22 @@ int meq::Run::Impl::solve()
 			std::printf( "\n  the adaptive loop: %s marking at %.2f\n",
 			             adapt.strategy == meq::MarkingStrategy::Doerfler
 			                 ? "Doerfler" : "maximum", adapt.theta );
-			std::printf( "  %6s %8s %8s %8s %6s %12s %5s\n",
-			             "cycle", "elem", "trace", "marked", "wide", "eta", "it" );
+			std::printf( "  %6s %8s %8s %8s %6s %12s %5s %12s %8s %12s %8s\n",
+			             "cycle", "elem", "trace", "marked", "wide", "eta", "it", "label", "by label",
+			             "interior", "one-shot" );
 			for ( std::size_t c = 0; c < history.size(); ++c )
 			{
 				Cycle const &e = history[ c ];
-				std::printf( "  %6zu %8d %8d %8d %6d %12.4e %5d%s\n",
+				std::printf( "  %6zu %8d %8d %8d %6d %12.4e %5d %12.4e %8d %12.4e %8d%s\n",
 				             c, e.elements, e.traceDofs, e.marked, e.widened,
-				             e.eta, e.iterations,
+				             e.eta, e.iterations, e.label, e.labelMarked, e.interiorEstimate, e.oneShotRefined,
 				             e.globalised ? ( e.rung[ 0 ] == 'b' ? "  bP->N"
 				                                                 : "  P->N" )
 				                          : "" );
 			}
+			if ( deviceGiven && labelDeviceCut + labelHostCut > 0 )
+				std::printf( "  label terms on the cut rule: %ld cut elements on the device route, %ld in the "
+				             "host loop\n", labelDeviceCut, labelHostCut );
 			std::fflush( stdout );
 		}
 
@@ -9432,37 +10388,31 @@ int meq::Run::Impl::sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction 
 	 * ::poloidalField() is the one entry point that takes the limit.
 	 */
 	if ( conductorField )
-	{
-		for ( int j = 0; j < sampler.nodesZ(); ++j )
-			for ( int i = 0; i < sampler.nodesR(); ++i )
-			{
-				if ( !sampler.located( i, j ) )
-					continue;
-				// j*nR + i, R fastest: meq::GridSampler's own layout and
-				// the NetCDF file's, taken from the accessor rather than
-				// recomputed, so a change of ordering cannot silently
-				// transpose this addition against the samples above.
-				std::size_t const node =
-					static_cast<std::size_t>( j )
-					*static_cast<std::size_t>( sampler.nodesR() )
-					+ static_cast<std::size_t>( i );
-				double const radius = sampler.nodeR( i, j );
-				double const z = sampler.nodeZ( i, j );
-				psi[ node ] += conductorField->psi( radius, z );
-				double dbR = 0.0;
-				double dbZ = 0.0;
-				conductorField->poloidalField( radius, z, dbR, dbZ );
-				bR[ node ] += dbR;
-				bZ[ node ] += dbZ;
-			}
-	}
+		forEachIndex( static_cast<std::size_t>( sampler.nodesZ() )*static_cast<std::size_t>( sampler.nodesR() ),
+		              [ & ]( std::size_t node )
+		{
+			// j*nR + i, R fastest: meq::GridSampler's own layout and the NetCDF
+			// file's.
+			int const i = static_cast<int>( node % static_cast<std::size_t>( sampler.nodesR() ) );
+			int const j = static_cast<int>( node/static_cast<std::size_t>( sampler.nodesR() ) );
+			if ( !sampler.located( i, j ) )
+				return;
+			double const radius = sampler.nodeR( i, j );
+			double const z = sampler.nodeZ( i, j );
+			psi[ node ] += conductorField->psi( radius, z );
+			double dbR = 0.0;
+			double dbZ = 0.0;
+			conductorField->poloidalField( radius, z, dbR, dbZ );
+			bR[ node ] += dbR;
+			bZ[ node ] += dbZ;
+		} );
 
 	/*
 	 * AND 1 - Delta DIVIDED OUT, under [source.anisotropy] (ANISOTROPY-PLAN.md
 	 * AN-6f). q is ( 1 - Delta )/R grad psi there, and beside the split the
 	 * remainder's q_p and the conductors' exact q_c sum to the total's, so
 	 * what is sampled above is ( 1 - Delta ) B, Delta read at the node's own
-	 * total psi. Nothing changes where Delta is zero, which is everywhere
+	 * total psi, and at the B that gives where it reads one. Nothing changes where Delta is zero, which is everywhere
 	 * outside the plasma.
 	 */
 	if ( solver->anisotropy() != nullptr )
@@ -9475,12 +10425,76 @@ int meq::Run::Impl::sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction 
 					static_cast<std::size_t>( j )
 					*static_cast<std::size_t>( sampler.nodesR() )
 					+ static_cast<std::size_t>( i );
-				double const delta = solver->anisotropyDelta( sampler.nodeR( i, j ),
-				                                              sampler.nodeZ( i, j ), psi[ node ] );
+				double const delta = meq::anisotropyAtFlux(
+					solver->anisotropyPoint( sampler.nodeR( i, j ), sampler.nodeZ( i, j ), psi[ node ] ),
+					std::hypot( bR[ node ], bZ[ node ] ) );
 				bR[ node ] /= 1.0 - delta;
 				bZ[ node ] /= 1.0 - delta;
 			}
+	// And under a held plasma, whose Delta is its pressure's at the B sought.
+	if ( meq::PressureSource const *const held = heldSource() )
+		forEachIndex( psi.size(), [ & ]( std::size_t node )
+		{
+			int const i = static_cast<int>( node % static_cast<std::size_t>( sampler.nodesR() ) );
+			int const j = static_cast<int>( node/static_cast<std::size_t>( sampler.nodesR() ) );
+			if ( !sampler.located( i, j ) || !solver->elementInPlasma( sampler.elementAt( i, j ) ) )
+				return;
+			double const weight = held->evaluate( sampler.nodeR( i, j ), sampler.nodeZ( i, j ), psi[ node ],
+			                                      std::hypot( bR[ node ], bZ[ node ] ) ).weight;
+			bR[ node ] *= weight;
+			bZ[ node ] *= weight;
+		} );
 	return extended;
+}
+
+/*
+ * UNDER [source.anisotropy], B AT q's NODES. @a field comes in as q relabelled,
+ * the remainder's beside a split, and leaves as the field less the conductors':
+ * the total q over 1 - Delta, relabelled, less psi_c's. Delta is read at the
+ * node's total psi, off psi*. Unchanged to the bit where Delta is zero.
+ */
+void meq::Run::Impl::divideAnisotropyOut( mfem::GridFunction &field ) const
+{
+	if ( solver->anisotropy() == nullptr )
+		return;
+	mfem::FiniteElementSpace const &space = *field.FESpace();
+	mfem::GridFunction const &potential = solver->postProcessedPotential();
+	potential.HostRead();
+	double *const values = field.HostReadWrite();
+	forEachIndex( static_cast<std::size_t>( space.GetNE() ), [ & ]( std::size_t element )
+	{
+		int const e = static_cast<int>( element );
+		thread_local mfem::IsoparametricTransformation map;
+		thread_local mfem::Array<int> dofs, potentialDofs;
+		thread_local mfem::Vector shape, local, point;
+		space.GetMesh()->GetElementTransformation( e, &map );
+		space.GetElementDofs( e, dofs );
+		potential.FESpace()->GetElementDofs( e, potentialDofs );
+		potential.GetSubVector( potentialDofs, local );
+		mfem::FiniteElement const &richer = *potential.FESpace()->GetFE( e );
+		shape.SetSize( richer.GetDof() );
+		mfem::IntegrationRule const &nodes = space.GetFE( e )->GetNodes();
+		for ( int i = 0; i < nodes.GetNPoints(); ++i )
+		{
+			map.SetIntPoint( &nodes.IntPoint( i ) );
+			map.Transform( nodes.IntPoint( i ), point );
+			richer.CalcShape( nodes.IntPoint( i ), shape );
+			double psi = shape*local, conductorR = 0.0, conductorZ = 0.0;
+			if ( conductorField )
+			{
+				psi += conductorField->psi( point( 0 ), point( 1 ) );
+				conductorField->poloidalField( point( 0 ), point( 1 ), conductorR, conductorZ );
+			}
+			double &r = values[ space.DofToVDof( dofs[ i ], 0 ) ];
+			double &z = values[ space.DofToVDof( dofs[ i ], 1 ) ];
+			double const delta = meq::anisotropyAtFlux( solver->anisotropyPoint( point( 0 ), point( 1 ), psi ),
+			                                            std::hypot( r + conductorR, z + conductorZ ) );
+			double const share = delta/( 1.0 - delta );
+			double const moreR = share*( r + conductorR ), moreZ = share*( z + conductorZ );
+			r += moreR;
+			z += moreZ;
+		}
+	} );
 }
 
 /*
@@ -9826,6 +10840,12 @@ meq::InverseBandFamilyTangent const &meq::Run::mirrorFamilyTangent()
 		throw std::logic_error( "meq::Run::mirrorFamilyTangent(): there is no solved state" );
 	if ( !impl->config->getSource().supportIsBox() )
 		throw std::logic_error( "meq::Run::mirrorFamilyTangent(): the family is a box mirror's" );
+	if ( impl->heldInForce )
+		throw std::runtime_error( "meq::Run::mirrorFamilyTangent(): this state is a held plasma's (SessionInput::held), "
+		                          "whose lines have no tangent yet (ANISOTROPY-PLAN.md AN-7)" );
+	if ( impl->solver->anisotropy() != nullptr )
+		throw std::runtime_error( "meq::Run::mirrorFamilyTangent(): this run's operator carries [source.anisotropy]'s "
+		                          "1 - Delta, and its lines have no tangent" );
 	Impl &m = *impl;
 	meq::MirrorGeometry const family = m.bandMirror();
 	if ( m.familyTangent && m.familyTangentBand == m.solvedBand )
@@ -9980,7 +11000,8 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 		out.data.flux = psi;
 	}
 
-	// F's direction at the source nodes, at each node's own psi: the labels'
+	// F's direction at every node of the band, at its own psi -- those whose
+	// rows hold the equation, then the rest, which dV'/dpsi reads: the labels'
 	// normalisation derivatives and the gauge's crossing derivatives
 	// ( dF/dW phi_k + dF/dW' phi_k' ) R_0k dR_0k, as the bordered Newton's
 	// columns read them (assembleGaugeColumns()); the tables', the unknowns'.
@@ -9996,7 +11017,7 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 		bool const tablesMove = std::any_of( inputs.tableDirection.begin(), inputs.tableDirection.end(),
 		                                     []( double d ) { return d != 0.0; } );
 		std::vector<meq::TableDerivative> local;
-		for ( std::size_t node : meq::inverseBandSourceNodes( solution ) )
+		auto const directionAt = [ & ]( std::size_t node )
 		{
 			double const radius = solution.radius[ node ], z = solution.z[ node ];
 			double const psi = solution.psiAxis.nodes[ node/ns ];
@@ -10036,8 +11057,12 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 				change += dOmega[ 0 ]*( *unknownDirection.rotation )( x )
 				          + dOmega[ 1 ]*unknownDirection.rotation->prime( x );
 			}
-			out.data.source.push_back( change );
-		}
+			return change;
+		};
+		for ( std::size_t node : meq::inverseBandSourceNodes( solution ) )
+			out.data.source.push_back( directionAt( node ) );
+		for ( std::size_t node : meq::inverseBandUnsolvedNodes( solution ) )
+			out.data.unsolvedSource.push_back( directionAt( node ) );
 	}
 
 	// The band's levels ride the labels.
@@ -10137,12 +11162,15 @@ meq::MirrorGeometry meq::Run::mirrorFamilyOfState( MirrorState const &state )
 		meq::solveInverseBand( problem, meq::fieldBandOptions( requested ), base.solution.radius, base.solution.z );
 	meq::BandFamilyOptions const options = m.familyOptions( m.mirrorDecisions.lines, m.mirrorDecisions.nodes,
 	                                                        poloidal );
-	return meq::inverseBandFamily( solution, state.psiInner, state.psiBoundary, base.bandEdge,
+	return meq::inverseBandFamily( problem, solution, state.psiInner, state.psiBoundary, base.bandEdge,
 	                               m.config->getSource().axialEdge, base.innerVolumeOffset, base.ends, options );
 }
 
 std::vector<meq::SplineProfile const *> meq::Run::Impl::slotSplines( std::vector<std::string> const &slots ) const
 {
+	if ( heldInForce )
+		throw std::logic_error( "meq::Run: this state is a held plasma's (SessionInput::held), whose source reads no "
+		                        "table and which has no response yet (ANISOTROPY-PLAN.md AN-7)" );
 	std::vector<meq::SplineProfile const *> out;
 	for ( std::string const &slot : slots )
 	{
@@ -10518,6 +11546,8 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 			for ( std::size_t j = 0; j < s.radiusPrime.size(); ++j )
 				radiusX.push_back( s.radiusPrime[ j ]*dPsiDx + held.radiusPrime[ j ]*dDPsiDx );
 			line.radiusX = radiusX;
+			for ( std::size_t j = 0; j < s.zPrime.size(); ++j )
+				line.zX.push_back( s.zPrime[ j ]*dPsiDx + held.zPrime[ j ]*dDPsiDx );
 			for ( std::size_t j = 0; j < s.fieldPrime.size(); ++j )
 				line.fieldX.push_back( s.fieldPrime[ j ]*dPsiDx + held.fieldPrime[ j ]*dDPsiDx );
 			if ( content != nullptr )
@@ -10719,11 +11749,29 @@ meq::BandFlux meq::Run::Impl::bandFlux()
 	return meq::inverseBandFlux( solver->continuousPotential(), solver->conductorField() );
 }
 
+namespace
+{
+	/**
+	 * @a psi AS THE PLASMA'S OWN: a round-off's clearance inside the labels
+	 * where it is on one or past it. Delta is zero off the open interval
+	 * between them, where its tables need not end at zero, so at a label the
+	 * plasma's limit is read there (MEASUREMENTS.md M-826).
+	 */
+	double insideTheLabels( double psi, double psiInner, double psiBoundary )
+	{
+		constexpr double clear = 1.0e-10;
+		double const span = psiBoundary - psiInner;
+		return psiInner + std::clamp( ( psi - psiInner )/span, clear, 1.0 - clear )*span;
+	}
+}
+
 /*
  * THE BAND'S PROBLEM on psi_N in [ alpha, 1 - alpha ] of the solved labels:
  * its flux bandFlux()'s, F the solve's own scaledFInsidePlasma() with its
  * exact slopes, its ends the box's planes |z| = AxialEdge (meshed or not,
- * the ends are those planes: meq::throatPlane()), and the rays' bracket.
+ * the ends are those planes: meq::throatPlane()), and the rays' bracket; its
+ * even part where the coils are marked their own image ([conductors]
+ * UpDownSymmetric).
  */
 meq::InverseBandProblem meq::Run::Impl::bandProblem( double alpha, meq::BandEnds &ends,
                                                      meq::BandWarmStartOptions &rays )
@@ -10737,9 +11785,6 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
                                                        meq::BandWarmStartOptions &rays, double psiInner,
                                                        double psiBoundary, meq::BandFlux flux )
 {
-	if ( solver->anisotropy() != nullptr )
-		throw std::runtime_error( "meq::Run: an anisotropic run's operator carries ( 1 - Delta ), which the "
-		                          "band's inverse equation does not yet" );
 	if ( !normalised )
 		throw std::runtime_error( "meq::Run: the band needs the normalised source the solve used" );
 	if ( !( alpha >= 0.0 && alpha < 0.5 ) )
@@ -10749,6 +11794,53 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 	problem.psiOuter = psiInner + ( 1.0 - alpha )*( psiBoundary - psiInner );
 	problem.flux = std::move( flux );
 	meq::NormalisedSource const *source = normalised.get();
+	if ( meq::PressureSource const *const held = heldSource() )
+		// A HELD PLASMA'S 1 - Delta AND F, off its pressure at the map's own B.
+		problem.law = [ held ]( std::vector<double> const &psi, std::vector<double> const &,
+		                        std::vector<double> const &radius, std::vector<double> const &z,
+		                        std::vector<double> const &field, meq::BandLawValues &values )
+		{
+			values.resize( psi.size() );
+			forEachIndex( psi.size(), [ & ]( std::size_t m )
+			{
+				meq::PressureAtField const at = held->meanAtField( radius[ m ], z[ m ], psi[ m ], field[ m ] );
+				values.tension[ m ] = at.tension;
+				values.tensionByRadius[ m ] = at.tensionByRadius;
+				values.tensionByZ[ m ] = at.tensionByZ;
+				values.tensionByField[ m ] = at.tensionByField;
+				values.tensionByPsi[ m ] = at.tensionByPsi;
+				values.source[ m ] = at.source;
+				values.sourceByRadius[ m ] = at.sourceByRadius;
+				values.sourceByZ[ m ] = at.sourceByZ;
+				values.sourceByField[ m ] = at.sourceByField;
+			} );
+		};
+	else if ( solver->anisotropy() != nullptr )
+		// [source.anisotropy]'s 1 - Delta at the map's own B, beside the
+		// source's F, which reads none. ON A LABEL IT IS THE PLASMA'S LIMIT
+		// (insideTheLabels()), as F is there the plasma's own.
+		problem.law = [ source, solving = solver.get(), psiInner, psiBoundary ]( std::vector<double> const &psi, std::vector<double> const &,
+		                                                  std::vector<double> const &radius, std::vector<double> const &z,
+		                                                  std::vector<double> const &field, meq::BandLawValues &values )
+		{
+			values.resize( psi.size() );
+			forEachIndex( psi.size(), [ & ]( std::size_t m )
+			{
+				meq::AnisotropyAtField const at = meq::anisotropyAtField(
+					solving->anisotropyPoint( radius[ m ], z[ m ], insideTheLabels( psi[ m ], psiInner, psiBoundary ), true ),
+					field[ m ] );
+				values.tension[ m ] = 1.0 - at.delta;
+				values.tensionByRadius[ m ] = -at.byRadius;
+				values.tensionByZ[ m ] = -at.byZ;
+				values.tensionByField[ m ] = -at.byField;
+				values.tensionByPsi[ m ] = -at.byPsi;
+				values.source[ m ] = source->scaledFInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
+				source->scaledFInsidePlasmaSlopes( radius[ m ], z[ m ], psi[ m ], values.sourceByRadius[ m ],
+				                                   values.sourceByZ[ m ] );
+				values.sourceByField[ m ] = 0.0;
+			} );
+		};
+	else
 	{
 		problem.source = [ source ]( std::vector<double> const &psi, std::vector<double> const &,
 		                             std::vector<double> const &radius, std::vector<double> const &z,
@@ -10837,7 +11929,10 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 	}
 	if ( rays.radiusLow == 0.0 )
 		rays.radiusLow = 1.0e-3*rays.radiusHigh;
-	return problem;
+	// COILS THEIR OWN IMAGE ABOUT Z = 0 give a field that is its own to the
+	// mesh's error alone: the band is that field's even part's, solved on its
+	// upper half (the user, 2026-12-23).
+	return config->getConductors().upDownSymmetric ? meq::upDownSymmetricProblem( std::move( problem ) ) : problem;
 }
 
 std::shared_ptr<meq::Run::InverseBandResult const>
@@ -10914,11 +12009,14 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 		double const psiInner = out.psiInner, psiBoundary = out.psiBoundary, bandEdge = out.bandEdge;
 		double const axialEdge = config->getSource().axialEdge;
 		meq::BandEnds const ends = out.ends;
-		requested.delivered = [ family, psiInner, psiBoundary, bandEdge, axialEdge, ends ](
-			meq::InverseBandSolution const &solution )
+		// B's fit at one degree on every rung, the session's or the first
+		// rung's: a rung's change is then the band's and not the fit's.
+		requested.delivered = [ problem, family, psiInner, psiBoundary, bandEdge, axialEdge, ends ](
+			meq::InverseBandSolution const &solution ) mutable
 		{
-			meq::MirrorGeometry const lines = meq::inverseBandFamily( solution, psiInner, psiBoundary, bandEdge,
+			meq::MirrorGeometry const lines = meq::inverseBandFamily( problem, solution, psiInner, psiBoundary, bandEdge,
 			                                                          axialEdge, 0.0, ends, family );
+			family.fieldDegree = lines.fieldDegree;
 			std::vector<std::vector<double>> groups;
 			auto scalar = [ & ]( double meq::MirrorFieldLine::*member )
 			{
@@ -11063,7 +12161,9 @@ namespace
 	void probeBandChord( meq::Run::InverseBandResult const &last, meq::Run::InverseBandResult const &now,
 	                     double tolerance )
 	{
-		if ( !now.problem || last.solution.radius.size() != now.solution.radius.size() )
+		// A band solved on its upper half keeps that half's LU, and the chord
+		// is written for the whole.
+		if ( !now.problem || last.solution.radius.size() != now.solution.radius.size() || now.solution.upDownSymmetric )
 			return;
 		meq::InverseBandProblem const &problem = *now.problem;
 		meq::InverseBandSolution const &before = last.solution, &dense = now.solution;
@@ -11270,6 +12370,46 @@ namespace
 	}
 }
 
+namespace
+{
+	/// A band's distance from its field: its worst node's distance from psi~'s
+	/// contour of its own level (InverseBandResult::normalGap), over the band's
+	/// radial extent. Zero to the field's discretisation error for a band on
+	/// the field.
+	double bandOffField( meq::Run::InverseBandResult const &band )
+	{
+		double gap = 0.0;
+		for ( double g : band.normalGap )
+			gap = std::max( gap, std::fabs( g ) );
+		auto const [ low, high ] = std::minmax_element( band.solution.radius.begin(), band.solution.radius.end() );
+		double const extent = low != band.solution.radius.end() ? *high - *low : 0.0;
+		return extent > 0.0 ? gap/extent : std::numeric_limits<double>::infinity();
+	}
+
+	/*
+	 * A BAND IS SERVED ONLY ON ITS FIELD. The band's equations read psi~ on
+	 * the band's four sides and nowhere inside, and they can have more than
+	 * one solution: on gf1-jump's plane ends a Newton-Krylov band started
+	 * from the band at half the densities converges, resolved and to a
+	 * residual of 2e-15, to one 0.10 of its extent off psi~'s contours,
+	 * against 2e-7 for the band from the rays (MEASUREMENTS.md M-771).
+	 *
+	 * bandOffFieldRetry: a warm-started band farther off than this, and
+	 * than bandOffFieldGrowth times the band it started from, is solved again
+	 * from the rays. Bands from the rays on the shipped mirrors and gf1-jump
+	 * read 1.4e-7 to 6.3e-6, and 3.4e-4 and 2.1e-3 on gf1-jump's unadapted
+	 * k = 3 and k = 2 meshes (M-772), so a retry costs one dense band where
+	 * the field is coarse, and is never wrong.
+	 *
+	 * bandOffFieldRefusal: a band farther off than this is refused, however it
+	 * was reached: a hundredth of its width is no field's discretisation
+	 * error that any served line could meet a target through.
+	 */
+	constexpr double bandOffFieldRetry = 1.0e-4;
+	constexpr double bandOffFieldGrowth = 16.0;
+	constexpr double bandOffFieldRefusal = 1.0e-2;
+}
+
 /*
  * THE FAMILY OFF THE BAND at @a labels (psi_N, ascending; empty: the file's
  * MirrorLineCount evenly spaced): the band solved once per state and kept --
@@ -11293,6 +12433,22 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 		       || ( sigmaNodes != 0 && sigmaNodes != solution.sigmaAxis.size()/domains )
 		       || ( sigmaDomains != 0 && sigmaDomains != domains );
 	};
+	// THE RESTART FILE'S BAND, while the state is the file's: served, and
+	// the next band starts from it (fileBand), posed on this run's solver
+	// and source at its own edge, smoothness and rays' bracket.
+	if ( fileBand )
+	{
+		if ( !solvedBand && solver->newtonIterations() == 0 )
+		{
+			auto installed = std::make_shared<meq::Run::InverseBandResult>( *fileBand );
+			meq::BandWarmStartOptions rays = installed->rays;
+			installed->problem = std::make_shared<meq::InverseBandProblem const>(
+				bandProblem( installed->bandEdge, installed->ends, rays ) );
+			solvedBand = installed;
+			lastBand = solvedBand;
+		}
+		fileBand.reset();
+	}
 	if ( !solvedBand || differs( solvedBand->solution ) )
 	{
 		meq::Run::InverseBandRequest request;
@@ -11340,7 +12496,32 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 					std::printf( "PROBE band warm start refused: %s\n", failure.what() );
 			}
 		}
+		// A WARM BAND OFF ITS FIELD is solved again from the rays (above).
+		if ( solved )
+		{
+			double const off = bandOffField( *solved );
+			double const was = bandOffField( *lastBand );
+			if ( off > bandOffFieldRetry && off > bandOffFieldGrowth*was )
+			{
+				std::fflush( stdout );
+				std::fprintf( stderr,
+				              "MEQ: the band started from the last state's lies %.3e of its extent off psi~'s "
+				              "contours,\n     where that band lay %.3e: solved again from the rays "
+				              "(MEASUREMENTS.md M-771)\n", off, was );
+				solved.reset();
+			}
+		}
 		solvedBand = solved ? solved : std::make_shared<meq::Run::InverseBandResult const>( inverseBand( request ) );
+		if ( double const off = bandOffField( *solvedBand ); !( off <= bandOffFieldRefusal ) )
+		{
+			solvedBand.reset();
+			char line[ 320 ];
+			std::snprintf( line, sizeof line,
+			               "meq::Run: the band lies %.3e of its extent off psi~'s contours, above %.0e: it solves "
+			               "the band's equations and is not the field's band, so its lines are not served "
+			               "(MEASUREMENTS.md M-771)", off, bandOffFieldRefusal );
+			throw std::runtime_error( line );
+		}
 		// UNDER THE REPRODUCIBLE MODE A TANGENT FACTORS AT THE ANSWER: the
 		// dense Newton's last LU is the iterate's before it, and a band that
 		// came back without its LU (an exact restart) is refactorised at the
@@ -11383,7 +12564,7 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 	ensurePostProcessed();
 	meq::BandFamilyOptions const options = familyOptions( labels, lineNodes,
 	                                                      continuousPoloidal( solver->continuousFlux() ) );
-	meq::MirrorGeometry family = meq::inverseBandFamily( band.solution, band.psiInner, band.psiBoundary,
+	meq::MirrorGeometry family = meq::inverseBandFamily( *band.problem, band.solution, band.psiInner, band.psiBoundary,
 	                                                     band.bandEdge, config->getSource().axialEdge,
 	                                                     band.innerVolumeOffset, band.ends, options );
 	meq::BandFlux const flux = bandFlux();
@@ -11396,6 +12577,25 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 			double const gap = std::abs( psi[ j ] - line.psi );
 			line.worstResidual = std::max( line.worstResidual, gap );
 			line.fitDistance = std::max( line.fitDistance, gap/std::hypot( dR[ j ], dZ[ j ] ) );
+		}
+	}
+	// A LINE WITHOUT ONE WELL IS SERVED AND SAID: a bounce average along it is
+	// refused, and whether the well is the plasma's or the mesh's the run
+	// cannot tell.
+	{
+		auto const without = []( meq::MirrorFieldLine const &line )
+		{ return ( line.status & meq::MirrorNotOneWell ) != 0; };
+		auto const first = std::find_if( family.lines.begin(), family.lines.end(), without );
+		if ( first != family.lines.end() )
+		{
+			std::fflush( stdout );
+			std::fprintf( stderr,
+			              "MEQ: warning: along %td of %zu field lines B does not have exactly one minimum between the\n"
+			              "     throats, or R exactly one maximum, first at psi_N = %.4g: a bounce average along such\n"
+			              "     a line is refused.\n"
+			              "     Refine the mesh or raise the degree if the machine has one well.\n",
+			              std::count_if( family.lines.begin(), family.lines.end(), without ), family.lines.size(),
+			              first->normalisedFlux );
 		}
 	}
 	bandReadSeconds += elapsedSince( started ) - readStart;
@@ -11412,12 +12612,17 @@ meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const 
 	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
 	options.nodes = lineNodes != 0 ? lineNodes : static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
+	options.fieldDegree = mirrorDecisions.fieldDegree;
 	/*
-	 * B FROM q~, THE CONTINUOUS FLUX, AT THE LINE'S POINTS (the user,
-	 * 2026-11-26, D9's intent): q~ is interpolated by moments from psi*, psihat
-	 * and q* (ContinuousField.hpp) and is single-valued across element faces,
-	 * where q_h jumps -- a node crossing a face moved B_j by the jump, and E'
-	 * was one-sided there (MC-6). Relabelled to B, sampled with its gradient by
+	 * B FITTED TO q~, THE CONTINUOUS FLUX, ALONG THE LINE (the user,
+	 * 2026-11-26 and 2026-12-23), and evenly about the midplane off a band
+	 * that is its own image (bandProblemOf()). q~ is
+	 * interpolated by moments from psi*, psihat and q* (ContinuousField.hpp)
+	 * and is single-valued across element faces, where q_h jumps: a node
+	 * crossing a face moved B_j by the jump, and E' was one-sided there
+	 * (MC-6). Its slope still jumps at a face, which makes wells along a line
+	 * no deeper than the mesh's error, and the fit (InverseBandFamily.cpp's
+	 * FitRule) drops them. q~ relabelled to B is sampled with its gradient by
 	 * meq::GridSampler, psi_c's field added back: the geometry is the band's,
 	 * |B| is the solve's. Read off the map's derivatives instead, B carries the
 	 * data's round-off amplified by about N^2 (MEASUREMENTS.md M-585).
@@ -11448,6 +12653,68 @@ meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const 
 	                                      std::array<std::vector<double>, 6> &out )
 	{
 		self->sampleFieldHessian( radius, z, *poloidal, true, out );
+	};
+	meq::PressureSource const *const held = heldSource();
+	if ( held == nullptr && solver->anisotropy() == nullptr )
+		return options;
+	/*
+	 * UNDER AN ANISOTROPY q~ IS ( 1 - Delta ) B: B is the field that gives
+	 * | q~ | at the point's own psi~, along q~, and its gradient that map's
+	 * (PressureSource::fieldOf() for a held plasma, meq::fieldAlong() for
+	 * [source.anisotropy]). The second derivatives are a tangent's, which
+	 * neither has.
+	 */
+	// A LINE'S POINTS ARE THE PLASMA'S: psi~ on a label's line falls to either
+	// side of the label by the band's distance from psi~'s contour, and past it
+	// q~ would be divided by one.
+	auto const fieldOf = [ held, solving = solver.get(), psiInner = solver->psiAxis(), psiBoundary = solver->psiBoundary() ](
+		double r, double zz, double psiThere, double psiR, double psiZ, meq::PoloidalVector const &flux )
+	{
+		double const psi = insideTheLabels( psiThere, psiInner, psiBoundary );
+		if ( held != nullptr )
+			return held->fieldOf( r, zz, psi, psiR, psiZ, flux );
+		meq::FieldAtFlux const at = meq::fieldAtFlux( solving->anisotropyPoint( r, zz, psi, true ),
+		                                              std::hypot( flux.r, flux.z ) );
+		if ( !at.found )
+			throw std::runtime_error( "meq::Run: no B gives | q | = " + std::to_string( std::hypot( flux.r, flux.z ) )
+			                          + " T at ( " + std::to_string( r ) + ", " + std::to_string( zz )
+			                          + " ) under [source.anisotropy]" );
+		return meq::fieldAlong( at, flux, psiR, psiZ );
+	};
+	options.hessian = nullptr;
+	// A closure's tables are in | z |, with a corner at z = 0 that B takes up.
+	options.midplaneCorner = config->getSource().anisotropy.isClosure();
+	auto const potential = std::make_shared<meq::BandFlux const>( bandFlux() );
+	options.field = [ fieldOf, potential, flux = options.field ]( std::vector<double> const &radius, std::vector<double> const &z,
+	                                                           std::vector<double> &bR, std::vector<double> &bZ )
+	{
+		flux( radius, z, bR, bZ );
+		std::vector<double> psi, psiR, psiZ;
+		( *potential )( radius, z, psi, psiR, psiZ );
+		forEachIndex( psi.size(), [ & ]( std::size_t m )
+		{
+			meq::PoloidalVector const b = fieldOf( radius[ m ], z[ m ], psi[ m ], psiR[ m ], psiZ[ m ], { bR[ m ], bZ[ m ] } );
+			bR[ m ] = b.r;
+			bZ[ m ] = b.z;
+		} );
+	};
+	options.gradient = [ self, poloidal, fieldOf, potential, gradient = options.gradient ](
+		std::vector<double> const &radius, std::vector<double> const &z, std::vector<double> &bRR, std::vector<double> &bRZ,
+		std::vector<double> &bZR, std::vector<double> &bZZ )
+	{
+		gradient( radius, z, bRR, bRZ, bZR, bZZ );
+		std::vector<double> qR, qZ, psi, psiR, psiZ;
+		self->sampleField( radius, z, *poloidal, true, qR, qZ );
+		( *potential )( radius, z, psi, psiR, psiZ );
+		forEachIndex( psi.size(), [ & ]( std::size_t m )
+		{
+			meq::PoloidalVector const b = fieldOf( radius[ m ], z[ m ], psi[ m ], psiR[ m ], psiZ[ m ],
+			                                             { qR[ m ], qZ[ m ], bRR[ m ], bRZ[ m ], bZR[ m ], bZZ[ m ] } );
+			bRR[ m ] = b.rByR;
+			bRZ[ m ] = b.rByZ;
+			bZR[ m ] = b.zByR;
+			bZZ[ m ] = b.zByZ;
+		} );
 	};
 	return options;
 }
@@ -11589,7 +12856,12 @@ meq::MirrorGeometry meq::Run::Impl::extractedMirror()
 	meq::OutputConfig const &output = config->getOutput();
 	meq::SourceConfig const &source = config->getSource();
 	ensurePostProcessed();
-	meq::ContourTracer tracer( *solver );
+	// A line is a contour of psi~, along which q is only the direction: under an
+	// anisotropy q is ( 1 - Delta ) grad psi/R, the same direction. The tracer
+	// built on the solver refuses one, its averages reading |q| as B; the lines'
+	// B is samplesAt()'s, the anisotropy divided out.
+	meq::ContourTracer tracer( solver->continuousPotential(), solver->continuousFlux() );
+	tracer.setConductorField( solver->conductorField() );
 	tracer.setTolerance( config->getAccuracy().tracer() );
 	if ( gammaHMarker && path )
 		tracer.setBandExtension( meq::BandExtension::TransferLift, *gammaHMarker, path.get() );
@@ -11658,6 +12930,216 @@ meq::Run::ContentMomentReading meq::Run::contentMomentsOn( std::optional<Content
 	out.points = points.size();
 	out.moments = solver.contentMomentsOn( points, false );
 	return out;
+}
+
+namespace
+{
+	/*
+	 * THE BAND A BOX'S STATE SERVED, IN THE .nc BESIDE THE STATE: what an
+	 * exact restart from the file serves again, as one from a snapshot does
+	 * (Impl::resolve()), so that its lines are the session's to the bit
+	 * whichever route ([output] MirrorBandNewtonKrylov) solved the band.
+	 * Every field of meq::Run::InverseBandResult but its LU, its problem,
+	 * its ends and its timings: the problem and ends are posed again on the
+	 * restarted run's own solver (bandProblem()), and the LU is refactorised
+	 * at the answer on demand, as a snapshot's is. With the decisions the
+	 * band was solved at, so that the restarted session freezes the same
+	 * ones and serves this band rather than re-solving it. Variables and
+	 * attributes are all inverse_band_*; the integers are stored as doubles,
+	 * exactly.
+	 */
+	void writeInverseBand( meq::NetCDFWriter &writer, meq::Run::InverseBandResult const &band,
+	                       meq::MirrorDecisions const &decisions )
+	{
+		meq::InverseBandSolution const &s = band.solution;
+		std::string const p = "inverse_band_";
+		auto counts = []( std::vector<std::size_t> const &values )
+		{
+			return std::vector<double>( values.begin(), values.end() );
+		};
+		auto axis = [ & ]( std::string const &name, meq::BandAxis const &a )
+		{
+			writer.vector( p + name, p + name + "_nodes", a.nodes,
+			               "the band's " + name + " nodes", "" );
+			writer.vector( p + name + "_derivative_entry", p + name + "_derivative", a.derivative,
+			               "the band's differentiation matrix in " + name + ", row by row", "" );
+			writer.attribute( p + name + "_periodic", a.periodic ? 1.0 : 0.0 );
+			if ( !a.interfaces.empty() )
+				writer.vector( p + name + "_interface", p + name + "_interfaces", counts( a.interfaces ),
+				               "the first node of each of the band's " + name + " domains after the first", "" );
+		};
+		axis( "psi", s.psiAxis );
+		axis( "sigma", s.sigmaAxis );
+		writer.vector( p + "node", p + "radius", s.radius, "the band's nodes' R, psi-major", "m" );
+		writer.vector( p + "node", p + "z", s.z, "the band's nodes' z, psi-major", "m" );
+		writer.vector( p + "node", p + "jacobian", s.jacobian, "the band's D at its nodes", "" );
+		if ( band.fluxGap.size() == s.radius.size() && band.normalGap.size() == s.radius.size() )
+		{
+			writer.vector( p + "node", p + "flux_gap", band.fluxGap,
+			               "psi~ at each node less its line's psi", "Wb/rad" );
+			writer.vector( p + "node", p + "normal_gap", band.normalGap,
+			               "the flux gap over | grad psi~ |", "m" );
+		}
+		writer.vector( p + "psi", p + "length", s.length, "L( psi ) at each psi node", "" );
+		if ( !s.steps.empty() )
+		{
+			std::vector<double> residual, step, damping;
+			for ( meq::InverseBandStep const &one : s.steps )
+			{
+				residual.push_back( one.residual );
+				step.push_back( one.step );
+				damping.push_back( one.damping );
+			}
+			writer.vector( p + "step", p + "step_residual", residual, "each Newton step's residual", "" );
+			writer.vector( p + "step", p + "step_size", step, "each Newton step's size", "" );
+			writer.vector( p + "step", p + "step_damping", damping, "each Newton step's damping", "" );
+		}
+		if ( !s.rungs.empty() )
+		{
+			std::vector<double> psiNodes, sigmaNodes, psiTail, sigmaTail, gap, delivered, steps;
+			for ( meq::InverseBandRung const &rung : s.rungs )
+			{
+				psiNodes.push_back( static_cast<double>( rung.psiNodes ) );
+				sigmaNodes.push_back( static_cast<double>( rung.sigmaNodes ) );
+				psiTail.push_back( rung.psiTail );
+				sigmaTail.push_back( rung.sigmaTail );
+				gap.push_back( rung.gap );
+				delivered.push_back( rung.deliveredChange );
+				steps.push_back( static_cast<double>( rung.newtonSteps ) );
+			}
+			writer.vector( p + "rung", p + "rung_psi_nodes", psiNodes, "each rung's psi nodes", "" );
+			writer.vector( p + "rung", p + "rung_sigma_nodes", sigmaNodes, "each rung's sigma nodes a domain", "" );
+			writer.vector( p + "rung", p + "rung_psi_tail", psiTail, "each rung's psi tail", "" );
+			writer.vector( p + "rung", p + "rung_sigma_tail", sigmaTail, "each rung's sigma tail", "" );
+			writer.vector( p + "rung", p + "rung_gap", gap, "each rung's worst contour gap", "" );
+			writer.vector( p + "rung", p + "rung_delivered_change", delivered,
+			               "each rung's delivered change", "" );
+			writer.vector( p + "rung", p + "rung_newton_steps", steps, "each rung's Newton steps", "" );
+		}
+		writer.attribute( p + "psi_inner", band.psiInner );
+		writer.attribute( p + "psi_boundary", band.psiBoundary );
+		writer.attribute( p + "edge", band.bandEdge );
+		writer.attribute( p + "inner_volume_offset", band.innerVolumeOffset );
+		writer.attribute( p + "smooth_ends", band.ends.smooth ? 1.0 : 0.0 );
+		writer.attribute( p + "rays_radius_low", band.rays.radiusLow );
+		writer.attribute( p + "rays_radius_high", band.rays.radiusHigh );
+		writer.attribute( p + "ray_samples", static_cast<double>( band.rays.raySamples ) );
+		writer.attribute( p + "extent", s.extent );
+		writer.attribute( p + "up_down_symmetric", s.upDownSymmetric ? 1.0 : 0.0 );
+		writer.attribute( p + "unmet_delivered_change", s.unmetDeliveredChange );
+		writer.attribute( p + "delivered_tolerance", s.deliveredTolerance );
+		writer.attribute( p + "unmet_group", static_cast<double>( s.unmetGroup ) );
+		writer.attribute( p + "unmet_entry", static_cast<double>( s.unmetEntry ) );
+		writer.attribute( p + "unmet_group_size", static_cast<double>( s.unmetGroupSize ) );
+		writer.attribute( p + "krylov_refactorisations", static_cast<double>( s.krylovRefactorisations ) );
+		writer.attribute( p + "krylov_iterations", static_cast<double>( s.krylovIterations ) );
+		if ( decisions.complete() )
+		{
+			writer.vector( p + "decision_line", p + "decision_lines", decisions.lines,
+			               "psi_N of each line the session decided", "" );
+			writer.attribute( p + "decision_nodes", static_cast<double>( decisions.nodes ) );
+			writer.attribute( p + "decision_psi_nodes", static_cast<double>( decisions.bandPsiNodes ) );
+			writer.attribute( p + "decision_sigma_nodes", static_cast<double>( decisions.bandSigmaNodes ) );
+			writer.attribute( p + "decision_sigma_domains", static_cast<double>( decisions.bandSigmaDomains ) );
+			writer.attribute( p + "decision_field_degree", static_cast<double>( decisions.fieldDegree ) );
+		}
+	}
+
+	/// writeInverseBand()'s band read back, without its problem, ends and
+	/// LU (Impl::installFileBand() poses them), and its decisions where the
+	/// file has them.
+	meq::Run::InverseBandResult readInverseBand( meq::StoredEquilibrium const &file,
+	                                             meq::MirrorDecisions &decisions )
+	{
+		std::string const p = "inverse_band_";
+		auto column = [ & ]( std::string const &name ) { return file.inverseBandColumn( p + name ); };
+		auto number = [ & ]( std::string const &name ) { return file.inverseBandAttribute( p + name ); };
+		auto whole = [ & ]( std::string const &name ) { return static_cast<std::size_t>( number( name ) ); };
+		auto counts = [ & ]( std::string const &name )
+		{
+			std::vector<double> const values = column( name );
+			std::vector<std::size_t> out;
+			for ( double v : values )
+				out.push_back( static_cast<std::size_t>( v ) );
+			return out;
+		};
+		auto axis = [ & ]( std::string const &name, meq::BandAxis &a )
+		{
+			a.nodes = column( name + "_nodes" );
+			a.derivative = column( name + "_derivative" );
+			a.periodic = number( name + "_periodic" ) != 0.0;
+			a.interfaces = counts( name + "_interfaces" );
+		};
+		meq::Run::InverseBandResult band;
+		meq::InverseBandSolution &s = band.solution;
+		axis( "psi", s.psiAxis );
+		axis( "sigma", s.sigmaAxis );
+		s.radius = column( "radius" );
+		s.z = column( "z" );
+		s.jacobian = column( "jacobian" );
+		s.length = column( "length" );
+		band.fluxGap = column( "flux_gap" );
+		band.normalGap = column( "normal_gap" );
+		{
+			std::vector<double> const residual = column( "step_residual" ), step = column( "step_size" ),
+			                          damping = column( "step_damping" );
+			for ( std::size_t i = 0; i < residual.size(); ++i )
+				s.steps.push_back( meq::InverseBandStep{ residual[ i ], step[ i ], damping[ i ] } );
+		}
+		{
+			std::vector<double> const psiNodes = column( "rung_psi_nodes" ), sigmaNodes = column( "rung_sigma_nodes" ),
+			                          psiTail = column( "rung_psi_tail" ), sigmaTail = column( "rung_sigma_tail" ),
+			                          gap = column( "rung_gap" ), delivered = column( "rung_delivered_change" ),
+			                          steps = column( "rung_newton_steps" );
+			for ( std::size_t i = 0; i < psiNodes.size(); ++i )
+			{
+				meq::InverseBandRung rung;
+				rung.psiNodes = static_cast<std::size_t>( psiNodes[ i ] );
+				rung.sigmaNodes = static_cast<std::size_t>( sigmaNodes[ i ] );
+				rung.psiTail = psiTail[ i ];
+				rung.sigmaTail = sigmaTail[ i ];
+				rung.gap = gap[ i ];
+				rung.deliveredChange = delivered[ i ];
+				rung.newtonSteps = static_cast<std::size_t>( steps[ i ] );
+				s.rungs.push_back( rung );
+			}
+		}
+		band.psiInner = number( "psi_inner" );
+		band.psiBoundary = number( "psi_boundary" );
+		band.bandEdge = number( "edge" );
+		band.innerVolumeOffset = number( "inner_volume_offset" );
+		band.ends.smooth = number( "smooth_ends" ) != 0.0;
+		band.rays.radiusLow = number( "rays_radius_low" );
+		band.rays.radiusHigh = number( "rays_radius_high" );
+		band.rays.raySamples = whole( "ray_samples" );
+		s.extent = number( "extent" );
+		// A file without it is of a band solved whole.
+		s.upDownSymmetric = file.hasInverseBandAttribute( p + "up_down_symmetric" )
+		                    && number( "up_down_symmetric" ) != 0.0;
+		s.unmetDeliveredChange = number( "unmet_delivered_change" );
+		s.deliveredTolerance = number( "delivered_tolerance" );
+		s.unmetGroup = whole( "unmet_group" );
+		s.unmetEntry = whole( "unmet_entry" );
+		s.unmetGroupSize = whole( "unmet_group_size" );
+		s.krylovRefactorisations = whole( "krylov_refactorisations" );
+		s.krylovIterations = whole( "krylov_iterations" );
+		// As a snapshot's band: no LU, refactorised at the answer on demand.
+		s.factorsAtAnswer = false;
+		decisions = meq::MirrorDecisions{};
+		if ( !column( "decision_lines" ).empty() )
+		{
+			decisions.lines = column( "decision_lines" );
+			decisions.nodes = whole( "decision_nodes" );
+			decisions.bandPsiNodes = whole( "decision_psi_nodes" );
+			decisions.bandSigmaNodes = whole( "decision_sigma_nodes" );
+			decisions.bandSigmaDomains = whole( "decision_sigma_domains" );
+			// A file without it leaves the decisions incomplete, and this run
+			// makes its own.
+			if ( file.hasInverseBandAttribute( p + "decision_field_degree" ) )
+				decisions.fieldDegree = whole( "decision_field_degree" );
+		}
+		return band;
+	}
 }
 
 int meq::Run::Impl::write()
@@ -11771,6 +13253,8 @@ int meq::Run::Impl::write()
 		// rather than one order down. See Field.hpp.
 		mfem::GridFunction field( solver->flux().FESpace() );
 		meq::poloidalField( solver->flux(), field );
+		// The .nc's grid samples q relabelled and divides at its own nodes;
+		// under [source.anisotropy] what is drawn is B, put in place after it.
 
 		// The grid is [output] GridNR x GridNZ, NOT the mesh's NR/NZ -- those are
 		// pre-refinement cell counts of the SOLVE and have nothing to do with
@@ -11827,6 +13311,7 @@ int meq::Run::Impl::write()
 		std::vector<double> psi, bR, bZ;
 		double const outside = std::numeric_limits<double>::quiet_NaN();
 		int const extended = sampleAnswer( sampler, field, psi, bR, bZ );
+		divideAnisotropyOut( field );
 		// `delta`, under [source.anisotropy]: Delta at each node, at its
 		// total psi, as sampleAnswer() divided it out of B. NaN outside.
 		std::vector<double> deltaGrid;
@@ -11842,9 +13327,54 @@ int meq::Run::Impl::write()
 						static_cast<std::size_t>( j )
 						*static_cast<std::size_t>( sampler.nodesR() )
 						+ static_cast<std::size_t>( i );
-					deltaGrid[ node ] = solver->anisotropyDelta( sampler.nodeR( i, j ),
-					                                             sampler.nodeZ( i, j ), psi[ node ] );
+					deltaGrid[ node ] = meq::anisotropyAtField(
+						solver->anisotropyPoint( sampler.nodeR( i, j ), sampler.nodeZ( i, j ), psi[ node ] ),
+						std::hypot( bR[ node ], bZ[ node ] ) ).delta;
 				}
+		}
+
+		/*
+		 * A HELD PLASMA'S FIELDS (ANISOTROPY-PLAN.md AN-7d), read off its
+		 * pressure at the node's own psi and B, | B | above having its Delta
+		 * divided out: the total parallel and perpendicular pressures, Delta,
+		 * and the mirror limit's margin, with n_s and e phi beside them below.
+		 * Outside the plasma there is no pressure: Delta is zero and the margin
+		 * one, as the operator reads them, and the rest is absent.
+		 */
+		meq::PressureSource const *const held = heldSource();
+		std::vector<double> parallelGrid, perpendicularGrid, marginGrid;
+		std::vector<std::vector<double>> densities;
+		std::vector<double> ePhi;
+		if ( held != nullptr )
+		{
+			std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+			deltaGrid.assign( psi.size(), outside );
+			marginGrid = parallelGrid = perpendicularGrid = ePhi = deltaGrid;
+			densities.assign( named.size(), deltaGrid );
+			double const inner = solver->psiAxis(), across = solver->psiBoundary() - inner;
+			forEachIndex( psi.size(), [ & ]( std::size_t node )
+			{
+				int const i = static_cast<int>( node % static_cast<std::size_t>( sampler.nodesR() ) );
+				int const j = static_cast<int>( node/static_cast<std::size_t>( sampler.nodesR() ) );
+				if ( !sampler.located( i, j ) || !std::isfinite( psi[ node ] ) )
+					return;
+				double const radius = sampler.nodeR( i, j ), z = sampler.nodeZ( i, j );
+				deltaGrid[ node ] = 0.0;
+				marginGrid[ node ] = 1.0;
+				if ( !solver->elementInPlasma( sampler.elementAt( i, j ) ) || !held->insidePlasma( radius, z, psi[ node ] ) )
+					return;
+				double const psiN = ( psi[ node ] - inner )/across, strength = std::hypot( bR[ node ], bZ[ node ] );
+				if ( !( strength > 0.0 ) )
+					return;
+				meq::PressureValue const p = heldPressure->at( psiN, radius, z, strength );
+				parallelGrid[ node ] = p.value;
+				perpendicularGrid[ node ] = p.value - strength*p.byField;
+				deltaGrid[ node ] = held->mu0()*p.byField/strength;
+				marginGrid[ node ] = 1.0 - held->mu0()*p.fieldField;
+				ePhi[ node ] = meq::elementaryCharge*heldPressure->potential( psiN, z );
+				for ( std::size_t s = 0; s < named.size(); ++s )
+					densities[ s ][ node ] = heldPressure->species( s, psiN, radius, z, strength ).density;
+			} );
 		}
 
 		/*
@@ -11908,9 +13438,7 @@ int meq::Run::Impl::write()
 		 * value here too. OutputConvergence's theMaskAgreesWithTheData is what
 		 * says that matters.
 		 */
-		std::vector<std::vector<double>> densities;
-		std::vector<double> ePhi;
-		if ( config->getSource().type == meq::SourceType::Rotating )
+		if ( config->getSource().type == meq::SourceType::Rotating && held == nullptr )
 		{
 			meq::RotatingParameters const &rotating = config->getSource().getRotating();
 
@@ -11966,6 +13494,76 @@ int meq::Run::Impl::write()
 							densities[ sp ][ at ] = outside;
 					}
 				}
+		}
+
+		/*
+		 * [source.anisotropy]'s MARGINS, and with a closure's p_par its
+		 * pressures, at each node in the plasma: every species' n T, the
+		 * closure's share of one of them the table's, and
+		 * p_perp = p_par - Delta B^2/mu0. The mirror margin is a bi-Maxwellian's,
+		 * d( ( 1 - Delta ) B )/dB = 1 + beta_perp( 1 - p_perp/p_par ): the
+		 * tables are in z, and say nothing of how the plasma answers B.
+		 */
+		Margins margins;
+		if ( solver->anisotropy() != nullptr )
+		{
+			double const inner = solver->psiAxis(), across = solver->psiBoundary() - inner;
+			auto const *rotating = dynamic_cast<meq::NormalisedRotatingSource const *>(
+				plasmaSource ? plasmaSource.get() : normalised.get() );
+			bool const pressures = closureParallel && rotating != nullptr;
+			if ( pressures )
+			{
+				marginGrid.assign( psi.size(), outside );
+				parallelGrid = perpendicularGrid = marginGrid;
+			}
+			meq::AnisotropyConfig const &posed = config->getSource().anisotropy;
+			// Each node its own entries, 0 where it has no margin, 1 the firehose's
+			// and 2 both; the least of them after, in node order.
+			std::vector<char> judged( psi.size(), 0 );
+			std::size_t const columns = static_cast<std::size_t>( sampler.nodesR() );
+			forEachIndex( psi.size(), [ & ]( std::size_t node )
+			{
+				int const i = static_cast<int>( node % columns ), j = static_cast<int>( node/columns );
+				if ( !sampler.located( i, j ) || !std::isfinite( psi[ node ] ) )
+					return;
+				double const radius = sampler.nodeR( i, j ), z = sampler.nodeZ( i, j );
+				if ( pressures )
+					marginGrid[ node ] = 1.0;
+				if ( !solver->elementInPlasma( sampler.elementAt( i, j ) ) || !normalised->insidePlasma( radius, z, psi[ node ] ) )
+					return;
+				double const psiN = ( psi[ node ] - inner )/across;
+				judged[ node ] = 1;
+				if ( !pressures || !std::isfinite( ePhi[ node ] ) )
+					return;
+				judged[ node ] = 2;
+				double parallel = 0.0;
+				std::vector<meq::Species> const &species = rotating->unnormalised().species();
+				for ( std::size_t s = 0; s < species.size(); ++s )
+					parallel += ( s == posed.species ? 1.0 - posed.fraction : 1.0 )*densities[ s ][ node ]
+					            *( *species[ s ].temperature )( 1.0 - psiN );
+				parallel += posed.fraction*closureParallel->at( 1.0 - psiN, z ).value;
+				double const square = ( bR[ node ]*bR[ node ] + bZ[ node ]*bZ[ node ] )/rotating->unnormalised().mu0();
+				double const perpendicular = parallel - deltaGrid[ node ]*square;
+				parallelGrid[ node ] = parallel;
+				perpendicularGrid[ node ] = perpendicular;
+				marginGrid[ node ] = 1.0 + 2.0*perpendicular/square*( 1.0 - perpendicular/parallel );
+			} );
+			for ( std::size_t node = 0; node < psi.size(); ++node )
+			{
+				if ( judged[ node ] == 0 )
+					continue;
+				double const psiN = ( psi[ node ] - inner )/across;
+				double const z = sampler.nodeZ( static_cast<int>( node % columns ), static_cast<int>( node/columns ) );
+				margins.firehose.take( 1.0 - deltaGrid[ node ], psiN, z );
+				if ( judged[ node ] == 2 )
+					margins.mirror.take( marginGrid[ node ], psiN, z );
+			}
+			if ( margins.firehose.found() )
+				std::printf( "MEQ: the least 1 - Delta on the grid is %.4f, at psi_N = %.3f, z = %.3f m: the firehose "
+				             "limit is zero\n", margins.firehose.least, margins.firehose.psiN, margins.firehose.z );
+			if ( margins.mirror.found() )
+				std::printf( "MEQ: the least mirror margin on the grid is %.4f, at psi_N = %.3f, z = %.3f m: a "
+				             "bi-Maxwellian's limit is zero\n", margins.mirror.least, margins.mirror.psiN, margins.mirror.z );
 		}
 
 		/*
@@ -12121,9 +13719,21 @@ int meq::Run::Impl::write()
 		// meq-convert reads it to refuse the VTK, whose B is q relabelled.
 		if ( config->getSource().anisotropy.given )
 		{
-			writer.attribute( "anisotropy", "prescribed" );
-			writer.attribute( "anisotropy_amplitude", config->getSource().anisotropy.amplitude );
+			meq::AnisotropyConfig const &posed = config->getSource().anisotropy;
+			writer.attribute( "anisotropy", posed.isClosure() ? "closure" : "prescribed" );
+			if ( posed.isClosure() )
+			{
+				std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+				writer.attribute( "anisotropy_species", named[ posed.species ].name );
+				writer.attribute( "anisotropy_pinned_species", named[ posed.pinnedSpecies ].name );
+				writer.attribute( "anisotropy_fraction", posed.fraction );
+			}
+			else
+				writer.attribute( "anisotropy_amplitude", posed.amplitude );
+			margins.write( writer );
 		}
+		if ( held != nullptr )
+			writer.attribute( "anisotropy", "held" );
 		writer.attribute( "polynomial_degree",
 		                  config->getDiscretisation().polynomialDegree );
 		/*
@@ -12475,13 +14085,6 @@ int meq::Run::Impl::write()
 			                  solver->xPointWasLocated() ? 1 : 0 );
 			writer.attribute( "psi_boundary", solver->psiBoundary() );
 		}
-		if ( sweepsRun > 0 )
-		{
-			// The support's outer loop, so that an equilibrium written from an
-			// UNSETTLED loop cannot be mistaken for a converged one.
-			writer.attribute( "plasma_support_sweeps", sweepsRun );
-			writer.attribute( "plasma_support_settled", supportSettled ? 1 : 0 );
-		}
 		if ( normalised )
 		{
 			writer.attribute( "newton_longest_crawl", answerCrawl );
@@ -12509,7 +14112,21 @@ int meq::Run::Impl::write()
 			Cycle const &last = history.back();
 			writer.attribute( "adaptive_cycles", static_cast<int>( history.size() ) );
 			writer.attribute( "adaptive_eta", last.eta );
+			writer.attribute( "adaptive_label_estimate", last.label );
+			// THE LABEL TERM PER ELEMENT, so that its effectivity against a
+			// served slot can be read where the slot is (ADAPTIVE-SESSION-PLAN.md
+			// section 3.4): the last cycle's, on the mesh the file holds.
+			if ( !labelIndicator.empty() && static_cast<int>( labelIndicator.size() ) == solveMesh->GetNE() )
+				writer.vector( "element", "element_label_estimate", labelIndicator,
+				               "the label term e_K of the elements a label cuts, zero elsewhere "
+				               "(meq::ResidualEstimator::labelIndicator()), on the last cycle's answer",
+				               "1" );
+			writer.attribute( "adaptive_session_margin", adapt.sessionMargin );
 			writer.attribute( "adaptive_target_error", adapt.targetError );
+			// What the loop stopped on (servedStop()), and E's interior share.
+			writer.attribute( "adaptive_stop", servedStop() ? "target" : "target_error" );
+			writer.attribute( "adaptive_interior_estimate", last.interiorEstimate );
+			writer.attribute( "adaptive_label_rate", adapt.labelRate );
 			writer.attribute( "marking_strategy",
 			                  adapt.strategy == meq::MarkingStrategy::Doerfler
 			                      ? "doerfler" : "maximum" );
@@ -12555,9 +14172,27 @@ int meq::Run::Impl::write()
 		writer.field( "B_Z", bZ, "poloidal field, Z component", "T" );
 		if ( !deltaGrid.empty() )
 			writer.field( "delta", deltaGrid,
-			              "the pressure anisotropy Delta = mu0 sum_s ( p_par - p_perp )/B^2 of "
-			              "[source.anisotropy], at psi; B_R and B_Z have 1 - Delta divided out of q",
+			              std::string( "the pressure anisotropy Delta = mu0 sum_s ( p_par - p_perp )/B^2 of " )
+			              + ( held != nullptr ? "the held plasma" : "[source.anisotropy]" )
+			              + ", at psi; B_R and B_Z have 1 - Delta divided out of q",
 			              "1" );
+		if ( held == nullptr && !parallelGrid.empty() )
+		{
+			writer.field( "mirror_margin", marginGrid,
+			              "d( ( 1 - Delta ) B )/dB = 1 + beta_perp ( 1 - p_perp/p_par ), a bi-Maxwellian's at the "
+			              "total pressures: zero at the mirror limit; the firehose limit's is 1 - delta", "1" );
+			writer.field( "p_par", parallelGrid, "sum_s p_par,s: the closure's table and the rest's n T", "Pa" );
+			writer.field( "p_perp", perpendicularGrid, "sum_s p_perp,s, p_par less Delta B^2/mu0", "Pa" );
+		}
+		if ( held != nullptr )
+		{
+			writer.field( "mirror_margin", marginGrid,
+			              "d( ( 1 - Delta ) B )/dB at fixed ( psi, R, z ) = 1 - mu0 d2p_par/dB2: zero at the "
+			              "mirror limit; the firehose limit's is 1 - delta", "1" );
+			writer.field( "p_par", parallelGrid, "sum_s p_par,s of the held plasma", "Pa" );
+			writer.field( "p_perp", perpendicularGrid, "sum_s p_perp,s of the held plasma", "Pa" );
+			writeHeldLines( writer );
+		}
 
 		if ( !ePhi.empty() )
 		{
@@ -12574,7 +14209,8 @@ int meq::Run::Impl::write()
 				writer.field( "n_" + variableName( rotating.species[ sp ].name ),
 				              densities[ sp ],
 				              "number density of " + rotating.species[ sp ].name
-				                  + ", RoPP (96); equals its Density profile " + where,
+				                  + ( held != nullptr ? std::string( ", the held plasma's" )
+				                                      : ", RoPP (96); equals its Density profile " + where ),
 				              "m^-3" );
 
 			// e phi_0 AND NOT phi_0, in JOULES AND NOT VOLTS. It is the
@@ -12583,9 +14219,12 @@ int meq::Run::Impl::write()
 			// is what keeps the elementary charge in exactly one place. Divide by
 			// 1.602176634e-19 for volts.
 			writer.field( "e_phi_0", ePhi,
-			              "elementary charge times the electrostatic potential "
-			              "phi_0 of RoPP (97), in JOULES not volts; zero " + where
-			              + " by the gauge",
+			              held != nullptr
+			              ? std::string( "elementary charge times the held plasma's electrostatic potential, in JOULES "
+			                             "not volts" )
+			              : "elementary charge times the electrostatic potential "
+			                "phi_0 of RoPP (97), in JOULES not volts; zero " + where
+			                + " by the gauge",
 			              "J" );
 
 			// The true midplane, on a dimension of its own: the crossing's
@@ -12708,6 +14347,17 @@ int meq::Run::Impl::write()
 			                 "the ordering named by flux_ordering; grad_bar psi "
 			                 "= R q",
 			               "Wb/rad/m^2" );
+			// B ITSELF UNDER AN ANISOTROPY, where it is no relabelling of q:
+			// what the VTK draws, so that meq-convert draws it too.
+			if ( solver->anisotropy() != nullptr )
+			{
+				field.HostRead();
+				writer.vector( "flux_dof", "field_coefficients",
+				               std::vector<double>( field.GetData(), field.GetData() + field.Size() ),
+				               "every coefficient of the poloidal field as the VTK draws it, in q's space: at q's own "
+				               "nodes the total q over 1 - Delta, relabelled, less the subtracted conductors' field",
+				               "T" );
+			}
 
 			// THE SPACE, so the coefficients mean something. MFEM's collection
 			// name is what FiniteElementCollection::New() takes back, which is
@@ -12732,6 +14382,23 @@ int meq::Run::Impl::write()
 			writer.text( "mesh", meq::meshText( *solveMesh ),
 			             "the mesh the solve ran on, in MFEM's mesh format: "
 			             "write it to a .mesh file to read it with MFEM or GLVis" );
+
+			// AND ON THE CURVED ADAPTIVE PATH, THE BACKGROUND IT WAS CUT FROM,
+			// refined as the loop or an adapt left it, with the digest of the
+			// opening background it was refined from: a restart from this file
+			// rebuilds its domain from that background, so it solves on the
+			// mesh above and takes the whole iterate, and keeps its own
+			// configuration's background for later adapts
+			// (ADAPTIVE-SESSION-PLAN.md section 2.4). The digest is what says
+			// the file's background is a refinement of the restart's own.
+			if ( domain && !openingMeshDigest.empty() )
+			{
+				writer.text( "background_mesh", meq::meshText( domain->background() ),
+				             "the background mesh the solve's mesh is cut from, in "
+				             "MFEM's mesh format: the [mesh] box as the adaptive "
+				             "loop refined it" );
+				writer.attribute( "opening_mesh_digest", openingMeshDigest );
+			}
 
 			mfem::GridFunction const &starField = solver->postProcessedPotential();
 			starField.HostRead();
@@ -12761,6 +14428,32 @@ int meq::Run::Impl::write()
 			               "Wb/rad" );
 			writer.attribute( "trace_collection",
 			                  std::string( traceField.FESpace()->FEColl()->Name() ) );
+
+			// AND THE MIDPLANE GAUGE'S KNOTS, R_0 at each, border unknowns of
+			// the same Newton: the rest of the iterate, which an exact restart
+			// takes verbatim (setMidplaneGaugeCrossingsInitial()).
+			if ( !solver->midplaneGaugeCrossings().empty() )
+				writer.vector( "midplane_gauge_knot", "midplane_gauge_crossings",
+				               solver->midplaneGaugeCrossings(),
+				               "the midplane gauge's crossings R_0 at its knots, as the "
+				               "solve left them: border unknowns of its Newton",
+				               "m" );
+
+			// AND A CONTENT-DRIVEN SESSION'S UNKNOWNS, each ion's N_s and omega
+			// at the content knots, values and slopes, as the content system
+			// lays them out: border unknowns of the same Newton too.
+			if ( contentSystem && solver->contentState().unknowns.size() == contentSystem->size() )
+				writer.vector( "content_unknown", "content_unknowns", solver->contentState().unknowns,
+				               "a content-driven session's unknowns, each ion's midplane density "
+				               "N_s and omega at the content knots, values and psi_N-slopes, "
+				               "as its content system lays them out: border unknowns of its Newton",
+				               "" );
+
+			// AND THE BAND A BOX'S STATE SERVED, where it served one
+			// (writeInverseBand()).
+			if ( solvedBand && solvedBand->psiInner == solver->psiAxis()
+			     && solvedBand->psiBoundary == solver->psiBoundary() )
+				writeInverseBand( writer, *solvedBand, mirrorDecisions );
 
 			// AND THE CURVE THE VTK IS BENT ONTO, so meq-convert bends it
 			// without the configuration.
@@ -13252,6 +14945,11 @@ int meq::Run::Impl::write()
 		             "", "wall s", "share", "cores", "calls" );
 		leg( "setup", setupSeconds, setupCpuSeconds, 1 );
 		leg( "solve", solveSeconds, solveCpuSeconds, p.solves );
+		// The residual estimator: each adaptive cycle's, in the solve phase,
+		// and an adapt's opening one. Its busy cores are the check that its
+		// loops thread.
+		leg( "  of which estimate", estimateSeconds, estimateCpuSeconds,
+		     static_cast<long>( estimateCalls ) );
 		leg( "output", runWall - setupSeconds - solveSeconds,
 		     runCpu - setupCpuSeconds - solveCpuSeconds, 1 );
 		// THE BIGGEST THING IN THE OUTPUT PHASE IS NOT GRID-SHAPED. postProcess()
@@ -13352,18 +15050,8 @@ int meq::Run::Impl::write()
 			leg( "    cut tables", b.cutTablesSeconds, b.cutTablesCpuSeconds, b.cutTableBuilds );
 			leg( "    EnableHybridization", b.hybridizationSeconds, b.hybridizationCpuSeconds, b.hybridizations );
 		}
-		leg( "  of which support move", supportSeconds, supportCpuSeconds,
-		     p.solves );
 		// The axis diagnostics, which root the mesh and are the driver's own.
 		leg( "  of which axis checks", checkSeconds, checkCpuSeconds, 1 );
-		// AND THE TWO THAT NAME WHAT THE THREE ABOVE LEFT OVER. The driver's
-		// own prepare() is a full FormLinearSystem() once per adaptive cycle;
-		// the sweep overhead is the support loop's body less the support move
-		// and less the solve. Both are instruments: see their declarations.
-		leg( "  of which driver prepare", driverPrepareSeconds,
-		     driverPrepareCpuSeconds, 1 );
-		leg( "  of which sweep overhead", sweepOverheadSeconds,
-		     sweepOverheadCpuSeconds, sweepsRun );
 		// THE TWO REGIME PREDICATES, printed beside the legs they explain.
 		// Both are silent when false: the answer does not change and only the
 		// gradient leg grows. See fluxMassIsPrefactored().

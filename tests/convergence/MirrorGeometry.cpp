@@ -33,6 +33,8 @@
 
 #include <boost/numeric/odeint.hpp>
 
+#include <omp.h>
+
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -419,7 +421,7 @@ namespace
 	 * THE ORDERS EACH IS HELD TO, k + 1 less what it differentiates beyond
 	 * the family's own slots: dL/dpsi and the nodes' dR/dpsi and dZ/dpsi at
 	 * fixed s read X_psi and X_psi-sigma, one psi-derivative of the band as
-	 * V' does, at k + 1; dV'/dpsi reads X_psi-psi, a second, at k; and
+	 * V' does, at k + 1; dV'/dpsi is held at k (M-605); and
 	 * dB/dpsi reads q_h's gradient, at k (MEASUREMENTS.md M-605).
 	 */
 	enum AcrossQuantity
@@ -632,7 +634,7 @@ namespace
 		double const offset = meq::bandLineVolume( band.sigmaAxis, radius, z, ends );
 		std::printf( "      the band at %zu x %zu x %zu\n", band.psiAxis.size(), band.sigmaAxis.interfaces.size() + 1,
 		             band.sigmaAxis.size()/( band.sigmaAxis.interfaces.size() + 1 ) );
-		return meq::inverseBandFamily( band, psi[ 0 ], psi[ 1 ], alpha, vacuumThroat, offset, ends, options );
+		return meq::inverseBandFamily( problem, band, psi[ 0 ], psi[ 1 ], alpha, vacuumThroat, offset, ends, options );
 	}
 
 	/// Five lines at seventeen nodes on the band M-444 to M-447 measured.
@@ -722,6 +724,10 @@ namespace
 	/// the tracer's own tolerance over a line's length.
 	int const exactOrder = 4;
 	double const exactSize = 0.02;
+	/// Twice the cell, for a case that asserts how a family is built and not
+	/// how close it is: a line's trace costs about a quarter of exactSize's
+	/// (M-777).
+	double const coarseSize = 2.0*exactSize;
 
 	/// geq's packs, and the same with a third pack at z = 0 carrying
 	/// @a fraction of their current: a bump in B at the midplane, so that B is
@@ -1207,11 +1213,12 @@ BOOST_AUTO_TEST_CASE( aMirrorWhoseThroatIsItsPeakSetsNoBit )
 			<< " from the traced one, which is no discretisation error" );
 }
 
-/// The throat beyond the packs' centres: B peaks inside it on every line.
+/// The throat beyond the packs' centres: B peaks inside it on every line. On
+/// the coarse field: the bit's margin is 0.1, and B is the coils' own.
 BOOST_AUTO_TEST_CASE( aThroatBeyondThePeakSetsTheMaximumBit )
 {
 	double const throat = 1.8;
-	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, exactSize );
+	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, coarseSize );
 	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = throat;
 	options.lines = 5;
@@ -1220,11 +1227,12 @@ BOOST_AUTO_TEST_CASE( aThroatBeyondThePeakSetsTheMaximumBit )
 	             "throat beyond the peak" );
 }
 
-/// A third pack at the midplane: B is largest there and least off it.
+/// A third pack at the midplane: B is largest there and least off it. On the
+/// coarse field: the bit's margin is 0.045 or more, and B is the coils' own.
 BOOST_AUTO_TEST_CASE( aBumpAtTheMidplaneSetsTheMinimumBit )
 {
 	std::unique_ptr<ExactField> const f = exactField( packsWithMiddle( 0.6 ), exactOrder,
-	                                                  exactSize );
+	                                                  coarseSize );
 	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = vacuumThroat;
 	options.lines = 5;
@@ -1384,10 +1392,14 @@ BOOST_AUTO_TEST_SUITE( options )
  * the line count is
  * ( k + 1 ) per element the band spans on the midplane, plus one -- so at two
  * degrees on one field the counts less one stand as their k + 1.
+ *
+ * On the exact field at twice its cell, coarseSize: what is asserted is how
+ * each count is derived, not the field's accuracy, and a line's trace costs
+ * about a quarter of the finer cell's, with half the lines.
  */
 BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
 {
-	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, exactSize );
+	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, coarseSize );
 	meq::MirrorGeometryOptions options;
 	options.axialEdge = vacuumThroat;
 	meq::MirrorGeometry const two = familyOn( *f->tracer, f->field(), 2, options );
@@ -1424,12 +1436,126 @@ BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
 		BOOST_TEST( std::abs( two.s[ j ] - ( u - 1.0 ) ) < 1.0e-15 );
 	}
 
+	// The quadrature, on three lines: the default's V' is k + 2's to the bit.
+	options.lines = 3;
+	meq::MirrorGeometry const unnamed = familyOn( *f->tracer, f->field(), 2, options );
 	options.quadraturePoints = meq::mirrorQuadraturePoints( 2 );
 	BOOST_TEST( options.quadraturePoints == 4 );
 	meq::MirrorGeometry const named = familyOn( *f->tracer, f->field(), 2, options );
-	for ( std::size_t l = 0; l < two.size(); ++l )
-		BOOST_TEST( named.lines[ l ].vPrime == two.lines[ l ].vPrime,
+	for ( std::size_t l = 0; l < unnamed.size(); ++l )
+		BOOST_TEST( named.lines[ l ].vPrime == unnamed.lines[ l ].vPrime,
 			"the default quadrature is not k + 2's" );
+}
+
+/*
+ * ONE TRACER SERVES EVERY THREAD. The family's lines are traced at once, each
+ * from a seed nothing is known of, and are one thread's lines to the bit; and
+ * the search that finds a seed's element is mfem::Mesh::FindPoints' own, which
+ * is not reentrant, in every answer it gives, a point off the mesh included.
+ */
+BOOST_AUTO_TEST_CASE( theLinesAreOneThreadsToTheBit )
+{
+	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, coarseSize );
+	meq::MirrorGeometryOptions options;
+	options.axialEdge = vacuumThroat;
+	options.lines = 17;
+	int const threads = omp_get_max_threads();
+	omp_set_num_threads( 1 );
+	meq::MirrorGeometry const one = familyOn( *f->tracer, f->field(), exactOrder, options );
+	omp_set_num_threads( 8 );
+	meq::MirrorGeometry const many = familyOn( *f->tracer, f->field(), exactOrder, options );
+	BOOST_TEST_REQUIRE( many.size() == one.size() );
+	BOOST_TEST( many.s == one.s, boost::test_tools::per_element() );
+	for ( std::size_t l = 0; l < one.size(); ++l )
+	{
+		BOOST_TEST( many.lines[ l ].radius == one.lines[ l ].radius, boost::test_tools::per_element() );
+		BOOST_TEST( many.lines[ l ].z == one.lines[ l ].z, boost::test_tools::per_element() );
+		BOOST_TEST( many.lines[ l ].field == one.lines[ l ].field, boost::test_tools::per_element() );
+		BOOST_TEST( many.lines[ l ].vPrime == one.lines[ l ].vPrime );
+	}
+
+	// Points over the mesh's own box and a tenth beyond it.
+	mfem::Vector low, high;
+	f->mesh->GetBoundingBox( low, high );
+	int const side = 40;
+	mfem::DenseMatrix points( 2, side*side );
+	for ( int i = 0; i < side; ++i )
+		for ( int j = 0; j < side; ++j )
+		{
+			points( 0, i*side + j ) = low( 0 ) + ( high( 0 ) - low( 0 ) )*( -0.1 + 1.2*i/( side - 1.0 ) );
+			points( 1, i*side + j ) = low( 1 ) + ( high( 1 ) - low( 1 ) )*( -0.1 + 1.2*j/( side - 1.0 ) );
+		}
+	mfem::Array<int> expected;
+	mfem::Array<mfem::IntegrationPoint> where;
+	int const inside = f->mesh->FindPoints( points, expected, where, false );
+	std::vector<int> found( expected.Size() );
+	std::vector<mfem::IntegrationPoint> at( expected.Size() );
+	#pragma omp parallel for schedule( dynamic, 1 )
+	for ( int i = 0; i < expected.Size(); ++i )
+		found[ i ] = f->tracer->elementAt( points( 0, i ), points( 1, i ), at[ i ] );
+	omp_set_num_threads( threads );
+	BOOST_TEST( inside > side*side/2 );
+	BOOST_TEST( inside < side*side );
+	for ( int i = 0; i < expected.Size(); ++i )
+	{
+		BOOST_TEST( found[ i ] == expected[ i ] );
+		if ( expected[ i ] >= 0 )
+		{
+			BOOST_TEST( at[ i ].x == where[ i ].x );
+			BOOST_TEST( at[ i ].y == where[ i ].y );
+		}
+	}
+}
+
+/*
+ * A POINT BESIDE A HANGING NODE IS FOUND, on quadrilaterals with one cell
+ * refined three times, where the element with the nearest centre and the one
+ * that holds the point may share no vertex.
+ */
+BOOST_AUTO_TEST_CASE( aPointBesideAHangingNodeIsFound )
+{
+	mfem::Mesh mesh = mfem::Mesh::MakeCartesian2D( 4, 4, mfem::Element::QUADRILATERAL, true, 1.0, 1.0 );
+	for ( int level = 0; level < 3; ++level )
+	{
+		mfem::Array<int> refined;
+		mfem::Vector centre( 2 );
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mesh.GetElementCenter( e, centre );
+			if ( centre( 0 ) > 0.25 && centre( 0 ) < 0.5 && centre( 1 ) > 0.25 && centre( 1 ) < 0.5 )
+				refined.Append( e );
+		}
+		mesh.GeneralRefinement( refined, 1 );
+	}
+	BOOST_TEST_REQUIRE( mesh.Nonconforming() );
+	mfem::L2_FECollection const collection( 1, 2 );
+	mfem::FiniteElementSpace scalar( &mesh, &collection ), pair( &mesh, &collection, 2 );
+	mfem::GridFunction potential( &scalar ), flux( &pair );
+	potential = 0.0;
+	flux = 0.0;
+	meq::ContourTracer const tracer( potential, flux );
+	int const side = 101;
+	int lost = 0;
+	double furthest = 0.0;
+	for ( int i = 0; i < side; ++i )
+		for ( int j = 0; j < side; ++j )
+		{
+			double const x = i/( side - 1.0 ), y = j/( side - 1.0 );
+			mfem::IntegrationPoint ip;
+			int const element = tracer.elementAt( x, y, ip );
+			if ( element < 0 )
+			{
+				++lost;
+				continue;
+			}
+			mfem::Vector at( 2 );
+			mesh.GetElementTransformation( element )->Transform( ip, at );
+			furthest = std::max( furthest, std::hypot( at( 0 ) - x, at( 1 ) - y ) );
+		}
+	BOOST_TEST( lost == 0 );
+	BOOST_TEST( furthest < 1.0e-12 );
+	mfem::IntegrationPoint ip;
+	BOOST_TEST( tracer.elementAt( 1.5, 0.5, ip ) == -1 );
 }
 
 /*
@@ -1439,11 +1565,12 @@ BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
  * threshold delta: 1/2, which the midplane bump's well does not clear; on the
  * throat beyond the peak, half and one and a half times that case's own
  * margin, which set and clear bit 2; and 0, which reads the bits at the fit's
- * residual alone.
+ * residual alone. On the coarse field (coarseSize): each delta is a share of
+ * a margin of 0.1, far above the field's error at either cell.
  */
 BOOST_AUTO_TEST_CASE( everyOptionOffItsDefault )
 {
-	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, exactSize );
+	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, coarseSize );
 	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = vacuumThroat;
 	options.lines = 4;
@@ -1457,6 +1584,21 @@ BOOST_AUTO_TEST_CASE( everyOptionOffItsDefault )
 	BOOST_TEST( plain.s.size() == 9u );
 	for ( meq::MirrorFieldLine const &line : plain.lines )
 		BOOST_TEST( line.radius.size() == 9u );
+
+	// The lines at labels of the caller's own: the ones asked for, each the
+	// line the even family has where they share a label.
+	meq::MirrorGeometryOptions labelled = options;
+	labelled.lines = 0;
+	labelled.bandEdge = 0.0;
+	labelled.labels = { 0.05, plain.lines[ 1 ].normalisedFlux, 0.93 };
+	meq::MirrorGeometry const own = familyOn( *f->tracer, f->field(), exactOrder, labelled );
+	BOOST_TEST_REQUIRE( own.size() == 3u );
+	for ( std::size_t l = 0; l < own.size(); ++l )
+		BOOST_TEST( own.lines[ l ].normalisedFlux == labelled.labels[ l ] );
+	BOOST_TEST( own.lines[ 1 ].radius == plain.lines[ 1 ].radius, boost::test_tools::per_element() );
+	BOOST_TEST( own.lines[ 1 ].vPrime == plain.lines[ 1 ].vPrime );
+	BOOST_TEST( own.lines[ 0 ].rMidplane < own.lines[ 1 ].rMidplane );
+	BOOST_TEST( own.lines[ 1 ].rMidplane < own.lines[ 2 ].rMidplane );
 
 	// Twelve modes: every line carries them, and fits the points worse than
 	// the ladder's count does.
@@ -1487,7 +1629,7 @@ BOOST_AUTO_TEST_CASE( everyOptionOffItsDefault )
 	}
 
 	std::unique_ptr<ExactField> const bump = exactField( packsWithMiddle( 0.6 ), exactOrder,
-	                                                     exactSize );
+	                                                     coarseSize );
 	meq::MirrorGeometryOptions loose;
 	loose.axialEdge = vacuumThroat;
 	loose.lines = 3;
@@ -1581,6 +1723,16 @@ BOOST_AUTO_TEST_CASE( whatCannotBeBuiltIsRefused )
 	bad = good;
 	bad.modes = 1000000;
 	refused( bad );
+	bad = good;
+	bad.labels = { 0.2, 0.8 };   // and good's own count of lines
+	refused( bad );
+	bad.lines = 0;
+	bad.labels = { 0.2, 1.2 };
+	refused( bad );
+	bad.labels = { 0.8, 0.2 };
+	refused( bad );
+	bad.labels = { 0.5 };
+	refused( bad );
 
 	// A THROAT THE LINES NEVER REACH: past the field's own edge, |z| = 2.1.
 	bad = good;
@@ -1631,6 +1783,19 @@ namespace
 		return text;
 	}
 
+	/// mirror-rotating's mesh, made by meq-run's generator, which every
+	/// variant reads.
+	void makeMirrorMesh()
+	{
+		std::filesystem::create_directories( scratch );
+		std::string const config = std::string( scratch ) + "/mesh.toml";
+		std::ofstream( config ) << mirrorVariant( 2, 0, "mesh", "" );
+		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " "
+		                                  + config + " > " + scratch + "/mesh.log 2>&1" ).c_str() );
+		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make mirror-rotating's mesh; see "
+		                    << scratch << "/mesh.log" );
+	}
+
 	/// The mirror group's variable @a name, as the in-memory file holds it.
 	std::vector<double> column( meq::Dataset const &group, char const *name )
 	{
@@ -1666,16 +1831,15 @@ namespace
  * k = 2 is, in every quantity.
  *
  * B AT THE THROAT NODES, s = -+1, IS ITS OWN QUANTITY, B_throats, and B the
- * nodes inside them. B is q_h's at the line's points (Run's bandFamily()),
- * and the throats lie on the box's ends, element faces where q_h is
- * two-valued: extrapolated from inside the box, B_throats runs at 3.9. Read
- * on the face itself, the sampler took the element beyond the end for some
- * lines, where q_h converges at 1.3 to 2.7 against 3.5 to 4.8 on the
- * support's side, and the rate fell to 2.4 (MEASUREMENTS.md M-589). The
+ * nodes inside them. B is a fit along the line to the continuous flux's
+ * (Run's bandFamily(), MEASUREMENTS.md M-787), and the throats lie on the
+ * box's ends, element faces where q_h is two-valued: no sample of the fit is
+ * on one, the nearest 7.5e-5 of the half length inside, and B_throats is the
+ * fit's own at the end. Read on the face itself, the sampler took the element
+ * beyond the end for some lines, where q_h converges at 1.3 to 2.7 against
+ * 3.5 to 4.8 on the support's side, and the rate fell to 2.4 (M-589). The
  * field a micron either side of the first rung's throat nodes is printed,
- * line by line, with its jump across the end. With the band the whole
- * plasma (MIRROR-BAND-PLAN.md MB-0) B_throats reads 2.45 at k = 2: RED until
- * MB-3a (TODO, *A mirror's band from label to label*).
+ * line by line, with its jump across the end.
  *
  * THROUGH THE SNAPSHOT (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): each
  * run is handed the five labels as a session's decided lines, the family is
@@ -1689,15 +1853,7 @@ namespace
  */
 BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 {
-	std::filesystem::create_directories( scratch );
-	{
-		std::string const config = std::string( scratch ) + "/mesh.toml";
-		std::ofstream( config ) << mirrorVariant( 2, 0, "mesh", "" );
-		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " "
-		                                  + config + " > " + scratch + "/mesh.log 2>&1" ).c_str() );
-		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make mirror-rotating's mesh; see "
-		                    << scratch << "/mesh.log" );
-	}
+	makeMirrorMesh();
 
 	std::vector<std::string> const columns = { "V_prime", "L_parallel", "L_parallel_lower", "L_parallel_upper",
 	                                           "R_max", "R_min", "mirror_ratio_lower", "mirror_ratio_upper", "V",
@@ -1885,6 +2041,91 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 		for ( double const bits : rung.status )
 			BOOST_TEST( bits == 0.0, "k = " << rung.order << ", level " << rung.level << ": a line reads status "
 			            << bits << ", where B_throat/B_max is within delta = 1e-3 of one on every line" );
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE( wells )
+
+using namespace driver;
+
+/*
+ * B ALONG EVERY LINE SERVED HAS ONE WELL, ON THE COARSEST MESHES TOO, WITH NO
+ * THRESHOLD: a bounce average along the line is refused by a second well of
+ * any depth (gffp's), and this machine's coils give each line one, so any
+ * other is the discretisation's. As a session is served them: 41 lines of 65
+ * nodes at [accuracy] Target 1e-3, the band's counts the ladder's own. Counted
+ * on the nodes here, and by MirrorNotOneWell between them too. With its coils
+ * marked their own image about z = 0 the band is solved on its upper half, and
+ * every line is its own image to the bit, s = 0 at z = 0. R along each has one
+ * maximum, and phi, a function of R there, with it.
+ */
+BOOST_AUTO_TEST_CASE( everyLineServedHasOneWell )
+{
+	makeMirrorMesh();
+	std::printf( "\n  B's wells along mirror-rotating's 41 lines, Target 1e-3\n" );
+	struct Case
+	{
+		int order, level;
+		bool marked;
+	};
+	for ( auto const &[ order, level, marked ] :
+	      { Case{ 2, 0, false }, Case{ 3, 0, false }, Case{ 2, 1, false }, Case{ 2, 0, true } } )
+	{
+		std::string const prefix = "wells-k" + std::to_string( order ) + "l" + std::to_string( level )
+		                           + ( marked ? "-even" : "" );
+		meq::RunOptions options;
+		options.configPath = prefix + ".toml";
+		options.configText = mirrorVariant( order, level, prefix, "MirrorLineCount = 41\nMirrorNodeCount = 65\n" )
+		                     + "\n[accuracy]\nTarget = 1e-3\n";
+		if ( marked )
+		{
+			std::string const table = "\n[conductors]\n";
+			std::size_t const at = options.configText.find( table );
+			BOOST_TEST_REQUIRE( at != std::string::npos );
+			options.configText.insert( at + table.size(), "UpDownSymmetric = true\n" );
+		}
+		options.meshReady = true;
+		options.version = "MirrorGeometry";
+		meq::Run run( options );
+		BOOST_TEST_REQUIRE( run.prepare() == 0 );
+		BOOST_TEST_REQUIRE( run.solve() == 0, prefix << " did not solve" );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const snapshot = run.snapshot();
+		BOOST_TEST_REQUIRE( snapshot->mirror );
+		meq::MirrorGeometry const &family = *snapshot->mirror;
+		BOOST_TEST( family.lines.size() == 41u );
+		int wrong = 0;
+		for ( meq::MirrorFieldLine const &line : family.lines )
+		{
+			int minima = 0, maxima = 0, bulges = 0;
+			std::vector<double> const &b = line.field, &r = line.radius;
+			for ( std::size_t j = 1; j + 1 < b.size(); ++j )
+			{
+				bulges += r[ j ] >= r[ j - 1 ] && r[ j ] > r[ j + 1 ] ? 1 : 0;
+				minima += b[ j ] <= b[ j - 1 ] && b[ j ] < b[ j + 1 ] ? 1 : 0;
+				maxima += b[ j ] >= b[ j - 1 ] && b[ j ] > b[ j + 1 ] ? 1 : 0;
+			}
+			bool const one = minima == 1 && maxima <= 2 && bulges == 1 && ( line.status & meq::MirrorNotOneWell ) == 0;
+			wrong += one ? 0 : 1;
+			if ( marked )
+			{
+				std::vector<double> below = line.z;
+				for ( double &z : below )
+					z = -z;
+				BOOST_TEST( ( std::equal( b.begin(), b.end(), b.rbegin() ) && std::equal( r.begin(), r.end(), r.rbegin() )
+				              && std::equal( below.begin(), below.end(), line.z.rbegin() )
+				              && line.z[ line.z.size()/2 ] == 0.0 && line.lengthLower == line.lengthUpper ),
+				            "the line at psi_N = " << line.normalisedFlux << " is not its own image about z = 0" );
+			}
+			BOOST_TEST( one, "k = " << order << ", level " << level << ": B along the line at psi_N = "
+			            << line.normalisedFlux << " has " << minima << " minima and " << maxima
+			            << " maxima on its nodes and R " << bulges << ", and reads status " << line.status );
+		}
+		std::printf( "    k = %d, level %d%s: band %zu x %zu x %zu, B's degree %zu, %d lines without one well\n", order,
+		             level, marked ? ", marked" : "", family.bandPsiNodes, family.bandSigmaDomains,
+		             family.bandSigmaNodes, family.fieldDegree, wrong );
+		std::fflush( stdout );
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

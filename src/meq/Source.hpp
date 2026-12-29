@@ -62,6 +62,7 @@ namespace meq
 	 * it.
 	 */
 	class CoilSet;
+	class PressureSource;
 
 	/**
 	 * ONE TABLE ENTRY'S dF/d( entry ) AT A POINT: @a table indexes the list a
@@ -670,7 +671,7 @@ namespace meq
 				(void)radius;
 				if ( !confinedToPlasma )
 					return true;
-				return supportAdmits( z, psi, supportAxis(), supportBoundary() );
+				return supportAdmits( z, psi, normalisation(), boundaryNormalisation() );
 			}
 
 			/**
@@ -725,81 +726,6 @@ namespace meq
 			double plasmaSupportUpper() const
 			{
 				return supportUpperValue;
-			}
-
-			/**
-			 * **HOLD THE EDGE THE SUPPORT TEST USES, SO THE SUPPORT STOPS
-			 * MOVING WITHIN A NEWTON WHILE `psi_ax` AND `psi_bnd` STAY UNKNOWNS
-			 * OF IT.** XP-2; CLAUDE_FB.md's stage table.
-			 *
-			 * With the support live, `F`'s on/off region is a functional of the
-			 * iterate through this class's own pointwise test -- so it moves
-			 * every residual, and its derivative is a surface term the Jacobian
-			 * does not carry. The answer is the one this tree already
-			 * applies to the bounding POINT: fix the topology within a solve and
-			 * re-decide between solves.
-			 *
-			 * **MEASURED, THAT IS THE LIVE HAZARD AND THE OTHER ONE IS NOT.**
-			 * On the diverted machine, one key changed and nothing else: with
-			 * the support moving the bootstrap solve stalls at the 200 cap, and
-			 * with `setPlasmaSupport()` off -- at the IDENTICAL pin -- it
-			 * converges in 21 steps. `MEASUREMENTS.md` M-82.
-			 *
-			 * This freezes the THRESHOLD and not the region: `psi` still moves,
-			 * so `{ Psi > 0 }` still moves with it. Freezing the region as well
-			 * is the solver's half, since the connected component is the
-			 * solver's -- `meq::GradShafranovSolver::setPlasmaSupportFrozen`.
-			 *
-			 * **VIRTUAL, AND FOR THE REASON setPlasmaSupport() IS.** A source
-			 * that WRAPS another evaluates the profiles through the source it
-			 * holds, so it is the HELD source's frozen edge that its
-			 * insidePlasma() consults. Non-virtual, a caller holding a
-			 * `NormalisedSource &` would freeze the wrapper and the wrapped
-			 * source would go on moving -- silently, which is the whole shape of
-			 * the defect this exists to remove. An override forwards; this base
-			 * is what an override calls to keep plasmaEdgeIsFrozen() honest.
-			 *
-			 * **INERT UNLESS setPlasmaSupport() IS ON**, since insidePlasma()
-			 * returns true before it reaches either value.
-			 */
-			virtual void freezePlasmaEdge( double axis, double boundary )
-			{
-				frozenAxis = axis;
-				frozenBoundary = boundary;
-				edgeIsFrozen = true;
-			}
-
-			/// Put the support test back on the normalisation the source
-			/// carries. @see freezePlasmaEdge
-			virtual void thawPlasmaEdge()
-			{
-				edgeIsFrozen = false;
-			}
-
-			/// Whether freezePlasmaEdge() is in force.
-			bool plasmaEdgeIsFrozen() const
-			{
-				return edgeIsFrozen;
-			}
-
-			/// The axis value the support test uses: the frozen one where
-			/// freezePlasmaEdge() is in force and the live normalisation
-			/// otherwise.
-			///
-			/// **ASK THIS RATHER THAN normalisation() WHEREVER THE QUESTION IS
-			/// WHERE THE PLASMA IS**, which is not the same question as what the
-			/// profiles are scaled by. The connected-component fill reads the
-			/// same field, and a fill taken at the live edge under a frozen
-			/// pointwise test would disagree with it element by element.
-			double supportAxis() const
-			{
-				return edgeIsFrozen ? frozenAxis : normalisation();
-			}
-
-			/// @see supportAxis
-			double supportBoundary() const
-			{
-				return edgeIsFrozen ? frozenBoundary : boundaryNormalisation();
 			}
 
 			/**
@@ -896,7 +822,7 @@ namespace meq
 			 * surface rule.
 			 *
 			 * The edge is where the support test changes sign, the flux
-			 * supportBoundary(), so this is `lambda P( R, 0 )/sigma` on a live
+			 * boundaryNormalisation(), so this is `lambda P( R, 0 )/sigma` on a live
 			 * support. It is a function of position -- `mu0 R^2 p'( 0 )` varies
 			 * along the edge -- and zero exactly where the profiles vanish
 			 * there, which is every `j >= 1`. A coil term cancels out of it, so
@@ -906,13 +832,13 @@ namespace meq
 			 */
 			virtual double edgeJump( double radius, double z ) const
 			{
-				return fInsidePlasma( radius, z, supportBoundary() ) - fOutsidePlasma( radius, z );
+				return fInsidePlasma( radius, z, boundaryNormalisation() ) - fOutsidePlasma( radius, z );
 			}
 
 			/**
 			 * `[F]` AT A BOX'S INNER LABEL, `Psi = 1` (PlasmaSupportShape::
 			 * Box): `F` from inside at the inner label's own flux,
-			 * supportAxis(), less fOutsidePlasma(). EDGE-NEWTON-PLAN.md
+			 * normalisation(), less fOutsidePlasma(). EDGE-NEWTON-PLAN.md
 			 * section 1.9: the box's plasma lies between two labels, and at
 			 * `j = 0` the source jumps at both, so each is an edge with its
 			 * own jump. Zero where the profiles vanish at `Psi = 1`. A coil
@@ -922,7 +848,7 @@ namespace meq
 			 */
 			virtual double innerEdgeJump( double radius, double z ) const
 			{
-				return fInsidePlasma( radius, z, supportAxis() ) - fOutsidePlasma( radius, z );
+				return fInsidePlasma( radius, z, normalisation() ) - fOutsidePlasma( radius, z );
 			}
 
 			/**
@@ -1171,6 +1097,17 @@ namespace meq
 			virtual double boundaryNormalisation() const = 0;
 
 			/**
+			 * THE meq::PressureSource THIS SOURCE IS, where F reads B and the
+			 * flux law carries its Delta, or null: what the solver asks to know
+			 * that f() has no answer. A wrapper forwards, for the reason
+			 * setPlasmaSupport() is virtual.
+			 */
+			virtual PressureSource const *pressureSource() const
+			{
+				return nullptr;
+			}
+
+			/**
 			 * WHETHER THIS SOURCE READS THE MIDPLANE, so that the solver makes
 			 * its crossings border unknowns -- GradShafranovSolver::
 			 * setMidplaneGaugeKnots() -- and hands it their interpolant through
@@ -1322,12 +1259,6 @@ namespace meq
 			double axialEdgeValue = std::numeric_limits<double>::infinity();
 			/// setAxialBoundByElement().
 			bool axialByElement = false;
-
-			/// freezePlasmaEdge(). Off by default, so every existing solve is
-			/// bit-unchanged.
-			bool edgeIsFrozen = false;
-			double frozenAxis = 0.0;
-			double frozenBoundary = 0.0;
 
 			/// setCurrentScale(). One unless a current is prescribed.
 			double currentScaleValue = 1.0;

@@ -69,6 +69,11 @@ namespace
 		meq::CutPlasmaEdge settings;
 		settings.enabled = true;
 		settings.multiArcStops = stops;
+		// THE DEGREE GIVEN, the uncut rule's own, so the exact Gauss count: the
+		// element's equations nearly fold at the root, so whether psi_h
+		// crosses the label four times there is at the rule's last digits,
+		// and on the derived count it does not (MEASUREMENTS.md M-823).
+		settings.volumeDegree = 8;
 		solver.setCutPlasmaEdge( settings );
 		Outcome out;
 		try

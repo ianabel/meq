@@ -175,8 +175,8 @@ pull request: every test without the ctest label `long`, which is most of the
 convergence suite. The **full suite**, `long` included, runs on pushes to
 `main`, nightly, and on demand. The tests red because of a known defect are
 listed in `tests/known-red.txt` and run in a step that reports and does not
-block; the few that read files a runner cannot have (geq's regenerated answers)
-are listed, with the reason, in `tests/ci-excluded.txt`. Single precision and
+block; any that read files a runner cannot have would be listed, with the
+reason, in `tests/ci-excluded.txt`, which is empty at present. Single precision and
 the CUDA device arms are not run in CI.
 
 ## Running

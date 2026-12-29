@@ -668,6 +668,12 @@ namespace meq
 	                   double &psiRZZ, double &psiZZZ, int order = defaultCoilQuadratureOrder,
 	                   double mu0 = vacuumPermeability );
 
+	/// The Gauss-Legendre rule on [ -1, 1 ] a rectangle's cross-section is
+	/// integrated with at @a order (meq::coilGradPsi()), into @a abscissa and
+	/// @a weight: what meq::DeviceConductorField uploads.
+	/// @throws std::invalid_argument for an order coilGradPsi() refuses.
+	void coilQuadratureRule( int order, std::vector<double> &abscissa, std::vector<double> &weight );
+
 	/// The HDG flux q = ( 1/R ) grad_bar( psi ) of one rectangular coil.
 	/// NaN on the axis in both components, for the reason filamentFlux() gives.
 	void coilFlux( Coil const &coil, double radius, double z,
@@ -1379,6 +1385,9 @@ namespace meq
 			double normalisation() const override;
 			double boundaryNormalisation() const override;
 
+			/// The plasma's own.
+			PressureSource const *pressureSource() const override;
+
 			void setPlasmaSupport( bool confined ) override;
 
 			/// FORWARDED, AND FOR THE REASON setPlasmaSupport() IS: the plasma
@@ -1392,16 +1401,6 @@ namespace meq
 			void setAxialBoundByElement( bool byElement ) override;
 			/// FORWARDED, for the reason setPlasmaSupportShape() is.
 			void setPlasmaSupportRange( double lower, double upper ) override;
-
-			/// FORWARDED, AND FOR THE REASON setPlasmaSupport() IS. The plasma
-			/// term is evaluated through the wrapped source, so it is that
-			/// source's frozen edge insidePlasma() consults; freezing only this
-			/// one would leave the support moving and say it was not.
-			/// @see meq::NormalisedSource::freezePlasmaEdge
-			void freezePlasmaEdge( double axis, double boundary ) override;
-
-			/// @see freezePlasmaEdge
-			void thawPlasmaEdge() override;
 
 			/// FORWARDED, AND THIS IS THE FOURTH TIME. XP-1's connectivity test
 			/// switches the PLASMA term off on any element the flood fill from

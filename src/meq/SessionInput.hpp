@@ -9,10 +9,10 @@
  * MAXWELLIANS (the user's DM3, 2026-11-21): each Maxwellian given by its own
  * parameters on the surfaces -- its content (or density) and temperature --
  * and f_s on the surfaces in the invariants ( E, mu ), gffp's cellwise
- * polynomials (ANISOTROPY-PLAN.md AN-7). AN ISOTROPIC CASE IS THIS INTERFACE
- * WITH f_s = 0 and one Maxwellian a species, not a separate one; it is the
- * only case MEQ's source reads today, and meq::Run::resolve() refuses the
- * rest by name until it does.
+ * polynomials. AN ISOTROPIC CASE IS THIS INTERFACE WITH f_s = 0 and one
+ * Maxwellian a species, not a separate one. An f_s, or more than one
+ * Maxwellian, is read beside `held` alone (ANISOTROPY-PLAN.md AN-7), where phi
+ * and omega are given; meq::Run::resolve() refuses it elsewhere by name.
  *
  * ROUTE A (the user's, 2026-11-29): MEQ runs the line solve and only MEQ
  * computes phi, so no potential is handed over. A content-driven session
@@ -84,40 +84,73 @@ namespace meq
 
 	/**
 	 * THE NUMERICAL PART OF A SPECIES' DISTRIBUTION, f_s( psi_N, E, mu ), AS
-	 * gffp HOLDS IT (MEQ's reply to MaNTA, section 2.4): gffp is an HDG code,
-	 * so on each surface f_s is a polynomial on each cell of its ( E, mu )
-	 * mesh, whose boundary includes v_par = 0. MEQ integrates each cell
-	 * exactly in v_par, split where a point's turning surface
-	 * E = mu |B| + Z_s e phi crosses it, which away from the chart's
-	 * reference point it does (ANISOTROPY-PLAN.md AN-7).
-	 *
-	 * FIXED FOR A SESSION: the cell count, the connectivity, the degree and
-	 * the basis. PER CALL, each a block a surface on the band: each cell's
-	 * geometry and its coefficients, with the psi_N-derivative at fixed
-	 * ( E, mu ), the mesh's own motion with psi included. Empty is f_s = 0.
+	 * gffp HOLDS IT: gffp is an HDG code, so on each surface f_s is a
+	 * polynomial on each cell of its ( E, mu ) mesh. A surface at every node of
+	 * HeldFields' transport cells, one after another in each array, and every
+	 * surface of as many cells. meq::DistributionSurface has the meaning of each
+	 * entry. Empty is f_s = 0.
 	 */
 	struct NumericalDistribution
 	{
-		/// The cells of the ( E, mu ) mesh.
-		std::size_t cellCount = 0;
-		/// Each cell's vertices, cell-major, as indices into the geometry's
-		/// vertex list.
-		std::vector<std::size_t> connectivity;
-		/// The polynomial degree on each cell, and the basis by name: what
-		/// the coefficients are coefficients of.
+		/// The degree on each cell, in each of its two coordinates, f_s's and
+		/// its slope's.
 		int degree = 0;
-		std::string basis;
-		/// Each surface's mesh geometry: the vertices' ( E, mu ), J and J/T,
-		/// and whatever represents a curved edge such as the loss boundary,
-		/// as gffp states it; a block a surface.
-		BandProfile geometry;
-		/// Each surface's coefficients, cell-major, and their
-		/// psi_N-derivatives; a block a surface.
-		BandProfile values;
+		/// One a cell: non-zero where its lower edge stands for v_par = 0 and
+		/// not for the end of f_s (DistributionCell::openBelow).
+		std::vector<int> openBelow;
+		/// Six a cell, in meq::DistributionCell's order: mu at the low and the
+		/// high side, J/T; E on the lower edge at each, then on the upper, J.
+		std::vector<double> cells;
+		/// f_s, s^3/m^6, and df_s/dpsi_N at fixed ( E, mu ), the mesh's own
+		/// motion with psi_N included: ( degree + 1 )^2 a cell each.
+		std::vector<double> values;
+		std::vector<double> slopes;
+		/// T, J, one a surface: f_s and its slope are the arrays times
+		/// exp( -E/T ). Empty is no factor.
+		std::vector<double> temperature;
 
 		bool empty() const
 		{
-			return values.x.empty();
+			return values.empty();
+		}
+	};
+
+	/**
+	 * WHAT A HELD PLASMA IS GIVEN BESIDE ITS DISTRIBUTIONS (ANISOTROPY-PLAN.md
+	 * AN-7), all of it on the nodes of MaNTA's own discontinuous grid
+	 * (meq::TransportCells), values and psi_N-slopes. STATED, IT IS THE MODE:
+	 * the source is then the pressure of the species' f_s and Maxwellians
+	 * (meq::DistributionPressure), each Maxwellian by its density where phi = 0
+	 * at R = R_0 and its temperature, on the same nodes. phi and omega are
+	 * given and not found, so nothing here is made neutral and no content is
+	 * asked for: both are read off the answer. Empty is no held plasma.
+	 */
+	struct HeldFields
+	{
+		/// The transport cells: the faces in psi_N, from 0 to 1, and MaNTA's k.
+		std::vector<double> faces;
+		int degree = 0;
+		/// phi, V, and dphi/dpsi_N at fixed z: at every node a block of its
+		/// values at `width` uniform z from `low` to `high`, m, which hold the
+		/// box (meq::potentialOnHeights() makes them from a line's own nodes).
+		double low = 0.0;
+		double high = 0.0;
+		BandProfile potential;
+		/// omega, rad/s, and R_0, m: the midplane radius the potential energy
+		/// is measured from.
+		BandProfile rotation;
+		BandProfile midplaneRadius;
+		/// THE PRESSURE'S TABLE, where a species has cells: its nodes in B and
+		/// in the potential energy, a transport cell, and how far either may
+		/// move from the state the solve starts at
+		/// (DistributionPressure::ranges()).
+		std::size_t fieldNodes = 17;
+		std::size_t potentialNodes = 9;
+		double margin = 0.2;
+
+		bool empty() const
+		{
+			return faces.empty();
 		}
 	};
 
@@ -159,6 +192,10 @@ namespace meq
 		/// omega Sum_s m_s V' < n_s R^2 > per unit x, kg m^2/s, in the
 		/// contents' layout and on their knots. Stated with the contents.
 		BandProfile angularMomentum;
+
+		/// THE HELD PLASMA'S FIELDS, stated with every species' distribution and
+		/// with no table, content or angular momentum.
+		HeldFields held;
 
 		/// CONSECUTIVE CRAWLS AFTER WHICH THIS RESOLVE GIVES UP
 		/// (GradShafranovSolver::setStallLimit(): a crawl is a step damped

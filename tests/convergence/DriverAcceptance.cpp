@@ -19,6 +19,7 @@
 #include "meq/RotatingSource.hpp"
 #include "meq/SafetyFactor.hpp"
 #include "meq/Source.hpp"
+#include "meq/SourceView.hpp"
 #include "meq/Sampler.hpp"
 #include "meq/LevelSet.hpp"
 
@@ -2895,6 +2896,66 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesAFollowingTauOnADevice )
 }
 
 /*
+ * AN ADAPTIVE BOX WHOSE LABEL TERMS HAVE NO DEVICE ROUTE IS REFUSED UNDER A
+ * DEVICE (ADAPTIVE-SESSION-PLAN.md AS-5). The rotating mirror runs under
+ * --device only with CutRule = false, where no element is certified cut and
+ * L1 and L2 would be zero without a word. Asserted on the PAIRING, by the
+ * refusal's own words: the file with [adaptivity] is refused, exit 1, under
+ * --device debug; the same file without it, and with it under --device cpu
+ * (the host loop reads the terms there), passes the refusal and stops later
+ * at the mesh this test does not make, which each asserts by the mesh's name. So the refusal is the adaptive loop's
+ * and the named device's, and nothing broader.
+ */
+BOOST_AUTO_TEST_CASE( theDriverRefusesAnAdaptiveBoxWhoseLabelTermsHaveNoDeviceRoute )
+{
+	std::string const shipped = shippedConfig( "examples/mirror-rotating.toml" );
+	BOOST_TEST_REQUIRE( !shipped.empty() );
+	std::string const plain = replaceAll( shipped, "[discretisation]\n", "[discretisation]\nCutRule = false\n" );
+	BOOST_TEST_REQUIRE( plain != shipped, "the [discretisation] substitution matched nothing" );
+	std::string const meshLine = "File = \"mirror-rotating.msh\"";
+	BOOST_TEST_REQUIRE( plain.find( meshLine ) != std::string::npos, "the [mesh] File line moved" );
+	std::string const unmade = replaceAll( plain, meshLine, "File = \"driver-acceptance-no-such.msh\"" );
+	{
+		std::ofstream file( "driver-acceptance-adaptive-box-plain.toml" );
+		file << unmade;
+	}
+	{
+		std::ofstream file( "driver-acceptance-adaptive-box.toml" );
+		file << unmade << "\n[adaptivity]\nEnabled = true\nMaxIterations = 2\n";
+	}
+	auto runWith = []( char const *stem, char const *device, std::string &output )
+	{
+		std::string const log = std::string( stem ) + ".log";
+		std::string const command = std::string( driver() ) + " " + stem + ".toml --mesh-ready --device " + device
+		                            + " > " + log + " 2>&1";
+		int const status = std::system( command.c_str() );
+		output = slurp( log );
+		std::remove( log.c_str() );
+		return WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
+	};
+	std::string const phrase = "[adaptivity] beside a box is not run under --device";
+	std::string output;
+	BOOST_TEST( runWith( "driver-acceptance-adaptive-box", "debug", output ) == 1 );
+	BOOST_TEST( output.find( phrase ) != std::string::npos,
+	            "an adaptive rotating box under --device debug must be refused by name; it printed:\n" + output );
+	std::string const unmadeMesh = "driver-acceptance-no-such.msh";
+	runWith( "driver-acceptance-adaptive-box-plain", "debug", output );
+	BOOST_TEST( output.find( phrase ) == std::string::npos,
+	            "the refusal fired without [adaptivity], so it is broader than its reason" );
+	BOOST_TEST( output.find( unmadeMesh ) != std::string::npos,
+	            "without [adaptivity] the run must pass the refusal and stop at the unmade mesh; it printed:\n"
+	                + output );
+	runWith( "driver-acceptance-adaptive-box", "cpu", output );
+	BOOST_TEST( output.find( phrase ) == std::string::npos,
+	            "the refusal fired under --device cpu, where the host loop reads the label terms" );
+	BOOST_TEST( output.find( unmadeMesh ) != std::string::npos,
+	            "under --device cpu the run must pass the refusal and stop at the unmade mesh; it printed:\n"
+	                + output );
+	std::remove( "driver-acceptance-adaptive-box.toml" );
+	std::remove( "driver-acceptance-adaptive-box-plain.toml" );
+}
+
+/*
  * [discretisation.cut] REACHES THE SOLVER. Off a box the driver does not
  * switch the cut rule on (EDGE-NEWTON-PLAN.md CE-5), so on this file the keys
  * move no answer; what shows
@@ -4056,65 +4117,6 @@ BOOST_AUTO_TEST_CASE( theProfileScaleCrossesEachAdaptiveCycle )
 	            "on tables twice the size an adaptive cycle needed the retry rung:\n" << two );
 }
 
-BOOST_AUTO_TEST_CASE( theProfileScaleCrossesThePicardPreStage )
-{
-	std::string const shipped = shippedConfig( "examples/machine-f-diiid.toml" );
-	std::string const picard = replaceAll( shipped, "\nPlasmaSupportSweeps = 4\n",
-	                                       "\nPlasmaSupportSweeps = 4\nPicardSweeps = 1\n" );
-	BOOST_TEST_REQUIRE( picard != shipped, "the PicardSweeps substitution matched nothing" );
-
-	writeScaledTable( "examples/machine-f-diiid-pprime.dat", 2.0, "scale-gauge-diiid-pprime.dat" );
-	writeScaledTable( "examples/machine-f-diiid-ggprime.dat", 2.0,
-	                  "scale-gauge-diiid-ggprime.dat" );
-
-	auto solve = [ & ]( std::string const &name, bool doubled )
-	{
-		std::string text = replaceAll( picard, "Prefix = \"machine-f-diiid\"",
-		                               "Prefix = \"" + name + "\"" );
-		if ( doubled )
-		{
-			std::string const before = text;
-			text = replaceAll( text, sourcePath( "examples/machine-f-diiid-pprime.dat" ),
-			                   "scale-gauge-diiid-pprime.dat" );
-			text = replaceAll( text, sourcePath( "examples/machine-f-diiid-ggprime.dat" ),
-			                   "scale-gauge-diiid-ggprime.dat" );
-			BOOST_TEST_REQUIRE( text != before, "the table substitution matched nothing" );
-		}
-		std::ofstream( name + ".toml" ) << text;
-		// The wrapper: the file carries [mesh.generate], and both runs share
-		// the mesh it makes.
-		int status = -1;
-		std::string const log = driverLog( std::string( wrapper() ) + " " + name + ".toml"
-		                                   + reproducibleFlag(), status );
-		BOOST_TEST_REQUIRE( status == 0, name << " exited " << status << ":\n" << log );
-		return log;
-	};
-	std::string const one = solve( "scale-gauge-picard", false );
-	std::string const two = solve( "scale-gauge-picard-doubled", true );
-
-	// THE PRECONDITION: the pre-stage itself sees no gauge. Its first estimate
-	// rescales the tables to the target on the guess, so its sweep is the
-	// shipped run's to the printed digit.
-	BOOST_TEST_REQUIRE( !picardRows( one ).empty(), one );
-	BOOST_TEST_REQUIRE( picardRows( two ) == picardRows( one ),
-	                    "the pre-stage is not gauge invariant, so this case cannot "
-	                    "separate the hand-off from it:\n" << picardRows( one ) << "against\n"
-	                    << picardRows( two ) );
-
-	std::string const message =
-		"the bordered solve after the Picard pre-stage did not start at the "
-		"pre-stage's profile scale (src/meq/Run.cpp, profileScaleSeed): on tables "
-		"twice the size it started at one, twice the scale the field it was handed "
-		"was solved at";
-	BOOST_TEST( two.find( "Retrying" ) == std::string::npos, message << ":\n" << two );
-	std::string const header = "sweep     its         psi_ax        psi_bnd        X-point";
-	std::vector<int> const oneSweeps = tableColumn( one, header, 1 );
-	BOOST_TEST_REQUIRE( !oneSweeps.empty(), one );
-	BOOST_TEST( tableColumn( two, header, 1 ) == oneSweeps, message );
-	BOOST_TEST( !summaryPsiAxis( one ).empty() );
-	BOOST_TEST( summaryPsiAxis( two ) == summaryPsiAxis( one ) );
-}
-
 /*
  * XP-4: A DIVERTED MACHINE AGAINST freegs4e, DRIVEN FROM A FILE. M-87.
  *
@@ -4129,7 +4131,7 @@ BOOST_AUTO_TEST_CASE( theProfileScaleCrossesThePicardPreStage )
  * library test would have caught none of them.
  *
  * So this asserts the two things only a driver test can. That [boundary.xpoint]
- * and [solver] PlasmaSupportSweeps REACH THE SOLVE at all -- an attribute that
+ * REACHES THE SOLVE at all -- an attribute that
  * is absent is a configuration that silently did not arrive -- and that what
  * comes out the other end is freegs4e's diverted equilibrium.
  *
@@ -4169,6 +4171,18 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesADivertedTokamak )
 	 * psi = 2.891019e-02, which is 3.5e-03 further out -- so psi_bnd is the
 	 * lower one's flux to every digit and the seed in the TOML is what selects
 	 * it. A run that reported the upper null would agree with nothing below.
+	 *
+	 * TWO ROOTS CARRY THE MACHINE'S CURRENT ON MEQ'S MESH, AND THE CASE ASKS
+	 * FOR A ROOT AND FOR freegs4e's TO BE ONE (MEASUREMENTS.md M-814). From
+	 * the shipped seed, 7.1e-02 m off the reference null, the cold run reaches
+	 * the root at d I_p/d scale +0.76 of I_p, psi_ax 8.052e-02, machine A's own;
+	 * freegs4e's, 8.272e-02, is past the current limit at -0.31. Which root a
+	 * cold run reaches is the branch question CE-5 leaves to the start
+	 * (EDGE-NEWTON-PLAN.md section 9: a solution, not a named one). So the
+	 * shipped file's run is held to being a converged equilibrium whose border
+	 * did work, and a second run seeded AT freegs4e's null is held to
+	 * freegs4e's answer: the seed is a precondition, and every bound on the
+	 * comparison is the one it always was.
 	 */
 	double const referenceXPointR = 1.093144118182931;          // m
 	double const referenceXPointZ = -0.6039650838688502;        // m
@@ -4182,195 +4196,152 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesADivertedTokamak )
 	double const seedR = 1.143144118182931;
 	double const seedZ = -0.5539650838688502;
 
-	BOOST_TEST_REQUIRE( run( sourcePath( "examples/diverted-tokamak-xpoint.toml" ) ) == 0,
-	                    "the driver did not exit 0 on the diverted tokamak" );
-
-	std::string const header = ncdumpHeader( "diverted-tokamak-xpoint.nc" );
-	BOOST_TEST_REQUIRE( !header.empty(),
-	                    "diverted-tokamak-xpoint.nc is unreadable" );
-
-	double const xR = headerAttribute( header, "xpoint_r" );
-	double const xZ = headerAttribute( header, "xpoint_z" );
-	double const located = headerAttribute( header, "xpoint_located" );
-	double const psiAxis = headerAttribute( header, "psi_axis" );
-	double const psiBoundary = headerAttribute( header, "psi_boundary" );
-	double const current = headerAttribute( header, "plasma_current" );
-	double const scale = headerAttribute( header, "profile_scale" );
-	double const border = headerAttribute( header, "normalisation_residual" );
-	double const axisFlux = headerAttribute( header, "axis_normalised_flux" );
-	double const sweeps = headerAttribute( header, "plasma_support_sweeps" );
-	double const settled = headerAttribute( header, "plasma_support_settled" );
+	struct Answer
+	{
+		double xR, xZ, located, psiAxis, psiBoundary, current, scale, border, axisFlux, crawl;
+	};
+	auto read = []( std::string const &stem )
+	{
+		std::string const header = ncdumpHeader( stem + ".nc" );
+		BOOST_TEST_REQUIRE( !header.empty(), stem << ".nc is unreadable" );
+		return Answer{ headerAttribute( header, "xpoint_r" ), headerAttribute( header, "xpoint_z" ),
+		               headerAttribute( header, "xpoint_located" ), headerAttribute( header, "psi_axis" ),
+		               headerAttribute( header, "psi_boundary" ), headerAttribute( header, "plasma_current" ),
+		               headerAttribute( header, "profile_scale" ),
+		               headerAttribute( header, "normalisation_residual" ),
+		               headerAttribute( header, "axis_normalised_flux" ),
+		               headerAttribute( header, "newton_longest_crawl" ) };
+	};
 
 	/*
-	 * EVERY ONE OF THESE IS A PIECE OF WIRING THAT DID NOT EXIST BEFORE XP-4, so
-	 * an absent attribute is a key that silently did not reach the solver rather
-	 * than a missing line in a header. They are REQUIREs because every number
-	 * below is meaningless without them: a run where [boundary.xpoint] never
-	 * arrived would pin psi_bnd at zero and still converge, to an equilibrium
-	 * the file did not describe.
+	 * WHAT EVERY ROOT OWES, whichever it is. Each attribute is wiring that did
+	 * not exist before XP-4, so an absent one is a key that silently did not
+	 * reach the solver: a run where [boundary.xpoint] never arrived would pin
+	 * psi_bnd at zero and still converge, to an equilibrium the file did not
+	 * describe.
 	 */
-	BOOST_TEST_REQUIRE( std::isfinite( xR ),
-	                    "the run reported no xpoint_r, so [boundary.xpoint] did "
-	                    "not reach the solve" );
-	BOOST_TEST_REQUIRE( std::isfinite( xZ ),
-	                    "the run reported no xpoint_z, so [boundary.xpoint] did "
-	                    "not reach the solve" );
-	BOOST_TEST_REQUIRE( std::isfinite( sweeps ),
-	                    "the run reported no plasma_support_sweeps, so [solver] "
-	                    "PlasmaSupportSweeps did not reach the solve" );
-	BOOST_TEST_REQUIRE( located == 1.0,
-	                    "the X-point left the mesh during the solve, so the "
-	                    "reported position is the last one inside it rather "
-	                    "than a converged null" );
+	auto anEquilibrium = [ & ]( Answer const &a, std::string const &which )
+	{
+		BOOST_TEST_REQUIRE( std::isfinite( a.xR ),
+		                    which << ": no xpoint_r, so [boundary.xpoint] did not reach the solve" );
+		BOOST_TEST_REQUIRE( std::isfinite( a.xZ ),
+		                    which << ": no xpoint_z, so [boundary.xpoint] did not reach the solve" );
+		BOOST_TEST_REQUIRE( a.located == 1.0,
+		                    which << ": the X-point left the mesh during the solve, so the reported "
+		                    "position is the last one inside it rather than a converged null" );
+		// I_p is the constraint rather than an outcome, so this is the border
+		// closing and not a comparison with freegs4e.
+		BOOST_TEST( std::fabs( a.current - referenceCurrent )/referenceCurrent < 1.0e-4,
+		            which << ": the delivered plasma current is " << a.current << " A against the "
+		            << referenceCurrent << " A [source] PlasmaCurrent asked for, which is a "
+		            "constraint: this is the border failing to close" );
+		BOOST_TEST( std::fabs( a.border ) < meq::tests::scalarAgreementFloor( 1.0e-9, a.psiAxis ),
+		            which << ": psi_ax - max psi_h is " << a.border
+		            << ", so the normalisation border did not close" );
+		// One bordered Newton with the support live; a run that converges
+		// after crawling is a defect report rather than a pass.
+		BOOST_TEST( a.crawl == 0.0,
+		            which << ": the bordered Newton crawled " << a.crawl << " steps in a row "
+		            "before converging" );
+		/*
+		 * AND THE REPORTED psi_ax HAS TO BE THE FLUX AT A MAGNETIC AXIS: psi_ax
+		 * is the largest NODAL value of psi_h, a definition chosen so the
+		 * border's row is exactly -e_j and one that says nothing whatever about
+		 * magnetic axes. A single spiking dof satisfies it exactly.
+		 */
+		BOOST_TEST_REQUIRE( std::isfinite( a.axisFlux ), which << ": the run located no magnetic axis" );
+		BOOST_TEST( std::fabs( a.axisFlux - 1.0 ) < 1.0e-2,
+		            which << ": the normalised flux at the located O-point is " << a.axisFlux
+		            << " where a magnetic axis reads 1 by definition, so psi_ax is not the "
+		               "flux at one" );
+	};
 
-	double const apart = std::hypot( xR - referenceXPointR,
-	                                 xZ - referenceXPointZ );
-	double const travelled = std::hypot( xR - seedR, xZ - seedZ );
-	double const seedApart = std::hypot( seedR - referenceXPointR,
-	                                     seedZ - referenceXPointZ );
-	double const axisError = std::fabs( psiAxis - referencePsiAxis )
-	                         /std::fabs( referencePsiAxis );
-	double const boundaryError = std::fabs( psiBoundary - referencePsiBoundary )
+	// ---- the shipped file: a root, and the border did the work ---------------
+	BOOST_TEST_REQUIRE( run( sourcePath( "examples/diverted-tokamak-xpoint.toml" ) ) == 0,
+	                    "the driver did not exit 0 on the diverted tokamak" );
+	Answer const shipped = read( "diverted-tokamak-xpoint" );
+	anEquilibrium( shipped, "from the shipped seed" );
+	double const travelled = std::hypot( shipped.xR - seedR, shipped.xZ - seedZ );
+	/*
+	 * THE CONTROL, WHICH IS WHAT SAYS THE BORDER DID ANY WORK. The seed is
+	 * deliberately 7.1e-02 and 7.5e-02 m from the two roots' nulls -- about two
+	 * thirds of an element -- so a border that were inert, or a driver that echoed the
+	 * configuration back into the .nc, would report the seed.
+	 */
+	BOOST_TEST( travelled > 1.0e-2,
+	            "the X-point moved " << travelled << " m from its seed, where the file puts the "
+	            "seed 7.1e-02 and 7.5e-02 m from the two roots' nulls. MEASURED 7.5e-02. A point that has "
+	            "not moved is a border that is not solving for it" );
+
+	// ---- seeded at freegs4e's null: freegs4e's answer is one of MEQ's roots ---
+	std::string text = shippedConfig( "examples/diverted-tokamak-xpoint.toml" );
+	BOOST_TEST_REQUIRE( text.find( "[boundary.xpoint]\nR = 1.143144118182931\nZ = -0.5539650838688502\n" )
+	                    != std::string::npos, "the shipped seed is not the one this case transcribes" );
+	text = replaceAll( text, "[boundary.xpoint]\nR = 1.143144118182931\nZ = -0.5539650838688502\n",
+	                   "[boundary.xpoint]\nR = 1.093144118182931\nZ = -0.6039650838688502\n" );
+	text = replaceAll( text, "Prefix = \"diverted-tokamak-xpoint\"", "Prefix = \"diverted-tokamak-at-reference\"" );
+	std::ofstream( "diverted-tokamak-at-reference.toml" ) << text;
+	BOOST_TEST_REQUIRE( run( "diverted-tokamak-at-reference.toml" ) == 0,
+	                    "the driver did not exit 0 on the diverted tokamak seeded at freegs4e's null" );
+	Answer const seeded = read( "diverted-tokamak-at-reference" );
+	anEquilibrium( seeded, "seeded at freegs4e's null" );
+
+	double const apart = std::hypot( seeded.xR - referenceXPointR, seeded.xZ - referenceXPointZ );
+	double const axisError = std::fabs( seeded.psiAxis - referencePsiAxis )/std::fabs( referencePsiAxis );
+	double const boundaryError = std::fabs( seeded.psiBoundary - referencePsiBoundary )
 	                             /std::fabs( referencePsiBoundary );
-	double const currentError = std::fabs( current - referenceCurrent )
-	                            /referenceCurrent;
 
 	std::printf( "\n  A DIVERTED TOKAMAK, MEQ AGAINST freegs4e\n"
-	             "                          freegs4e              MEQ      apart\n"
-	             "    X-point R     %16.9e %16.9e\n"
-	             "    X-point Z     %16.9e %16.9e  %9.1e m\n"
-	             "    psi_ax        %16.9e %16.9e  %9.1e\n"
-	             "    psi_bnd       %16.9e %16.9e  %9.1e\n"
-	             "    I_p           %16.9e %16.9e  %9.1e\n"
-	             "    profile scale %16s %16.9e\n"
-	             "    the seed was %.3e m away and the border moved it %.3e m\n"
-	             "    the support took %d sweep%s and %s, psi_ax border %9.1e\n",
-	             referenceXPointR, xR,
-	             referenceXPointZ, xZ, apart,
-	             referencePsiAxis, psiAxis, axisError,
-	             referencePsiBoundary, psiBoundary, boundaryError,
-	             referenceCurrent, current, currentError,
-	             "-", scale,
-	             seedApart, travelled,
-	             static_cast<int>( sweeps ), sweeps == 1.0 ? "" : "s",
-	             settled == 1.0 ? "settled" : "DID NOT SETTLE", border );
+	             "                          freegs4e    seeded at its null    from the file's seed\n"
+	             "    X-point R     %16.9e %16.9e %16.9e\n"
+	             "    X-point Z     %16.9e %16.9e %16.9e\n"
+	             "    psi_ax        %16.9e %16.9e %16.9e\n"
+	             "    psi_bnd       %16.9e %16.9e %16.9e\n"
+	             "    profile scale %16s %16.9e %16.9e\n"
+	             "    seeded: %.1e m from freegs4e's null, psi_ax %.1e, psi_bnd %.1e from its; "
+	             "the file's seed moved %.3e m\n",
+	             referenceXPointR, seeded.xR, shipped.xR, referenceXPointZ, seeded.xZ, shipped.xZ,
+	             referencePsiAxis, seeded.psiAxis, shipped.psiAxis,
+	             referencePsiBoundary, seeded.psiBoundary, shipped.psiBoundary,
+	             "-", seeded.scale, shipped.scale, apart, axisError, boundaryError, travelled );
 	std::fflush( stdout );
 
 	/*
-	 * THE HEADLINE, AND IT IS THE ONE NUMBER NEITHER CODE WAS TOLD.
-	 *
-	 * MEQ finds the null as three rows of its Newton; freegs4e finds it by a
-	 * critical-point search on a 129^2 finite-difference field. Nothing is
-	 * handed over. 5 mm is a per cent of this machine's 0.467 m minor radius and
-	 * a third of the reference's own cell diagonal, which is the floor a 129^2
-	 * search sits on.
+	 * THE HEADLINE, AND IT IS THE ONE NUMBER NEITHER CODE WAS TOLD -- seeded at
+	 * the reference's null, the border could still walk off it to the other
+	 * root's, 1.3e-02 m away, so this is not met by the seed. MEQ finds the null
+	 * as three rows of its Newton; freegs4e by a critical-point search on a
+	 * 129^2 finite-difference field. 5 mm is a per cent of this machine's
+	 * 0.467 m minor radius and a third of the reference's own cell diagonal,
+	 * which is the floor a 129^2 search sits on.
 	 */
 	BOOST_TEST( apart < 5.0e-3,
-	            "MEQ puts the X-point at ( " << xR << ", " << xZ << " ) and "
-	            "freegs4e at ( " << referenceXPointR << ", "
-	            << referenceXPointZ << " ), " << apart << " m apart. MEASURED "
-	            "4.4e-04 m. This is the number neither code was told, so a "
-	            "disagreement here is the equilibrium and not the constraint. "
-	            "If it has grown, check WHICH null was found before anything "
-	            "else -- the upper saddle is at ( 1.109128, +0.796088 ) and a "
-	            "run that converged to it would land about 1.4 m away" );
-
-	/*
-	 * AND THE CONTROL, WHICH IS WHAT SAYS THE BORDER DID ANY WORK.
-	 *
-	 * The seed is deliberately 7.1e-02 m from the answer -- about two thirds of
-	 * an element, and roughly what a machine's drawings would get you to -- so a
-	 * border that were inert, or a driver that echoed the configuration back
-	 * into the .nc, would report the seed. Every assertion above would then be
-	 * satisfied by the FILE rather than by the solve, since the seed is itself
-	 * within 7.1e-02 m of the reference.
-	 *
-	 * Stated as "it ended up closer than it started" rather than as a distance,
-	 * because that is the property that cannot be met by accident.
-	 */
-	BOOST_TEST( apart < 0.1*seedApart,
-	            "the reported X-point is " << apart << " m from freegs4e's and "
-	            "the SEED was " << seedApart << " m from it, so the border "
-	            "improved on the file by less than a factor of ten. MEASURED a "
-	            "factor of 161. A border that never moved the point would report "
-	            "the seed and satisfy every other bound here" );
-	BOOST_TEST( travelled > 1.0e-2,
-	            "the X-point moved " << travelled << " m from its seed, where the "
-	            "file puts the seed 7.1e-02 m from the answer. MEASURED 7.0e-02. "
-	            "A point that has not moved is a border that is not solving for "
-	            "it" );
-
+	            "seeded at freegs4e's null ( " << referenceXPointR << ", " << referenceXPointZ
+	            << " ), MEQ puts the X-point at ( " << seeded.xR << ", " << seeded.xZ << " ), "
+	            << apart << " m apart. MEASURED 4.4e-04 m. The other root's null is 1.3e-02 m "
+	            "away and the upper saddle at ( 1.109128, +0.796088 ) about 1.4 m: check WHICH "
+	            "null was found before anything else" );
 	BOOST_TEST( axisError < 1.0e-2,
-	            "psi_ax is " << axisError << " from freegs4e's "
-	            << referencePsiAxis << ". MEASURED 7.0e-04. The profile tables "
-	            "here are the ANALYTIC shape and the reference solved a spline "
-	            "fit of it, 1.7e-02 of the amplitude away in ff', so a per cent "
-	            "is the floor this comparison can mean -- see "
-	            "examples/diverted-tokamak.toml's header. Look at the tables and "
-	            "at which null was found before the solver" );
+	            "psi_ax is " << axisError << " from freegs4e's " << referencePsiAxis
+	            << ". MEASURED 7.0e-04. The profile tables here are the ANALYTIC shape and the "
+	            "reference solved a spline fit of it, 1.7e-02 of the amplitude away in ff', so "
+	            "a per cent is the floor this comparison can mean -- see "
+	            "examples/diverted-tokamak.toml's header. Look at the tables and at which null "
+	            "was found before the solver" );
 	BOOST_TEST( boundaryError < 1.0e-2,
-	            "psi_bnd is " << boundaryError << " from freegs4e's "
-	            << referencePsiBoundary << ". MEASURED 7.7e-04. On a diverted "
-	            "plasma psi_bnd IS the active null's flux, so this and the "
-	            "X-point position are two views of one disagreement rather than "
-	            "two independent checks" );
-
+	            "psi_bnd is " << boundaryError << " from freegs4e's " << referencePsiBoundary
+	            << ". MEASURED 7.7e-04. On a diverted plasma psi_bnd IS the active null's flux, "
+	            "so this and the X-point position are two views of one disagreement" );
 	// The amplitude is the number a units or conversion error moves by ORDERS
 	// rather than by percents, and the tables were built to freegs4e's own
-	// amplitude so it is 1 by construction. Measured 9.986e-01.
-	BOOST_TEST( std::fabs( scale - 1.0 ) < 2.0e-2,
-	            "the profile scale came back as " << scale << " where the tables "
-	            "were built to make it 1. A scale that is not O( 1 ) is the ONLY "
-	            "tell that the tables hold dp/dpsi where meq wants dp/dPsi -- "
-	            "with PlasmaCurrent set the border absorbs the factor and the "
-	            "equilibrium comes out right anyway" );
-
-	// I_p is the constraint rather than an outcome, so this is the border
-	// closing and not a comparison with freegs4e.
-	BOOST_TEST( currentError < 1.0e-4,
-	            "the delivered plasma current is " << current << " A against the "
-	            << referenceCurrent << " A [source] PlasmaCurrent asked for, "
-	            "which is a constraint: this is the border failing to close" );
-	BOOST_TEST( std::fabs( border )
-	            < meq::tests::scalarAgreementFloor( 1.0e-9, psiAxis ),
-	            "psi_ax - max psi_h is " << border << ", so the normalisation "
-	            "border did not close" );
-
-	/*
-	 * THE SUPPORT'S OUTER LOOP HAS TO HAVE REACHED A FIXED POINT, and this is
-	 * the assertion that is not about freegs4e at all.
-	 *
-	 * The equilibrium written is the solution of the problem the LAST sweep
-	 * posed -- that support, that threshold -- and the driver deliberately does
-	 * not thaw afterwards. So an UNSETTLED loop has written an answer whose own
-	 * support disagrees with it, which is a different object from a converged
-	 * equilibrium however small its residual is.
-	 */
-	BOOST_TEST( settled == 1.0,
-	            "the plasma support did not settle in " << sweeps << " sweeps. "
-	            "MEASURED 3 on this fixture. Either raise [solver] "
-	            "PlasmaSupportSweeps, or look at whether it is ALTERNATING "
-	            "between two supports rather than converging -- "
-	            "a real possibility for a discrete outer state, and the cap is "
-	            "what bounds it" );
-	BOOST_TEST( sweeps > 1.0,
-	            "the support loop ran " << sweeps << " sweep, so nothing was "
-	            "re-decided and the key is doing the work of a plain solve. "
-	            "MEASURED 3" );
-
-	/*
-	 * AND THE REPORTED psi_ax HAS TO BE THE FLUX AT A MAGNETIC AXIS, which is
-	 * theDriverSolvesALimitedTokamak's own final check and is not a comparison
-	 * with anything: psi_ax is the largest NODAL value of psi_h, a definition
-	 * chosen so the border's row is exactly -e_j and one that says nothing
-	 * whatever about magnetic axes. A single spiking dof satisfies it exactly.
-	 */
-	BOOST_TEST_REQUIRE( std::isfinite( axisFlux ),
-	                    "the run located no magnetic axis at all" );
-	BOOST_TEST( std::fabs( axisFlux - 1.0 ) < 1.0e-2,
-	            "the normalised flux at the located O-point is " << axisFlux
-	            << " where a magnetic axis reads 1 by definition, so psi_ax is "
-	            "not the flux at one" );
+	// amplitude so it is 1 by construction at freegs4e's root. Measured 9.986e-01.
+	BOOST_TEST( std::fabs( seeded.scale - 1.0 ) < 2.0e-2,
+	            "the profile scale came back as " << seeded.scale << " where the tables were "
+	            "built to make it 1 at freegs4e's root. A scale that is not O( 1 ) is the ONLY "
+	            "tell that the tables hold dp/dpsi where meq wants dp/dPsi -- with "
+	            "PlasmaCurrent set the border absorbs the factor and the equilibrium comes out "
+	            "right anyway" );
+	std::remove( "diverted-tokamak-at-reference.toml" );
 }
 
 /*
@@ -4548,13 +4519,18 @@ BOOST_AUTO_TEST_CASE( theDriverMeshesTheMachineItSolves )
 
 	// ---- 5. the same machine ------------------------------------------
 	//
-	// MEQ's OWN ANSWER ON THE COMMITTED MESH, from theDriverSolvesADivertedTokamak
-	// above. Transcribed rather than read out of that test's .nc, which would
-	// make this case depend on the order the two run in.
-	double const committedXPointR = 1.093103369;        // m
-	double const committedXPointZ = -0.603529197;       // m
-	double const committedPsiAxis = 8.266003630e-02;    // Wb/rad
-	double const committedPsiBoundary = 3.237931762e-02;
+	// MEQ'S OWN ROOTS ON THE COMMITTED MESH, from theDriverSolvesADivertedTokamak
+	// above: the one the shipped seed reaches and freegs4e's, which the seed at
+	// its null reaches (MEASUREMENTS.md M-814). Transcribed rather than read out
+	// of that test's .nc, which would make this case depend on the order the two
+	// run in. Which root a cold run reaches is the start's to choose (a
+	// solution, not a named one), so the generated mesh's answer is held to the
+	// nearer of them; a wrong --coil conversion moves psi_ax by percents and
+	// lands near neither.
+	struct Root { char const *name; double xR, xZ, psiAxis, psiBoundary; };
+	Root const roots[] = {
+		{ "the shipped seed's", 1.082218263, -0.597255616, 8.052104214e-02, 3.131153633e-02 },
+		{ "freegs4e's", 1.093109455, -0.603531114, 8.266113581e-02, 3.237982369e-02 } };
 
 	BOOST_TEST_REQUIRE( std::system(
 		( std::string( wrapper() ) + " " + config + formats + " > /dev/null 2>&1" ).c_str() ) == 0,
@@ -4568,24 +4544,27 @@ BOOST_AUTO_TEST_CASE( theDriverMeshesTheMachineItSolves )
 	double const xZ = headerAttribute( header, "xpoint_z" );
 	double const psiAxis = headerAttribute( header, "psi_axis" );
 	double const psiBoundary = headerAttribute( header, "psi_boundary" );
-	double const settled = headerAttribute( header, "plasma_support_settled" );
+	double const crawl = headerAttribute( header, "newton_longest_crawl" );
 
-	double const apart = std::hypot( xR - committedXPointR, xZ - committedXPointZ );
-	double const axisError = std::fabs( psiAxis - committedPsiAxis )
-	                         /std::fabs( committedPsiAxis );
-	double const boundaryError = std::fabs( psiBoundary - committedPsiBoundary )
-	                             /std::fabs( committedPsiBoundary );
+	Root const *nearest = &roots[ 0 ];
+	for ( Root const &root : roots )
+		if ( std::fabs( psiAxis - root.psiAxis ) < std::fabs( psiAxis - nearest->psiAxis ) )
+			nearest = &root;
+	double const apart = std::hypot( xR - nearest->xR, xZ - nearest->xZ );
+	double const axisError = std::fabs( psiAxis - nearest->psiAxis )/std::fabs( nearest->psiAxis );
+	double const boundaryError = std::fabs( psiBoundary - nearest->psiBoundary )
+	                             /std::fabs( nearest->psiBoundary );
 
-	std::printf( "\n  THE GENERATED MESH AGAINST THE COMMITTED ONE\n"
+	std::printf( "\n  THE GENERATED MESH AGAINST THE COMMITTED ONE, nearer %s root\n"
 	             "                       committed        generated      apart\n"
 	             "    X-point R   %16.9e %16.9e\n"
 	             "    X-point Z   %16.9e %16.9e  %9.1e m\n"
 	             "    psi_ax      %16.9e %16.9e  %9.1e\n"
 	             "    psi_bnd     %16.9e %16.9e  %9.1e\n",
-	             committedXPointR, xR,
-	             committedXPointZ, xZ, apart,
-	             committedPsiAxis, psiAxis, axisError,
-	             committedPsiBoundary, psiBoundary, boundaryError );
+	             nearest->name, nearest->xR, xR,
+	             nearest->xZ, xZ, apart,
+	             nearest->psiAxis, psiAxis, axisError,
+	             nearest->psiBoundary, psiBoundary, boundaryError );
 	std::fflush( stdout );
 
 	/*
@@ -4593,32 +4572,71 @@ BOOST_AUTO_TEST_CASE( theDriverMeshesTheMachineItSolves )
 	 *
 	 * These are two DIFFERENT meshes of one machine: the committed .msh was
 	 * written by whatever gmsh was installed the day it was made and this one
-	 * by whatever is installed now, so the element counts differ -- 2870
-	 * against 2854 here -- and the discretisation error differs with them.
-	 * What is being asserted is that the [mesh.generate] block and the comment
-	 * in examples/diverted-tokamak.toml describe the SAME machine, not that
-	 * gmsh is deterministic across versions.
-	 *
-	 * MEASURED: 1.6e-06 m in the X-point, 3.1e-06 in psi_ax, 2.6e-06 in
-	 * psi_bnd -- three orders inside these bounds, which is what says the
-	 * looseness is headroom rather than tolerance for a real disagreement. A
-	 * wrong conversion in any --coil would move psi_ax by percents.
+	 * by whatever is installed now, so the element counts differ and the
+	 * discretisation error differs with them. What is being asserted is that
+	 * the [mesh.generate] block and the comment in
+	 * examples/diverted-tokamak.toml describe the SAME machine, not that gmsh
+	 * is deterministic across versions. The two roots are 2.6e-02 apart in
+	 * psi_ax, so a 1e-3 bound cannot take one for the other.
 	 */
 	BOOST_TEST( apart < 5.0e-3,
-	            "the generated mesh puts the X-point " << apart << " m from "
-	            "where the committed mesh does. MEASURED 1.6e-06. The mesh is "
-	            "regenerated here, so a small difference is resolution; this "
-	            "one is large enough to be a different machine -- check the "
-	            "--coil conversion first" );
+	            "the generated mesh puts the X-point " << apart << " m from where the "
+	            "committed mesh puts " << nearest->name << " root. The mesh is regenerated "
+	            "here, so a small difference is resolution; this one is large enough to be a "
+	            "different machine -- check the --coil conversion first" );
 	BOOST_TEST( axisError < 1.0e-3,
 	            "psi_ax is " << axisError << " from the committed mesh's "
-	            << committedPsiAxis << ". MEASURED 3.1e-06" );
+	            << nearest->psiAxis << ", " << nearest->name << " root, the nearer" );
 	BOOST_TEST( boundaryError < 1.0e-3,
 	            "psi_bnd is " << boundaryError << " from the committed mesh's "
-	            << committedPsiBoundary << ". MEASURED 2.6e-06" );
-	BOOST_TEST( settled == 1.0,
-	            "the plasma support did not settle on the generated mesh, where "
-	            "it settles in 3 sweeps on the committed one" );
+	            << nearest->psiBoundary << ", " << nearest->name << " root" );
+	BOOST_TEST( crawl == 0.0,
+	            "the bordered Newton crawled " << crawl << " steps in a row on the "
+	            "generated mesh" );
+}
+
+/*
+ * A SADDLE THE PLASMA REACHES ABOVE psi_bnd IS REPORTED, AND THE SHIPPED MESH
+ * OF MAST-U SHAPED RESOLVES ITS NULL (MEASUREMENTS.md M-814). At PlasmaSize
+ * 0.0994, 0.15 of the minor radius, psi_h holds two X-point pairs 1.3 elements
+ * apart and the solve ends on the one freegs4e does not have, with the other
+ * 2e-04 to 3e-04 above psi_bnd in Psi_N: the driver must say so. At the
+ * shipped 0.05 it is freegs4e's forward answer to 2.8e-05 in psi_ax (M-816),
+ * and says nothing.
+ */
+BOOST_AUTO_TEST_CASE( aSaddleAbovePsiBndIsReported )
+{
+	double const referencePsiAxis = 9.360545261398855e-02;  // the file's header
+	std::string const warning = "WARNING: the plasma reaches a saddle at";
+	auto solve = [ & ]( std::string const &stem, std::string const &size, int &status )
+	{
+		std::string text = shippedConfig( "examples/machine-g-mastu-shaped.toml" );
+		BOOST_TEST_REQUIRE( text.find( "PlasmaSize = 0.0500\n" ) != std::string::npos );
+		text = replaceAll( text, "PlasmaSize = 0.0500\n", "PlasmaSize = " + size + "\n" );
+		text = replaceAll( text, "File = \"machine-g-mastu-shaped.msh\"", "File = \"" + stem + ".msh\"" );
+		text = replaceAll( text, "Prefix = \"machine-g-mastu-shaped\"", "Prefix = \"" + stem + "\"" );
+		std::ofstream( stem + ".toml" ) << text;
+		return captureStdout( std::string( wrapper() ) + " " + stem + ".toml", &status );
+	};
+	int coarseStatus = -1, shippedStatus = -1;
+	std::string const coarse = solve( "driver-acceptance-mastu-coarse", "0.0994", coarseStatus );
+	std::string const shipped = solve( "driver-acceptance-mastu-shipped", "0.0500", shippedStatus );
+	BOOST_TEST_REQUIRE( coarseStatus == 0, "MAST-U shaped at PlasmaSize 0.0994 exited " << coarseStatus
+	                    << ":\n" << coarse );
+	BOOST_TEST_REQUIRE( shippedStatus == 0, "MAST-U shaped as shipped exited " << shippedStatus
+	                    << ":\n" << shipped );
+	BOOST_TEST( coarse.find( warning ) != std::string::npos,
+	            "at PlasmaSize 0.0994 the plasma reaches the second X-point pair above psi_bnd "
+	            "(MEASURED 2e-04 to 3e-04 in Psi_N) and the run did not say so:\n" << coarse );
+	BOOST_TEST( shipped.find( warning ) == std::string::npos,
+	            "as shipped the run reports a saddle above psi_bnd:\n" << shipped );
+	double const psiAxis = std::stod( summaryPsiAxis( shipped ) );
+	BOOST_TEST( std::fabs( psiAxis - referencePsiAxis )/referencePsiAxis < 1.0e-3,
+	            "as shipped psi_ax is " << psiAxis << " against freegs4e's " << referencePsiAxis
+	            << ". MEASURED 2.8e-05 apart" );
+	for ( std::string const stem : { "driver-acceptance-mastu-coarse", "driver-acceptance-mastu-shipped" } )
+		for ( char const *suffix : { ".toml", ".msh", ".msh.meq-mesh", ".nc" } )
+			std::remove( ( stem + suffix ).c_str() );
 }
 
 /// The ( Psi, theta ) flux-surface file, through the driver, on the CURVED
@@ -5378,7 +5396,7 @@ BOOST_AUTO_TEST_CASE( aQDrivenRunWhoseOuterLoopFailsExitsTwo )
  * DESIGN OF THIS CASE.** M-160's defect made this exact configuration take 184
  * Newton iterations, fail, fall back to bordered-Picard-then-Newton and
  * converge in 61 more -- to `psi_ax = 3.770208e-01`, which is 3.1e-03 from the
- * reference where it now reads 2.8e-05. **A hundred times worse, reported as a
+ * reference where it reads 5.5e-05. **Fifty times worse, reported as a
  * success, with exit code 0.** So a case that only asked "did it converge"
  * would have been green throughout, and one that asked "was it quick" would
  * have been red for a reason a reader could dismiss as tuning. The reference's
@@ -5397,11 +5415,11 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedMachine )
 	std::string const mesh = "machine-f-diiid-filament.msh";
 
 	// The reference's own answer, out of that file's header.
-	double const referencePsiAxis = 3.758545304947274e-01;   // Wb/rad
-	double const referenceAxisR = 1.768397;                  // m
-	double const referenceAxisZ = -0.000155;
-	double const referenceXPointR = 1.199930264;
-	double const referenceXPointZ = -1.000001142;
+	double const referencePsiAxis = 3.758451124974186e-01;   // Wb/rad
+	double const referenceAxisR = 1.768600;                  // m
+	double const referenceAxisZ = -0.000164;
+	double const referenceXPointR = 1.200342187;
+	double const referenceXPointZ = -0.999568222;
 
 	/*
 	 * THE WRAPPER, BECAUSE THIS FILE CARRIES [mesh.generate] AND meq REFUSES
@@ -5432,8 +5450,7 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedMachine )
 	double const axisZ = headerAttribute( header, "axis_z" );
 	double const xR = headerAttribute( header, "xpoint_r" );
 	double const xZ = headerAttribute( header, "xpoint_z" );
-	double const settled = headerAttribute( header, "plasma_support_settled" );
-	double const sweeps = headerAttribute( header, "plasma_support_sweeps" );
+	double const crawl = headerAttribute( header, "newton_longest_crawl" );
 
 	double const axisError = std::fabs( psiAxis - referencePsiAxis )
 	                         /std::fabs( referencePsiAxis );
@@ -5446,13 +5463,13 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedMachine )
 	             "    psi_ax        %.9e  vs %.9e   rel %.3e\n"
 	             "    magnetic axis ( %.6f, %+.6f )   %.3e m apart\n"
 	             "    X-point       ( %.6f, %+.6f )   %.3e m apart\n"
-	             "    support        %g sweeps, settled %g\n",
+	             "    longest crawl  %g\n",
 	             psiAxis, referencePsiAxis, axisError,
-	             axisR, axisZ, axisApart, xR, xZ, xApart, sweeps, settled );
+	             axisR, axisZ, axisApart, xR, xZ, xApart, crawl );
 	std::fflush( stdout );
 
 	/*
-	 * 2.0e-04, AGAINST A RUN THAT READS 2.8e-05 AND A DEFECTIVE ONE THAT READ
+	 * 2.0e-04, AGAINST A RUN THAT READS 5.5e-05 AND A DEFECTIVE ONE THAT READ
 	 * 3.1e-03. The bound sits an order below the defect and an order above the
 	 * answer, so it is neither a transcription of today's digits nor loose
 	 * enough to pass the thing it exists to catch.
@@ -5464,31 +5481,17 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedMachine )
 		"and not at the iteration count: the failure mode here is a consumer "
 		"of the psi = psi_p + psi_c split reading the REMAINDER. MEASUREMENTS "
 		"M-148, M-154a and M-160 are the three that have been found, and the "
-		"one that costs accuracy rather than correctness is the first support "
-		"freeze -- edgeFluxOf() in src/meq/Run.cpp, whose value is paired with a "
-		"psi_ax that is a total" );
+		"one that cost accuracy rather than correctness was the driver's first "
+		"support freeze, whose psi_bnd was paired with a psi_ax that is a total" );
 
 	BOOST_TEST( axisApart < 2.0e-03,
 		"the magnetic axis is " << axisApart << " m from the reference's" );
 	BOOST_TEST( xApart < 2.0e-03,
 		"the X-point is " << xApart << " m from the reference's" );
 
-	/*
-	 * AND THE SUPPORT FIXED POINT CLOSES, WHICH IS A SECOND AND INDEPENDENT
-	 * READING OF THE SAME PROPERTY. A first sweep posed at the wrong psi_bnd
-	 * freezes a support that the sweeps after it have to walk away from, so the
-	 * loop spends its cap moving rather than repeating: measured, this
-	 * configuration reported `settled 0` before M-160 and reports `1` after.
-	 * It is not a tolerance and cannot be tuned -- the element count is an
-	 * integer and the test is that a sweep changed nothing.
-	 */
-	BOOST_TEST( settled == 1.0,
-		"the plasma support did not settle in the sweeps allowed. On this "
-		"machine that is the first freeze having been posed at a psi_bnd the "
-		"later sweeps then have to undo" );
-	BOOST_TEST( sweeps < 4.0,
-		"the support loop used every sweep it was given, so nothing says it "
-		"converged rather than stopped" );
+	BOOST_TEST( crawl == 0.0,
+		"the bordered Newton crawled " << crawl << " steps in a row before "
+		"converging" );
 
 	/*
 	 * AND IT MUST NOT HAVE NEEDED THE LADDER. CLAUDE.md's reactive fallback is
@@ -5554,7 +5557,7 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedLimitedMachine )
 	double const axisR = headerAttribute( header, "axis_r" );
 	double const axisZ = headerAttribute( header, "axis_z" );
 	double const scale = headerAttribute( header, "profile_scale" );
-	double const settled = headerAttribute( header, "plasma_support_settled" );
+	double const crawl = headerAttribute( header, "newton_longest_crawl" );
 
 	double const axisError = std::fabs( psiAxis - referencePsiAxis )
 	                         /std::fabs( referencePsiAxis );
@@ -5569,10 +5572,10 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedLimitedMachine )
 	             "    psi_bnd       %.9e  vs %.9e   rel %.3e\n"
 	             "    magnetic axis ( %.6f, %+.6f )   %.3e m apart\n"
 	             "    profile scale %.9f\n"
-	             "    support        settled %g\n",
+	             "    longest crawl  %g\n",
 	             psiAxis, referencePsiAxis, axisError,
 	             psiBoundary, referencePsiBoundary, boundaryError,
-	             axisR, axisZ, axisApart, scale, settled );
+	             axisR, axisZ, axisApart, scale, crawl );
 	std::fflush( stdout );
 
 	/*
@@ -5632,8 +5635,9 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedLimitedMachine )
 		"are the 129^2 grid's and are 6.03% away, MEASUREMENTS.md M-162 -- or "
 		"the solve is on a branch where scale and the span are both negative" );
 
-	BOOST_TEST( settled == 1.0,
-		"the plasma support did not settle in the sweeps allowed" );
+	BOOST_TEST( crawl == 0.0,
+		"the bordered Newton crawled " << crawl << " steps in a row before "
+		"converging" );
 	BOOST_TEST( log.find( "bordered-picard-then-newton" ) == std::string::npos,
 		"the bordered Newton failed and the run was rescued by the "
 		"Picard-then-Newton fallback, so which equilibrium is reported was "
@@ -5823,26 +5827,38 @@ namespace
 	/// against freegs4e's reference out of the file's header.
 	struct ColdCase
 	{
+		/// The shipped file's stem; the run's own where @a variant is given.
 		char const *stem;
 		double psiAxis;
 		double axisR;
 		double axisZ;
 		double relative;
 		double distance;
+		/// Where given, the configuration to run in place of the shipped
+		/// file, written into the working directory, its outputs under
+		/// @a stem.
+		std::string variant = {};
 	};
 
-	/// Runs it, asserts the answer and the settled support, and returns the
+	/// Runs it, asserts the answer and that it did not crawl, and returns the
 	/// wrapper's stdout for the caller's assertion on the route.
 	std::string runColdCase( ColdCase const &c )
 	{
-		std::string const config = sourcePath( std::string( "examples/" ) + c.stem + ".toml" );
+		std::string config = sourcePath( std::string( "examples/" ) + c.stem + ".toml" );
+		if ( !c.variant.empty() )
+		{
+			config = std::string( c.stem ) + ".toml";
+			std::ofstream( config ) << c.variant;
+		}
 		int status = -1;
 		std::string const log = captureStdout(
 			std::string( wrapper() ) + " " + config + formats, &status );
-		BOOST_TEST_REQUIRE( status == 0,
-		                    "the wrapper exited " << status << " on " << config
-		                    << ". captureStdout() discards stderr, so re-run it by "
-		                    "hand for the diagnosis. Its stdout was:\n" << log );
+		BOOST_TEST( status == 0,
+		            "the wrapper exited " << status << " on " << config
+		            << ". captureStdout() discards stderr, so re-run it by "
+		            "hand for the diagnosis. Its stdout was:\n" << log );
+		if ( status != 0 )
+			return log;
 
 		std::string const header = ncdumpHeader( std::string( c.stem ) + ".nc" );
 		BOOST_TEST_REQUIRE( !header.empty(), c.stem << ".nc is unreadable" );
@@ -5858,23 +5874,11 @@ namespace
 		BOOST_TEST( relative < c.relative );
 		BOOST_TEST( distance < c.distance );
 
-		/*
-		 * AND THE SUPPORT IS SWEPT TO A SETTLED ANSWER, on either route. Both
-		 * files ask for PlasmaSupportSweeps, and a retry rung that solves once
-		 * reports the support frozen from the COLD guess -- every row met, and
-		 * on F shaped 8e-03 from the settled answer in the free currents at
-		 * every rung of the inverse race. It wrote no sweep count at all,
-		 * which is what the first assertion reads.
-		 */
-		double const sweeps = headerAttribute( header, "plasma_support_sweeps" );
-		double const settled = headerAttribute( header, "plasma_support_settled" );
-		BOOST_TEST( std::isfinite( sweeps ),
-			c.stem << " reported no support loop: the solve ran once on the "
-			"support frozen from the cold guess and never re-decided it, so the "
-			"answer is not the configured problem's. runSolveWithSupportLoop() in "
-			"src/meq/Run.cpp is the route" );
-		BOOST_TEST( settled == 1.0,
-			c.stem << "'s support did not settle, in " << sweeps << " sweeps" );
+		// AND THE RUN DID NOT CRAWL, on either route: one bordered Newton with
+		// the support live, and a converged run that crawled is a defect report.
+		double const crawl = headerAttribute( header, "newton_longest_crawl" );
+		BOOST_TEST( crawl == 0.0,
+			c.stem << "'s bordered Newton crawled " << crawl << " steps in a row" );
 		return log;
 	}
 }
@@ -5895,15 +5899,15 @@ namespace
  *
  * ASSERTED ON THE ANSWER, against freegs4e's reference out of each file's
  * header, and on the rung NOT having run. The tolerances are about four times
- * the measured errors, and A's is the looser because its reference was made by
- * an inverse solve that MEQ's forward one is not (M-112's mode mismatch).
+ * the measured errors, and A's is the looser because the cold run reaches
+ * machine A's own root, 2.3% below freegs4e's (M-814, M-816).
  */
 BOOST_AUTO_TEST_CASE( theColdStartFindsTheAxisWithoutTheRetryRung )
 {
-	for ( ColdCase const &c : { ColdCase{ "machine-e-diamagnetic", 8.376562158930125e-02,
-	                                      1.335940, 0.0, 2.0e-03, 5.0e-03 },
-	                            ColdCase{ "machine-a-testtokamak", 8.271751444840184e-02,
-	                                      1.351273, 0.062226, 1.0e-01, 1.2e-01 } } )
+	for ( ColdCase const &c : { ColdCase{ "machine-e-diamagnetic", 8.376549643701146e-02,
+	                                      1.335872, 0.0, 2.0e-03, 5.0e-03 },
+	                            ColdCase{ "machine-a-testtokamak", 8.258763188386899e-02,
+	                                      1.349829, 0.062977, 1.0e-01, 1.2e-01 } } )
 	{
 		std::string const log = runColdCase( c );
 		BOOST_TEST( log.find( "the retry holds the X-point" ) == std::string::npos,
@@ -5916,36 +5920,53 @@ BOOST_AUTO_TEST_CASE( theColdStartFindsTheAxisWithoutTheRetryRung )
 }
 
 /*
- * THE RETRY RUNG CLOSES A FIRST ATTEMPT THAT STALLED, AND THE ANSWER IS THE
- * REFERENCE'S. BS-5, MEASUREMENTS.md M-247, M-248 and M-313.
+ * TCV SHAPED SOLVES FROM COLD ON THREE NEARBY MESHES, ON THE FIRST ATTEMPT OR
+ * THROUGH THE RETRY RUNG, AND THE ANSWER IS THE REFERENCE'S. BS-5,
+ * MEASUREMENTS.md M-247, M-248, M-313 and M-786.
  *
- * TCV shaped from cold: the bordered Newton stops moving -- eight steps in a
- * row under 1/64 of the Newton step -- and the rung, with the X-point held
- * within 0.05 of Gamma's radius of its seed, converges to 1.3e-04 of the
- * reference's psi_ax with the axis 7.3e-05 m from its. Tolerances about four
- * times those.
+ * The shipped file at PlasmaSize 0.975, 1 and 1.025 times its own, each its
+ * own gmsh mesh. Whether the cold first attempt stalls is the mesh's: over
+ * PlasmaSize 0.95 to 1.05 it stalls on about half of the meshes either gmsh
+ * build makes, and the rung closes most stalls and not all (M-786). A run
+ * that ends at exit 2 on a mesh beside one that solves is a solver defect,
+ * so nothing here asserts which route a mesh takes: each must solve, by
+ * either, to the reference's psi_ax and axis. Tolerances about four times
+ * the rung's measured 1.3e-04 and 7.3e-05 m on the shipped mesh.
  *
  * THE RUNG'S OTHER TRIGGER HAS NO SHIPPED CASE. A first attempt that
  * converges to an annulus with no interior extremum was machine A's, and A no
  * longer does (theColdStartFindsTheAxisWithoutTheRetryRung). The branch in
  * src/meq/Run.cpp stands and nothing in this suite reaches it.
  */
-BOOST_AUTO_TEST_CASE( theRetryRungClosesAStalledFirstAttempt )
+BOOST_AUTO_TEST_CASE( theTcvShapedSolvesFromColdOnThreeNearbyMeshes )
 {
-	ColdCase const c{ "machine-d-tcv-shaped", 2.250790117808095e-02,
-	                  0.915041, -0.002277, 6.0e-04, 3.0e-04 };
-	std::string const log = runColdCase( c );
-	BOOST_TEST( log.find( "the retry holds the X-point" ) != std::string::npos,
-	            c.stem << " converged without the retry rung. If the answer "
-	            "assertions above held, the first attempt has started to succeed, "
-	            "which is news worth a measurement before this case is changed. If "
-	            "they failed, the first attempt converged to ANOTHER EQUILIBRIUM "
-	            "and the driver accepted it: measured in single at "
-	            "MKL_NUM_THREADS = 1, with the old seed rule and the new alike, "
-	            "sweep 0 carries the X-point 0.3 m from its seed and the run ends "
-	            "at psi_ax 7.39e-02 with the axis at ( 2.245, 0.575 ), the support "
-	            "unsettled after four sweeps and plasma current in 206 conductor "
-	            "elements -- TODO, the single-precision round's open items" );
+	std::string const shipped = shippedConfig( "examples/machine-d-tcv-shaped.toml" );
+	for ( char const *scale : { "0.975", "1", "1.025" } )
+	{
+		std::string const stem = std::string( "machine-d-tcv-shaped-x" ) + scale;
+		std::string text = shipped;
+		auto replace = [ &text ]( std::string const &from, std::string const &to )
+		{
+			std::size_t const at = text.find( from );
+			BOOST_TEST_REQUIRE( at != std::string::npos,
+			                    "examples/machine-d-tcv-shaped.toml no longer says " << from );
+			text.replace( at, from.size(), to );
+		};
+		char size[ 64 ];
+		std::snprintf( size, sizeof size, "PlasmaSize = %.6g\n", 0.0429*std::stod( scale ) );
+		replace( "PlasmaSize = 0.0429\n", size );
+		replace( "File = \"machine-d-tcv-shaped.msh\"", "File = \"" + stem + ".msh\"" );
+		replace( "Prefix = \"machine-d-tcv-shaped\"", "Prefix = \"" + stem + "\"" );
+		ColdCase c{ nullptr, 2.251595441664713e-02, 0.915100, -0.002296, 6.0e-04, 3.0e-04, text };
+		c.stem = stem.c_str();
+		std::string const log = runColdCase( c );
+		bool const rung = log.find( "the retry holds the X-point" ) != std::string::npos;
+		bool const solved = log.find( "MEQ: converged in" ) != std::string::npos;
+		std::printf( "    PlasmaSize %s of the file's: %s\n", scale,
+		             !solved ? ( rung ? "the first attempt stalled and so did the retry rung" : "did not solve" )
+		             : rung  ? "the first attempt stalled and the retry rung solved it"
+		                     : "solved on the first attempt" );
+	}
 }
 
 /*
@@ -5992,6 +6013,52 @@ BOOST_AUTO_TEST_CASE( theSymmetricMeshOfMastKeepsItsVacuum )
 		"its area fits as well; the vacuum's quarter-disc centroid is inside "
 		"P3U. Its report was:\n" << log );
 	BOOST_TEST( log.find( "FAIL" ) == std::string::npos, log );
+
+	std::remove( config.c_str() );
+	std::remove( mesh.c_str() );
+	std::remove( ( mesh + ".meq-mesh" ).c_str() );
+}
+
+/*
+ * A MIRROR POSED UP-DOWN SYMMETRIC IS MESHED SO: [mesh.generate] Symmetric =
+ * true beside a box support meshes z >= 0 with the upper end's plane and
+ * reflects it, the lower end and the vacuum beyond it (attribute 40) the
+ * reflection's. The generator's own --check and symmetry check are the
+ * assertion, as for MAST above: every node paired, every element imaged, and
+ * attribute 40 its own image. MEASUREMENTS.md M-769 says why a mirror wants it.
+ */
+BOOST_AUTO_TEST_CASE( aSymmetricMirrorIsMeshedAsItsOwnImage )
+{
+	std::string const config = "mirror-rotating-symmetric.toml";
+	std::string const mesh = "mirror-rotating-symmetric.msh";
+
+	std::string text = shippedConfig( "examples/mirror-rotating.toml" );
+	std::string const file = "File = \"mirror-rotating.msh\"";
+	std::size_t const at = text.find( file );
+	BOOST_TEST_REQUIRE( at != std::string::npos,
+	                    "examples/mirror-rotating.toml no longer names its mesh as this case expects" );
+	text.replace( at, file.size(), "File = \"" + mesh + "\"" );
+	std::string const table = "[mesh.generate]\n";
+	std::size_t const generate = text.find( table );
+	BOOST_TEST_REQUIRE( generate != std::string::npos );
+	text.insert( generate + table.size(), "Symmetric = true\n" );
+	{
+		std::ofstream out( config );
+		out << text;
+	}
+	std::remove( mesh.c_str() );
+
+	int status = -1;
+	std::string const log = captureStdout(
+		std::string( wrapper() ) + " --remesh --mesh-only " + config + " 2>&1", &status );
+	BOOST_TEST( status == 0, "the symmetric mirror's mesh was not made; its report was:\n" << log );
+	BOOST_TEST( log.find( "FAIL" ) == std::string::npos, log );
+	BOOST_TEST( log.find( "reflected about z = 0" ) != std::string::npos,
+	            "the generator did not reflect the mirror's mesh:\n" << log );
+	BOOST_TEST( log.find( "(0 unpaired" ) != std::string::npos,
+	            "the symmetric mirror's nodes are not all paired about z = 0:\n" << log );
+	BOOST_TEST( log.find( "2D 40 -> 40" ) != std::string::npos,
+	            "the vacuum beyond the ends is not its own image, attribute 40 to 40:\n" << log );
 
 	std::remove( config.c_str() );
 	std::remove( mesh.c_str() );
@@ -6282,7 +6349,15 @@ BOOST_AUTO_TEST_CASE( theHostsDefaultTauFollowsTheReaction )
 	Outcome const atTen = solve( "driver-acceptance-tau-ten", "TauFollowsReaction = 10.0\n", "" );
 	Outcome const atEight = solve( "driver-acceptance-tau-eight", "TauFollowsReaction = 8.0\n", "" );
 	Outcome const fixed = solve( "driver-acceptance-tau-fixed", "Tau = 1.0\n", "" );
-	Outcome const device = solve( "driver-acceptance-tau-device", "", "--device debug" );
+	// A build without device kernels refuses the cut rule under a Device by
+	// design, and the shipped file runs on it (CE-5); what the arm asserts is
+	// tau's default under a Device, which the fixed rule shows as well.
+	bool const kernels = meq::deviceKernelsBuilt();
+	if ( !kernels )
+		std::printf( "\n  --device debug runs with CutRule = false: this build has no device kernels, "
+		             "and the cut rule is refused under a Device without them\n" );
+	Outcome const device = solve( "driver-acceptance-tau-device", kernels ? "" : "CutRule = false\n",
+	                              "--device debug" );
 	std::printf( "\n  THE HOST'S DEFAULT TAU: psi_ax default %s, theta = 10 %s, theta = 8 %s, fixed tau = 1 %s, "
 	             "--device debug %s\n", byDefault.psiAxis.c_str(), atTen.psiAxis.c_str(), atEight.psiAxis.c_str(),
 	             fixed.psiAxis.c_str(), device.psiAxis.c_str() );

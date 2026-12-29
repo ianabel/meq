@@ -53,12 +53,21 @@
  * THE STATUS CODE
  * ---------------
  *
- * Each bit claims that a ratio of two field strengths along the line is
- * below one, and claims it only below 1 - delta, delta a threshold
+ * Each of the first two bits claims that a ratio of two field strengths along
+ * the line is below one, and claims it only below 1 - delta, delta a threshold
  * (MirrorGeometryOptions::statusTolerance, by default
  * mirrorStatusThresholdDefault) with the fit's resolution as a floor under it:
  * the line reads its bits at delta_line = max( delta, r/B_midplane ), r the
  * worst residual of B's fit.
+ *
+ * Bit MirrorNotOneWell carries no threshold: between the throats B does not
+ * have exactly one minimum, or R exactly one maximum, whatever another's
+ * depth. A particle's potential along the line is mu B + q phi
+ * - m Omega^2 R^2/2, a bounce average is refused by a second well of it of any
+ * depth, and phi needs no reading of its own: with every species isotropic it
+ * is a function of R at fixed psi, rising with R^2. Read by
+ * meq::inverseBandFamily() off the line as it is served; a traced family
+ * (meq::extractMirrorGeometry()) does not read it.
  *
  * Bit MirrorMinimumOffMidplane: B_min/B_midplane < 1 - delta_line, B_min the
  * least B along the line -- a diamagnetic well, or a field with a bump at
@@ -66,9 +75,8 @@
  * a throat, B_throat/B_max < 1 - delta_line, B_max that half's greatest B --
  * the throat sits beyond the coil's peak. Where neither bit is set the
  * mirror ratio at each end is B_max/B_min on that half to within delta_line.
- * Both are read off a Chebyshev fit of B along the line at the line's own
- * mode count, rather than off the raw samples, whose element-face jumps
- * would read as extrema.
+ * Every bit is read off a Chebyshev fit of B along the line and not off the raw
+ * samples, whose element-face jumps would read as extrema.
  *
  * WHY A THRESHOLD AND NOT THE FIT'S RESIDUAL ALONE: a throat at a coil's
  * centre plane has B's peak a short way inside it, B_throat/B_max within a
@@ -94,7 +102,8 @@ namespace meq
 	enum MirrorLineStatus : int
 	{
 		MirrorMinimumOffMidplane = 1,
-		MirrorMaximumOffThroat = 2
+		MirrorMaximumOffThroat = 2,
+		MirrorNotOneWell = 4
 	};
 
 	/// The labels a mirror family is served on: the five profile abscissae
@@ -164,14 +173,16 @@ namespace meq
 
 		/*
 		 * THE LINE'S DERIVATIVES ACROSS LINES, which MaNTA's mirror case reads
-		 * as x-derivatives (each times dpsi/dx), every one per unit psi and
-		 * the psi-derivative of the value served: the band's map read exactly
-		 * (the user's choice, MEASUREMENTS.md M-605). The band's family fills
+		 * as x-derivatives (each times dpsi/dx), every one per unit psi. All
+		 * but dV'/dpsi are the psi-derivative of the value served, the band's
+		 * map read exactly (the user's choice, MEASUREMENTS.md M-605);
+		 * dV'/dpsi is the equation's, which is V''s slope to the band's own
+		 * truncation and holds on the label lines (M-826). The band's family fills
 		 * them (meq::inverseBandFamily()); the traced extraction leaves the
 		 * scalars zero and the arrays empty. dRdV above is q~'s, the file's
 		 * column (M-591), and not these.
 		 */
-		/// dV'/dpsi, m^3 rad^2/Wb^2: V''s own integrand differentiated in psi.
+		/// dV'/dpsi, m^3 rad^2/Wb^2.
 		double vPrimePrime = 0.0;
 		/// dL_lower/dpsi and dL_upper/dpsi, m rad/Wb.
 		double lengthLowerPrime = 0.0;
@@ -264,12 +275,16 @@ namespace meq
 		std::size_t bandPsiNodes = 0;
 		std::size_t bandSigmaNodes = 0;
 		std::size_t bandSigmaDomains = 0;
+		/// The degree of B's fit along each line (MirrorGeometry::
+		/// fieldDegree). 0 derives it, from the first state's noise.
+		std::size_t fieldDegree = 0;
 		/// Whether every field the band's family reads is decided: the
-		/// lines, the nodes along them and the band's three counts.
+		/// lines, the nodes along them, the band's three counts and the
+		/// degree of B's fit.
 		bool complete() const
 		{
 			return !lines.empty() && nodes != 0 && bandPsiNodes != 0 && bandSigmaNodes != 0
-			       && bandSigmaDomains != 0;
+			       && bandSigmaDomains != 0 && fieldDegree != 0;
 		}
 	};
 
@@ -300,6 +315,9 @@ namespace meq
 		/// start from the last state's band saves ([output]
 		/// MirrorBandWarmStart). Zero for a traced family.
 		std::size_t bandNewtonSteps = 0;
+		/// The degree of B's fit along each line (BandFamilyOptions::
+		/// fieldDegree); zero where B is off the band's map or traced.
+		std::size_t fieldDegree = 0;
 
 		/// s at the nodes, ascending in [ -1, 1 ]: mirrorNodes().
 		std::vector<double> s;
@@ -309,7 +327,7 @@ namespace meq
 		std::size_t size() const { return lines.size(); }
 
 		/// The decisions this family was read at, every field decided: its
-		/// lines' psi_N, its node count and the band's counts.
+		/// lines' psi_N, its node count, the band's counts and B's degree.
 		MirrorDecisions decisions() const;
 
 		/// A line's value of @a label.

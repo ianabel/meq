@@ -1,0 +1,22 @@
+# geq's converged state for meta.txt's problem. An OUTPUT of
+# export_rotating.py, beside psi_*.dat; not tracked.
+psi_axis 5.54824160773361406e-03
+psi_boundary 6.52988319045403054e-02
+labels_direct_129 5.54824162097015613e-03 6.52988318741044016e-02
+labels_direct_257 5.54824160321037811e-03 6.52988318608447860e-02
+labels_direct_513 5.54824160773361406e-03 6.52988319045403054e-02
+labels_hagenow_257 5.55596782564606994e-03 6.53049804773902648e-02
+R_ref_optimum 2.13257268242594028e-01
+mach_geq 1.99696967520907509e+00
+mach_m167 3.08764383826590416e+00
+mach_evaluated_at_R 2.39636361025089006e-01
+edge_order_inner 2.0013 2.0000
+edge_order_outer 2.9946 2.9999
+midplane_tables_on 513
+midplane_neutrality 7.016e-16
+midplane_hermite_error_electron 9.541e-12 1.034e-08
+midplane_max_abs_log_from_geq_electron 2.36817990598082018e+00
+midplane_max_abs_log_from_R_ref_electron 1.16688988927893855e+00
+midplane_hermite_error_deuterium 9.541e-12 1.034e-08
+midplane_max_abs_log_from_geq_deuterium 2.36817990598082018e+00
+midplane_max_abs_log_from_R_ref_deuterium 1.16688988927893877e+00

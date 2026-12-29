@@ -111,7 +111,7 @@ namespace mirror
 		                : meqtest::geq::inputDirectory( "vacuum" );
 	}
 
-	/// geq's answer -- points.dat, untracked, in the runs directory -- or the
+	/// geq's answer -- points.dat, tracked beside the problem -- or the
 	/// same override as referenceDirectory().
 	inline std::string answerDirectory()
 	{
@@ -233,6 +233,10 @@ namespace mirror
 		return radius <= 0.63 && std::abs( z ) <= 1.5;
 	}
 
+	/// The plasma box's outer radius in meshFile(): the box is R <= this,
+	/// |z| <= PlasmaMesh::axialEdge.
+	inline constexpr double plasmaBoxRadius = 0.75;
+
 	/**
 	 * WHAT A PLASMA CASE ASKS OF THE MESH, beyond the vacuum's.
 	 *
@@ -264,6 +268,9 @@ namespace mirror
 		/// as the driver's generator makes them), the vacuum beyond tagged
 		/// meq::beyondThroatAttribute. Replaces `aligned`'s rectangle.
 		bool meshedEnds = false;
+		/// z >= 0 meshed and reflected, so element faces run along z = 0: what
+		/// a source or a Delta with a corner across the midplane needs.
+		bool symmetric = false;
 	};
 
 	/**
@@ -308,9 +315,10 @@ namespace mirror
 					m.innerRadius, -m.centreZ - 0.5*m.length, width, m.length,
 					m.innerRadius, m.centreZ - 0.5*m.length, width, m.length );
 			std::snprintf( geometry, sizeof geometry,
-				"--plasma 0.0 %.17g 0.75 %.17g%s%s", -plasma.axialEdge,
-				2.0*plasma.axialEdge,
-				plasma.aligned && !plasma.meshedEnds ? " --align-plasma" : "", packs );
+				"--plasma 0.0 %.17g %.17g %.17g%s%s%s", -plasma.axialEdge,
+				plasmaBoxRadius, 2.0*plasma.axialEdge,
+				plasma.aligned && !plasma.meshedEnds ? " --align-plasma" : "",
+				plasma.symmetric ? " --symmetric" : "", packs );
 		}
 		else
 			std::snprintf( geometry, sizeof geometry,
@@ -324,7 +332,7 @@ namespace mirror
 		{
 			for ( double start : { -plasma.axialEdge, plasma.axialEdge } )
 			{
-				meq::ThroatPolygon const polygon = meq::throatPlane( start, 0.75, meshRadius );
+				meq::ThroatPolygon const polygon = meq::throatPlane( start, plasmaBoxRadius, meshRadius );
 				ends += " --throat-polygon";
 				char vertex[ 96 ];
 				for ( std::size_t i = 0; i < polygon.radius.size(); ++i )

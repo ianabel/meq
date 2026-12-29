@@ -33,7 +33,7 @@ namespace meq
 #endif
 	}
 
-	std::string meshText( mfem::Mesh &mesh )
+	std::string meshText( mfem::Mesh const &mesh )
 	{
 		// Precision 17 for writeMfem()'s reason, below: the vertices are read
 		// back for an exact restart.
@@ -1755,7 +1755,9 @@ namespace meq
 		RecordedVar statusVar = group.addVar( mirrorStatusName, netCDF::ncInt, lineDim );
 		statusVar.putAtt( "long_name", "Status bits: 1 where B_min/B_midplane < 1 - "
 		                               "status_tolerance, 2 where on either half "
-		                               "B_throat/B_max < 1 - status_tolerance" );
+		                               "B_throat/B_max < 1 - status_tolerance, 4 where between "
+		                               "the throats B does not have exactly one minimum, or R "
+		                               "exactly one maximum, whatever another's depth" );
 		statusVar.putVar( integers.data() );
 		for ( std::size_t i = 0; i < count; ++i )
 			integers[ i ] = static_cast<int>( family.lines[ i ].modes );
@@ -1790,6 +1792,7 @@ namespace meq
 			group.putAtt( "band_psi_nodes", netCDF::ncInt, static_cast<int>( family.bandPsiNodes ) );
 			group.putAtt( "band_sigma_nodes", netCDF::ncInt, static_cast<int>( family.bandSigmaNodes ) );
 			group.putAtt( "band_sigma_domains", netCDF::ncInt, static_cast<int>( family.bandSigmaDomains ) );
+			group.putAtt( "field_degree", netCDF::ncInt, static_cast<int>( family.fieldDegree ) );
 		}
 		else
 			group.putAtt( "geometry", "traced" );

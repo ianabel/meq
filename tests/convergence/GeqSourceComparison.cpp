@@ -235,14 +235,14 @@ namespace
  *
  * WHY THERE ARE TWO REFERENCES PER CASE, WHICH IS THE MEASUREMENT THIS FILE WAS
  * WRITTEN AROUND. Against geq's state exactly as it ships, MEQ agrees to
- * 1.324229e-03 at two species and 6.338398e-06 at three -- and a table-resolution
+ * 1.324231e-03 at two species and 6.338561e-06 at three -- and a table-resolution
  * sweep says that number is NOT tabulation: at the low-M state it converges as
  * the knots are refined, 2.50e-06 at 129 knots to 2.223e-06 at 2049, and stops.
  * What it is instead was settled by asking geq about itself.
  * `solve_quasineutrality_global` converges the phi_0 FIELD to about 5.5e-05 rms
  * in Sum_s Z_s n_s; recomputing geq's OWN Jtor with phi_0 solved pointwise
- * instead moves it by 1.324204e-03 and 6.338347e-06, against MEQ's
- * disagreements of 1.324229e-03 and 6.338398e-06. FOUR AND SIX FIGURES, with
+ * instead moves it by 1.324206e-03 and 6.338510e-06, against MEQ's
+ * disagreements of 1.324231e-03 and 6.338561e-06. FOUR AND FIVE FIGURES, with
  * nothing of MEQ's in the first pair. So the whole of the disagreement is the
  * reference's own phi_0 convergence -- and it is 600x LARGER at M = 6, because
  * a stiffer quasineutrality problem is one geq's field solve converges less far

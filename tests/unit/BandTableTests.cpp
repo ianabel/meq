@@ -63,12 +63,8 @@ BOOST_AUTO_TEST_CASE( theSlotsAndTheirSigns )
 {
 	BOOST_TEST( meq::bandSlotIsPositive( "species.D.Density" ) );
 	BOOST_TEST( meq::bandSlotIsPositive( "species.electron.Temperature" ) );
-	BOOST_TEST( meq::bandSlotIsPositive( "species.D.Distribution" ) );
 	BOOST_TEST( !meq::bandSlotIsPositive( "Omega" ) );
-	BOOST_TEST( meq::bandSlotIsRead( "species.D.Density" ) );
-	BOOST_TEST( meq::bandSlotIsRead( "Omega" ) );
-	BOOST_TEST( !meq::bandSlotIsRead( "species.D.Distribution" ) );
-	for ( char const *slot : { "GGPrime", "Potential", "species..Density", "Density" } )
+	for ( char const *slot : { "GGPrime", "Potential", "species..Density", "Density", "species.D.Distribution" } )
 		BOOST_TEST( refuses( [ & ] { meq::bandSlotIsPositive( slot ); }, slot ), slot );
 }
 
@@ -124,7 +120,7 @@ BOOST_AUTO_TEST_CASE( aDensityOrTemperatureIsPositiveOnTheWholeBand )
 	{
 		return band( { 0.0, 1.0 }, { 1.0 - lower, 1.0 - lower }, { -3.0, 3.0 } );
 	};
-	for ( std::string slot : { "species.D.Density", "species.electron.Temperature", "species.D.Distribution" } )
+	for ( std::string slot : { "species.D.Density", "species.electron.Temperature" } )
 	{
 		BOOST_TEST( refuses( [ & ] { meq::bandTable( dip( 0.25 + delta ), slot ); }, "psi_N = 0.5" ), slot );
 		BOOST_TEST( refuses( [ & ] { meq::bandTable( dip( 0.25 ), slot ); }, "reaches 0 at psi_N = 0.5" ), slot );

@@ -1,0 +1,139 @@
+# Where a mirror's equilibrium stops being unique
+
+A mirror run can have more than one answer. Sometimes the discrete problem
+has several solutions, sometimes the posed problem does, and sometimes the
+statement of the problem picks between plasmas. This file lists every place
+known to MEQ where that enters, what each one is, what is in force against
+it, and what is open. A tokamak's branches are in `CLAUDE_FB.md` and M-449
+to M-455; they are summarised at the end only for contrast.
+
+The rule this file serves: **the reference answer is the cold solve's, and
+the reactive ladder is never predictive** (`CLAUDE.md`, `CLAUDE_DRIVER.md`).
+Anything that can reach a different equilibrium from the cold solve's — a
+warm start, a session's resolve, a continuation — has to either land on the
+cold solve's equilibrium or say that it did not.
+
+## The catalogue
+
+| | where it enters | what kind | in force | status |
+|---|---|---|---|---|
+| 1 | one element's local HDG block | discretisation: a fold inside one element when the reaction reaches `(k+1) τ \|∂K\|/\|K\|` | `τ = 3/max(R, 0.1 m)` beside a box; `TauFollowsReaction` on the host; exit 2 past the fold criterion | understood (M-291, M-345, M-560) |
+| 2 | the density, on the vacuum-midplane gauge's curve | the posed problem's own fold, mesh-converged near 4.16e19 | none needed: past it there is no equilibrium on any mesh | understood (M-291, M-294) |
+| 3 | the gauge | the problem statement: one set of tables is two plasmas, one per gauge | `Gauge` is a key the user sets; the `.nc` carries the true-midplane densities | understood (M-278, M-282, M-770) |
+| 4 | z → −z | symmetry breaking: a long continuation jump near either fold can land on an up-down asymmetric branch | creep in small steps when locating a ceiling; `[mesh.generate] Symmetric` meshes a symmetric mirror as its own image | no measurement of the asymmetric branch itself (`CLAUDE_FLOW.md`) |
+| 5 | the served band, not the field | the band's own equations have more than one solution: Newton-Krylov from an earlier state's band converges to one 3.1 cm off `ψ̃`'s contours | a warm band off its field is solved again from the rays; a band past 1e-2 of its extent is refused | understood (M-771, M-772) |
+| 6 | the route to the answer | two NPC routes reach discrete solutions 1% apart in `max ψ_h` on an under-resolved mesh | `Globalisation` is not exposed | understood for the fixed boundary (M-26); not measured on a mirror |
+| 7 | the throat | a field value two-valued, not two equilibria: `q̃` across the box's fitted ends | none; the plane ends move the end off the throat | draft only (`draft/throat-two-valued`, unbuilt) |
+
+### What is ruled out
+
+- **The anisotropic mirror's crawl towards the firehose limit is not a fold.**
+  Along every step the bordered Newton direction is exact and continuation
+  in `δ₀` reaches 0.99; what crawls is the Armijo search (M-351).
+- **The element-local fold (1) is not the plasma's.** It scales with `τ`
+  and moves with the mesh; the posed problem's (2) does neither.
+- **gf1-jump on the plane ends has one equilibrium at its densities.** A
+  session's field after its resolve, the cold solve's and a fine loop
+  started from the session's answer agree to 1e-6 in their midplane
+  crossings; what differed was the band read off the field (entry 5,
+  M-771).
+
+## The entries
+
+### 1. The element-local fold
+
+One element's local HDG block goes singular when `(1/R) ∂F/∂ψ` reaches its
+lowest eigenvalue, `(k+1) τ |∂K|/|K|`. Below that the discrete problem can
+still have a second, spurious equilibrium: GF1's L1 `k = 3` at the box
+default converges to one (M-560). So the driver refuses an answer with any
+element past the criterion (exit 2, `GradShafranovSolver::elementFold()`),
+unless `τ` follows the reaction, which keeps every element below it. A cold
+start reaches about 0.75 to 0.85 of its rung's fold (M-345).
+
+### 2. The posed problem's fold
+
+On the vacuum-midplane gauge's curve the three-species mirror at `M = 6`
+folds near 4.16e19 m⁻³, mesh-converged. 5e19 has no equilibrium there. The
+same tables in the midplane gauge are another plasma and converge at 5e19
+(M-291, M-294). Near a fold there are two branches by construction; which
+one a continuation reaches depends on its step (entry 4).
+
+### 3. The gauge
+
+`Gauge = "midplane"` pins the potential where each flux surface crosses
+`z = 0` in the solution; `"vacuum-midplane"` where the vacuum field's
+does. The same density tables give two different plasmas, 4e-2 of the
+largest `ψ*` apart on the three-species mirror (M-770). This is a choice in
+the problem statement, not a non-uniqueness of the solution, but the
+midplane gauge is a fixed point: the crossing it reads depends on the
+solution it produces. Whether that closure can have more than one solution
+is not measured.
+
+### 4. Up-down symmetry breaking
+
+A mirror with coils paired about `z = 0` and symmetric tables has an
+up-down symmetric equilibrium. Near a fold a long continuation jump can
+land on an asymmetric one (`CLAUDE_FLOW.md`). Nothing measures the
+asymmetric branch. On a mesh that is not its own mirror image the
+symmetric equilibrium carries an odd part that is the triangulation's
+error alone (M-769); `[mesh.generate] Symmetric = true` removes it, so a
+symmetric mesh is the instrument for telling a broken symmetry from a
+mesh's asymmetry. `[solver] UpDownSymmetry`, which would impose the
+symmetry, is refused beside a box.
+
+### 5. The served band's own solutions
+
+A box mirror's open field lines are served off an inverse band: a
+field-aligned inverse equilibrium solved by its own Newton on the run's
+source, between the labels (`INVERSE-EQUILIBRIUM-PLAN.md`). Its equations
+read `ψ̃` on the band's four sides and nowhere inside, and they can have
+more than one solution, of which one lies on the field. In
+`AdaptiveTarget`'s session (M-771) the band at half gf1-jump's densities,
+Newton-Krylov from the band at a quarter, converges in full steps to a
+resolved solution 0.10 of its extent off `ψ̃`'s contours; served, it put
+R_mid 0.1969 at `ψ_N = 0.25` where the field's crossing is 0.2215, and a
+continuation of it served the same at the case's own densities.
+
+`meq::Run` measures every band's distance from its field (`bandOffField()`).
+A warm band past 1e-4 of its extent, and 16 times the band it started from,
+is solved again from the rays; any band past 1e-2 is refused. Bands from
+the rays read 1.4e-7 to 2.1e-3 on the mirrors measured (M-772).
+
+### 6. The route
+
+On an under-resolved fixed-boundary mesh MEQ's two NPC routes, plain and
+`PicardThenNewton`, reach discrete solutions 1.0% apart in `max ψ_h`
+(M-26). That is why `Globalisation` is not a key. No mirror case has
+been measured the same way.
+
+### 7. The throat's two-valued field
+
+Distinct from the rest: one equilibrium, and a field `q̃` with two values
+across the fitted ends where they meet the throat. `draft/throat-two-valued`
+reads the support's side; it is a draft, never built. On the plane ends the
+end sits at `|z| = AxialEdge` and not on the throat, so whether this
+remains is to be checked rather than assumed.
+
+## Open, in order
+
+1. **Is the band's second solution one of the continuous band problem?**
+   Posed on the field's contours as its sides, a second solution carries a
+   jump in `∂ψ/∂n` across them, so it is no equilibrium of the whole
+   domain. Whether it survives the band's refinement, and where in the
+   densities it appears, says how close a warm start may come to it.
+2. **Can a single run's Newton-Krylov band land off its field**, one
+   adaptive cycle's state from the next? Not seen; the check covers it.
+3. **Decide what a session does when a field continuation leaves the cold
+   solve's branch.** Not seen on a mirror yet; refusing, as the driver
+   refuses past the element fold, is the likely answer.
+4. **Measure entry 6 on a mirror.**
+
+## A tokamak, for contrast
+
+The diverted machine has three equilibria at `j ≥ 1` on the cut rule,
+within 3 cm of one another; which a cold solve reaches depends on the mesh,
+the seed and where `ψ_b` starts (M-449), and the `j = 0` stage sits just
+below a fold of one branch (M-450). MEQ's one branch control is the
+bordered retry rung's X-point relocation cap, legal only there (M-247,
+M-313). A mirror has no X-point and no retry rung beside a box (M-277), so
+none of that applies; what a mirror has instead is entries 1 to 5.

@@ -332,6 +332,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/BandTable.cpp
 	src/meq/LabelExtension.cpp
 	src/meq/BoundaryShape.cpp
+	src/meq/ClosureTable.cpp
 	src/meq/BuildInfo.cpp
 	src/meq/Coils.cpp
 	src/meq/ConductorField.cpp
@@ -352,11 +353,17 @@ set(MEQ_CORE_SOURCES
 	src/meq/AxisSearch.cpp
 	src/meq/AxisSearchDevice.cpp
 	src/meq/DeviceBasis.cpp
+	src/meq/DeviceConductors.cpp
 	src/meq/DeviceQuadrature.cpp
 	src/meq/DeviceQuadratureDevice.cpp
 	src/meq/DeviceRows.cpp
 	src/meq/DeviceRowsDevice.cpp
 	src/meq/Digest.cpp
+	src/meq/DistributionMoments.cpp
+	src/meq/DistributionPressure.cpp
+	src/meq/HeldInput.cpp
+	src/meq/PressureIntegrator.cpp
+	src/meq/PressureSource.cpp
 	src/meq/ExteriorDtN.cpp
 	src/meq/FaceQuadratureTable.cpp
 	src/meq/Field.cpp
@@ -400,6 +407,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/SurfaceAverage.cpp
 	src/meq/SurfaceFit.cpp
 	src/meq/ThroatPolygon.cpp
+	src/meq/TransportCells.cpp
 	src/meq/WarmStart.cpp
 	src/meq/Zernike.cpp)
 
@@ -418,6 +426,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/AxisSearch.cpp
 	src/meq/AxisSearchDevice.cpp
 	src/meq/DeviceBasis.cpp
+	src/meq/DeviceConductors.cpp
 	src/meq/DeviceQuadrature.cpp
 	src/meq/DeviceQuadratureDevice.cpp
 	src/meq/DeviceRows.cpp
@@ -435,6 +444,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/Output.cpp
 	src/meq/PointLocator.cpp
 	src/meq/PointLocatorDevice.cpp
+	src/meq/PressureIntegrator.cpp
 	src/meq/QuadratureTable.cpp
 	src/meq/ResidentIterate.cpp
 	src/meq/ResidentIterateDevice.cpp
@@ -577,7 +587,13 @@ find_package(Boost CONFIG REQUIRED)
 # what lets CI build and test it without the MFEM branch it cannot obtain.
 # INSTALL.md and the install chapter of docs/ both enumerate dependencies and
 # say so, and ci.yml installs libeigen3-dev.
-find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+# Asked for with no version and checked after: Eigen 3.4's version file is
+# SameMajorVersion and refuses any range reaching past 3.x, and Eigen 5's refuses
+# a bare 3.3, so no one request accepts both.
+find_package(Eigen3 REQUIRED NO_MODULE)
+if(Eigen3_VERSION VERSION_LESS 3.3)
+	message(FATAL_ERROR "meq: Eigen ${Eigen3_VERSION} found; 3.3 or newer is needed (3.4 and 5 are both built against)")
+endif()
 
 # The port is being done file by file, so a source in the list above may not
 # have been written yet. Configure with what is there and say what is missing,

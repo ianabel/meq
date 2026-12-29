@@ -29,7 +29,8 @@ convergence and only as the grid resolves Delta's gradient, so their
 difference is a control on geq's own discretisation of it.
 
 WHAT IS WRITTEN. geq's answer, to --out (default
-runs/geq-benchmark/reference/anisotropic/, untracked):
+runs/geq-benchmark/reference/anisotropic/; the tests read the tracked
+tools/geq-benchmark/reference/anisotropic/, which --out there refreshes):
 psi_<form>_<delta0>_<n>.dat on the 65 x 65 common nodes, export_rotating's
 layout, and solution.txt. The PROBLEM is reference/rotating/'s tables and
 filaments plus meta.txt here, written to --tables (default --out) and

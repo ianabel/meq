@@ -31,8 +31,8 @@
  * in a test rather than reading a continuation nobody gave.
  *
  * A PER-SURFACE BLOCK (the user's decision DM3): each knot carries `width`
- * components, row-major, so a distribution f_s on a fixed ( E, mu ) grid is
- * a band profile of the grid's width. No source reads one yet.
+ * components, row-major: a held plasma's phi at uniform heights is one of the
+ * heights' width (HeldFields::potential).
  *
  * MFEM-FREE: plain doubles in and out.
  */
@@ -75,26 +75,19 @@ namespace meq
 	using BandProfiles = std::map<std::string, BandProfile>;
 
 	/**
-	 * THE SLOTS A BAND TABLE FILLS. Per species, a sum of analytic
-	 * Maxwellians and a numerical part f_s (the user's decisions of 2026-11-13
-	 * and 2026-11-21); MEQ computes phi itself (route A), so no potential
-	 * crosses:
+	 * THE SLOTS A BAND TABLE FILLS, a Maxwellian's a species. MEQ computes phi
+	 * itself (route A), so no potential is one, and neither is an f_s: both are
+	 * a held plasma's (SessionInput::held):
 	 *
 	 *   "species.<Name>.Density"       positive: a Maxwellian's density
 	 *   "species.<Name>.Temperature"   positive: its temperature
 	 *   "Omega"                        sign free: its rotation drift
-	 *   "species.<Name>.Distribution"  positive: f_s on a fixed ( E, mu )
-	 *                                  grid, a block of the grid's width
 	 *
 	 * Returns whether the slot's profile must be positive on the band.
 	 * @throws std::invalid_argument for any other slot, naming it: GGPrime
 	 *         has no band (a mirror's g is zero).
 	 */
 	bool bandSlotIsPositive( std::string const &slot );
-
-	/// Whether a source reads the slot today: the isotropic Maxwellians'
-	/// density, temperature and rotation, and not yet f_s.
-	bool bandSlotIsRead( std::string const &slot );
 
 	/// The least value of the Hermite cubic through ( x0, f0, d0 ) and
 	/// ( x1, f1, d1 ) on [ x0, x1 ], exactly: at an end, or where its slope
