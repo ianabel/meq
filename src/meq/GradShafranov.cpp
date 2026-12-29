@@ -15990,7 +15990,7 @@ namespace
 		// space's dofs by the overload that leaves its DoFTrans alone.
 		// One inverse map and one evaluation of each basis a point: the potential's
 		// only where @a psiH is asked for, with it q_z.
-		auto stateAt = [ this, &state ]( int element, double radius, double &qR, double *qZ, double *psiH )
+		auto elementAt = [ this, &state ]( int element, double radius, double &qR, double *qZ, double *psiH )
 		{
 			mfem::IntegrationPoint reference;
 			midplaneReference( element, radius, reference );
@@ -16021,6 +16021,87 @@ namespace
 		};
 
 		/*
+		 * ON A STRAIGHT TRIANGLE EACH OF THE THREE IS A POLYNOMIAL OF THE
+		 * SPACE'S DEGREE IN R ALONG THE RUN, so it is read off its Chebyshev
+		 * series on the run, made here once per state from order() + 1 of
+		 * elementAt()'s reads: no inverse map and no basis at a point, for a
+		 * field read some ten thousand times a tabulation. A run on an element
+		 * that is not a straight triangle has no series and is read by
+		 * elementAt() each time.
+		 */
+		bool const divides = divideOutAnisotropy && anisotropyValue != nullptr;
+		std::size_t const terms = static_cast<std::size_t>( order() ) + 1;
+		struct Line
+		{
+			double centre = 0.0, inverseHalf = 0.0; // zero: no series
+			std::vector<double> qR, qZ, psi;
+		};
+		auto const lines = std::make_shared<std::vector<Line>>( midplaneRunStart.size() );
+		{
+			mfem::Mesh const &mesh = *potentialFes->GetMesh();
+			mfem::GridFunction const *const nodes = mesh.GetNodes();
+			bool const straight = nodes == nullptr || nodes->FESpace()->GetMaxElementOrder() == 1;
+			for ( std::size_t run = 0; straight && run < lines->size(); ++run )
+			{
+				int const element = midplaneRunElement[ run ];
+				double const from = midplaneRunStart[ run ];
+				double const to = run + 1 < lines->size() ? midplaneRunStart[ run + 1 ] : midplaneRunEnd;
+				if ( mesh.GetElementGeometry( element ) != mfem::Geometry::TRIANGLE || !( to > from ) )
+					continue;
+				Line &line = ( *lines )[ run ];
+				line.centre = 0.5*( from + to );
+				line.inverseHalf = 2.0/( to - from );
+				line.qR.assign( terms, 0.0 );
+				line.qZ.assign( divides ? terms : 0, 0.0 );
+				line.psi.assign( divides ? terms : 0, 0.0 );
+				for ( std::size_t node = 0; node < terms; ++node )
+				{
+					double const angle = std::numbers::pi*( static_cast<double>( node ) + 0.5 )/static_cast<double>( terms );
+					double qR = 0.0, qZ = 0.0, psiH = 0.0;
+					elementAt( element, line.centre + 0.5*( to - from )*std::cos( angle ), qR, &qZ,
+					           divides ? &psiH : nullptr );
+					for ( std::size_t i = 0; i < terms; ++i )
+					{
+						double const weight = ( i == 0 ? 1.0 : 2.0 )/static_cast<double>( terms )
+						                      *std::cos( static_cast<double>( i )*angle );
+						line.qR[ i ] += weight*qR;
+						if ( divides )
+						{
+							line.qZ[ i ] += weight*qZ;
+							line.psi[ i ] += weight*psiH;
+						}
+					}
+				}
+			}
+		}
+		auto stateAt = [ this, elementAt, lines ]( std::size_t run, double radius, double &qR, double *qZ, double *psiH )
+		{
+			Line const &line = ( *lines )[ run ];
+			if ( line.inverseHalf == 0.0 )
+			{
+				elementAt( midplaneRunElement[ run ], radius, qR, qZ, psiH );
+				return;
+			}
+			double const t = ( radius - line.centre )*line.inverseHalf;
+			auto series = [ t ]( std::vector<double> const &c )
+			{
+				double b = 0.0, after = 0.0;
+				for ( std::size_t i = c.size() - 1; i > 0; --i )
+				{
+					double const next = 2.0*t*b - after + c[ i ];
+					after = b;
+					b = next;
+				}
+				return t*b - after + c[ 0 ];
+			};
+			qR = series( line.qR );
+			if ( psiH == nullptr )
+				return;
+			*qZ = series( line.qZ );
+			*psiH = series( line.psi );
+		};
+
+		/*
 		 * UNDER AN ANISOTROPY q IS ( 1 - Delta )/R grad psi, and beside the
 		 * conductor split the remainder's is ( 1 - Delta )/R grad psi_p
 		 * - ( Delta/R ) grad psi_c (setAnisotropy()'s affine law), so the
@@ -16035,10 +16116,9 @@ namespace
 		 * state: the vacuum's zero remainder satisfies no law, and is read
 		 * with divideOutAnisotropy false.
 		 */
-		bool const divides = divideOutAnisotropy && anisotropyValue != nullptr;
 		// r q_R, Delta and dpsi_c/dR at ( r, 0 ), and psi_c where asked for;
 		// Delta zero off this branch.
-		auto pointAt = [ this, divides, stateAt ]( int element, double radius, double &flux, double &delta,
+		auto pointAt = [ this, divides, stateAt ]( std::size_t run, double radius, double &flux, double &delta,
 		                                           double &conductorSlope, double *conductor )
 		{
 			conductorSlope = 0.0;
@@ -16050,7 +16130,7 @@ namespace
 			if ( conductor != nullptr )
 				*conductor = psiC;
 			double qR = 0.0, qZ = 0.0, psiH = 0.0;
-			stateAt( element, radius, qR, &qZ, divides ? &psiH : nullptr );
+			stateAt( run, radius, qR, &qZ, divides ? &psiH : nullptr );
 			flux = radius*qR;
 			if ( divides )
 				delta = midplaneDelta( radius, psiH + psiC, flux + conductorSlope, radius*qZ + gradZ ).delta;
@@ -16067,7 +16147,7 @@ namespace
 		std::vector<std::vector<double>> integrals;
 		std::vector<int> const pieces = divides ? midplanePanelPieces( state, &integrals )
 		                                        : std::vector<int>( midplaneRunStart.size(), 1 );
-		auto integral = [ stateAt, pointAt, divides, &rule ]( int element, double from, double to )
+		auto integral = [ stateAt, pointAt, divides, &rule ]( std::size_t run, double from, double to )
 		{
 			double sum = 0.0;
 			double const width = to - from;
@@ -16078,12 +16158,12 @@ namespace
 				if ( divides )
 				{
 					double delta = 0.0, conductorSlope = 0.0;
-					pointAt( element, r, slope, delta, conductorSlope, nullptr );
+					pointAt( run, r, slope, delta, conductorSlope, nullptr );
 					slope = ( slope + delta*conductorSlope )/( 1.0 - delta );
 				}
 				else
 				{
-					stateAt( element, r, slope, nullptr, nullptr );
+					stateAt( run, r, slope, nullptr, nullptr );
 					slope *= r;
 				}
 				sum += rule.IntPoint( i ).weight*slope;
@@ -16116,7 +16196,7 @@ namespace
 				if ( divides )
 					reached += integrals[ i ][ static_cast<std::size_t>( piece ) ];
 				else if ( i + 1 < midplaneRunStart.size() )
-					reached += integral( midplaneRunElement[ i ], midplaneRunStart[ i ], midplaneRunStart[ i + 1 ] );
+					reached += integral( i, midplaneRunStart[ i ], midplaneRunStart[ i + 1 ] );
 			}
 		}
 
@@ -16127,12 +16207,11 @@ namespace
 			std::size_t const run = static_cast<std::size_t>(
 				std::upper_bound( midplaneRunStart.begin(), midplaneRunStart.end(), radius )
 				- midplaneRunStart.begin() - 1 );
-			int const element = midplaneRunElement[ run ];
 			double start = 0.0;
 			int const piece = midplanePieceAt( run, pieces[ run ], radius, start );
 			double flux = 0.0, delta = 0.0, conductorSlope = 0.0, conductor = 0.0;
-			pointAt( element, radius, flux, delta, conductorSlope, &conductor );
-			psi = cumulative[ run ][ static_cast<std::size_t>( piece ) ] + integral( element, start, radius )
+			pointAt( run, radius, flux, delta, conductorSlope, &conductor );
+			psi = cumulative[ run ][ static_cast<std::size_t>( piece ) ] + integral( run, start, radius )
 			      + conductor;
 			dPsiDR = ( flux + conductorSlope )/( 1.0 - delta );
 			return true;
