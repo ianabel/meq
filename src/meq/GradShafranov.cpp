@@ -7,6 +7,7 @@
 // the .cpp.
 #include "Accuracy.hpp"
 #include "SourceRule.hpp"
+#include "TriangleBasis.hpp"
 #include "CriticalPoints.hpp"
 #include "Crossings.hpp"
 #include "AxisSearch.hpp"
@@ -5467,9 +5468,9 @@ namespace
 		 * non-nested meshes anyway. Switching the basis would remove that
 		 * ambiguity and buy nothing else, which is why it was not switched.
 		 */
-		fluxColl = std::make_unique<mfem::L2_FECollection>( orderValue, dim,
+		fluxColl = std::make_unique<L2Collection>( orderValue, dim,
 		                                                    mfem::BasisType::GaussLobatto );
-		potentialColl = std::make_unique<mfem::L2_FECollection>( orderValue, dim,
+		potentialColl = std::make_unique<L2Collection>( orderValue, dim,
 		                                                         mfem::BasisType::GaussLobatto );
 		traceColl = std::make_unique<mfem::DG_Interface_FECollection>( orderValue, dim );
 
@@ -33591,6 +33592,17 @@ namespace
 			FrozenTau( FrozenTau const & ) = delete;
 			FrozenTau &operator=( FrozenTau const & ) = delete;
 		} const frozenTau( *this, potentialGf );
+		// The total flux's space as MixedSystemForm would make it, one RT element
+		// of the trace's degree a triangle, on the bases of TriangleBasis.hpp;
+		// psi*'s and q*'s come from the solve's own collections, by Clone().
+		if ( totalFluxGf.FESpace() == nullptr )
+		{
+			auto collection = std::make_unique<RTCollection>( orderValue, potentialFes->GetMesh()->Dimension() );
+			totalFluxGf.SetSpace( new mfem::FiniteElementSpace( potentialFes->GetMesh(), collection.get(),
+			                                                    potentialFes->GetVDim() ) );
+			totalFluxGf.MakeOwner( collection.release() );
+			totalFluxGf = 0.0;
+		}
 		darcy->Reconstruct( darcySolution, traceX, totalFluxGf, enrichedFluxGf,
 		                    postProcessedGf, enrichedTraceGf );
 

@@ -77,6 +77,7 @@ set(MEQ_UNIT_TESTS
 	SourceViewTests
 	ThroatPolygonTests
 	TransportCellsTests
+	TriangleBasisTests
 	WarmStartTests
 	ZernikeTests)
 
