@@ -269,4 +269,18 @@ namespace meq
 	{
 		return new RTCollection( degree, meshDimension );
 	}
+
+	std::unique_ptr<mfem::FiniteElementCollection> collectionNamed( std::string const &name )
+	{
+		std::unique_ptr<mfem::FiniteElementCollection> plain( mfem::FiniteElementCollection::New( name.c_str() ) );
+		auto const *nodal = dynamic_cast<mfem::L2_FECollection const *>( plain.get() );
+		if ( nodal == nullptr )
+			return plain;
+		auto own = std::make_unique<L2Collection>( nodal->GetConstructorOrder(), 2, nodal->GetBasisType() );
+		// The name carries the dimension and the map type, so an equal one is
+		// the same space.
+		if ( name == own->Name() )
+			return own;
+		return plain;
+	}
 }

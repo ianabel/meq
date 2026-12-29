@@ -10548,6 +10548,8 @@ namespace meq
 			 * Dropped with the runs, and by midplaneField().
 			 */
 			mutable std::vector<std::vector<MidplanePoints>> midplanePointTable;
+			/// The conductors' digest it was filled for: refilled where they moved.
+			mutable std::uint64_t midplanePointConductors = 0;
 			/// The slot of run @a run on @a count pieces, null where unfilled.
 			MidplanePoints const *midplanePointsAt( std::size_t run, int count ) const;
 

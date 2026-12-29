@@ -3,6 +3,7 @@
 #include <mfem.hpp>
 
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace meq
@@ -98,4 +99,12 @@ namespace meq
 			int meshDimension;
 			std::unique_ptr<ExplicitRTTriangle const> triangle; // null: MFEM's
 	};
+
+	/**
+	 * mfem::FiniteElementCollection::New( name ), but an L2Collection where one
+	 * has that name: a field read back or carried by its collection's name is
+	 * evaluated by the arithmetic it was solved with, so a file made from the
+	 * .nc is the run's to the byte.
+	 */
+	std::unique_ptr<mfem::FiniteElementCollection> collectionNamed( std::string const &name );
 }

@@ -168,6 +168,13 @@ BOOST_AUTO_TEST_CASE( aCloneKeepsTheTypeAndOtherShapesAreMfems )
 	            flux.FiniteElementForGeometry( mfem::Geometry::SQUARE ) ) != nullptr );
 	std::unique_ptr<mfem::FiniteElementCollection> const total( meq::RTCollection( 2, 2 ).Clone( 3 ) );
 	BOOST_TEST( dynamic_cast<meq::RTCollection const *>( total.get() ) != nullptr );
+	// By name, as a stored field asks: the explicit element for the name the
+	// solve's space has, and MFEM's collection for any other.
+	BOOST_TEST( dynamic_cast<meq::L2Collection const *>(
+	                meq::collectionNamed( meq::L2Collection( 3, 2, mfem::BasisType::GaussLobatto ).Name() ).get() )
+	            != nullptr );
+	BOOST_TEST( dynamic_cast<meq::L2Collection const *>( meq::collectionNamed( "L2Int_2D_P2" ).get() ) == nullptr );
+	BOOST_TEST( dynamic_cast<meq::L2Collection const *>( meq::collectionNamed( "H1_2D_P2" ).get() ) == nullptr );
 	// Past the explicit elements' degree, MFEM's own.
 	meq::L2Collection const high( meq::explicitBasisDegree + 1, 2 );
 	BOOST_TEST( dynamic_cast<meq::ExplicitL2Triangle const *>( high.FiniteElementForGeometry( mfem::Geometry::TRIANGLE ) )

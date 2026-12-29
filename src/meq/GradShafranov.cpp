@@ -15865,8 +15865,13 @@ namespace
 			return sum*width;
 		};
 
-		if ( midplanePointTable.size() != midplaneRunStart.size() )
+		// psi_c is in the table, so it stands for one set of conductors.
+		std::uint64_t const conductors = conductorFieldSet ? conductorFieldSet->digest() : 0;
+		if ( midplanePointTable.size() != midplaneRunStart.size() || midplanePointConductors != conductors )
+		{
 			midplanePointTable.assign( midplaneRunStart.size(), {} );
+			midplanePointConductors = conductors;
+		}
 		// Each panel its own unit, independent of every other.
 		MEQ_OMP_ELEMENT_LOOP
 		for ( std::size_t run = 0; run < midplaneRunStart.size(); ++run )
@@ -16398,8 +16403,6 @@ namespace
 	MidplaneField GradShafranovSolver::midplaneField( double &rMin, double &rMax )
 	{
 		buildMidplaneRuns();
-		// A caller may have moved the conductors since the solve.
-		midplanePointTable.clear();
 		countedHostRead( solution, __LINE__ );
 		rMin = midplaneRMin;
 		rMax = midplaneRMax;
