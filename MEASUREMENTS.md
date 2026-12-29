@@ -35362,44 +35362,50 @@ first, 85e9 after all but the last.
 
 ### M-825
 
-**THE RACE TO THE FIELD LINES AND THEIR DERIVATIVES: geq IS FIRST TO THE ACROSS-LINE
-DERIVATIVES, BUT FOR `dV′/dψ` TO 3e-4 ON AN ISOTROPIC PLASMA.** `tools/geq-benchmark/race_lines.py`, nine lines of 129 points on
+**THE RACE TO THE FIELD LINES AND THEIR DERIVATIVES: ON AN ISOTROPIC PLASMA AND FOUR
+THREADS OR MORE MEQ IS FIRST TO `dV′/dψ` AT 2e-4 AND AT 2e-5; geq IS FIRST TO `dR/dψ`, AND TO
+`dB/dψ` DOWN TO 2e-3.** `tools/geq-benchmark/race_lines.py`, nine lines of 129 points on
 `ψ_n` in `[ 0, 1 ]`: the whole process, median of three, on an idle EC2 node. geq runs on
 one thread, not threading. `band25` is a session's lines as MaNTA reads them, 25 by 25;
 `field` the extraction geq is given (`field_lines.py`), on MEQ's field. Errors against
 `field` on MEQ's L2, `k = 4`: `B` relative to the line's midplane, the rest relative to
-their largest over the family.
+their largest over the family. Across lines it differences five lines 0.004 of `ψ_n` apart,
+at fourth order. The seconds were taken with three lines at second order, 0.02 to 0.04 s
+fewer for geq; the errors are of the fourth.
 
 | `skew`, an isotropic plasma | 1 thread, s | 4 | 8 | `B` | `V′` | `dV′/dψ` | `dR/dψ` | `dB/dψ` |
 |---|---|---|---|---|---|---|---|---|
 | geq 65² | 0.65 | | | 8e-5 | 2e-6 | 5e-4 | 5e-6 | 9e-3 |
-| geq 129² | 0.88 | | | 3e-5 | 3e-7 | 5e-5 | 2e-6 | 4e-3 |
-| geq 257² | 2.02 | | | 6e-6 | 7e-8 | 1e-5 | 6e-7 | 2e-3 |
-| MEQ L0, `k = 2`, `band25` | 1.52 | 0.56 | 0.40 | 5e-4 | 3e-6 | 3e-4 | 5e-4 | 5e-2 |
-| MEQ L0, `k = 4`, `band25` | 2.96 | 1.17 | 1.19 | 3e-5 | 2e-7 | 1e-4 | 4e-4 | 1e-2 |
-| MEQ L1, `k = 4`, `band25` | 7.40 | 2.65 | 2.09 | 5e-6 | 2e-7 | 1e-4 | 4e-4 | 1e-3 |
-| MEQ L0, `k = 4`, `field` | 2.08 | 0.85 | 0.63 | 1e-4 | 1e-5 | 9e-3 | 2e-4 | 2e-1 |
-| MEQ L1, `k = 4`, `field` | 5.71 | 2.11 | 1.41 | 1e-5 | 3e-7 | 2e-4 | 2e-6 | 2e-2 |
+| geq 129² | 0.88 | | | 3e-5 | 3e-7 | 6e-5 | 2e-6 | 4e-3 |
+| geq 257² | 2.02 | | | 6e-6 | 7e-8 | 2e-5 | 6e-7 | 2e-3 |
+| MEQ L0, `k = 2`, `band25` | 1.52 | 0.56 | 0.40 | 5e-4 | 3e-6 | 2e-4 | 6e-5 | 5e-2 |
+| MEQ L0, `k = 4`, `band25` | 2.96 | 1.17 | 1.19 | 3e-5 | 2e-7 | 1e-5 | 1e-5 | 1e-2 |
+| MEQ L1, `k = 4`, `band25` | 7.40 | 2.65 | 2.09 | 5e-6 | 2e-7 | 2e-5 | 3e-6 | 1e-3 |
+| MEQ L0, `k = 4`, `field` | 2.08 | 0.85 | 0.63 | 1e-4 | 1e-5 | 1e-2 | 2e-4 | 3e-1 |
+| MEQ L1, `k = 4`, `field` | 5.71 | 2.11 | 1.41 | 1e-5 | 3e-7 | 3e-4 | 3e-6 | 2e-2 |
 
 | the closure of M-817 | 1 thread, s | 4 | 8 | `B` | `V′` | `dV′/dψ` | `dR/dψ` | `dB/dψ` |
 |---|---|---|---|---|---|---|---|---|
 | geq 65² | 0.74 | | | 7e-3 | 1e-3 | 2e-2 | 3e-3 | 3e-2 |
-| geq 129² | 1.09 | | | 2e-3 | 4e-4 | 1e-2 | 1e-3 | 1e-2 |
+| geq 129² | 1.09 | | | 2e-3 | 4e-4 | 9e-3 | 1e-3 | 1e-2 |
 | geq 257² | 2.88 | | | 5e-4 | 1e-4 | 1e-2 | 2e-4 | 2e-2 |
 | MEQ L0, `k = 2`, `band25` | 2.88 | 1.00 | 0.67 | 2e-2 | 6e-4 | 2e-2 | 2e-3 | 9e-2 |
 | MEQ L0, `k = 4`, `band25` | 4.90 | 1.73 | 1.53 | 2e-3 | 2e-4 | 6e-3 | 7e-4 | 6e-2 |
-| MEQ L1, `k = 3`, `band25` | 8.07 | 2.73 | 1.73 | 4e-4 | 7e-5 | 6e-3 | 3e-4 | 2e-2 |
+| MEQ L1, `k = 3`, `band25` | 8.07 | 2.73 | 1.73 | 4e-4 | 7e-5 | 6e-3 | 3e-4 | 3e-2 |
 | MEQ L1, `k = 3`, `band0` | | | 5.31 | 3e-4 | 2e-5 | 6e-3 | 2e-4 | 2e-2 |
-| MEQ L0, `k = 4`, `field` | 3.90 | 1.39 | 0.96 | 8e-3 | 1e-4 | 1e-2 | 4e-3 | 3e-1 |
-| MEQ L1, `k = 3`, `field` | 6.89 | 2.49 | 1.66 | 3e-3 | 3e-5 | 7e-3 | 1e-3 | 1e-1 |
+| MEQ L0, `k = 4`, `field` | 3.90 | 1.39 | 0.96 | 8e-3 | 1e-4 | 1e-2 | 4e-3 | 4e-1 |
+| MEQ L1, `k = 3`, `field` | 6.89 | 2.49 | 1.66 | 3e-3 | 3e-5 | 1e-2 | 1e-3 | 2e-1 |
 
-* **What is resolved**: geq's 513² and the reference differ by 9e-6 (`dV′/dψ`) and 5e-4
-  (`dB/dψ`) on `skew`, by 1.3e-2 and 2.0e-2 on the closure, so there no arm's error
+* **What is resolved**: geq's 513² and the reference differ by 1.4e-5 (`dV′/dψ`) and 7e-4
+  (`dB/dψ`) on `skew`, by 1.6e-2 and 2.5e-2 on the closure, so there no arm's error
   in those two is resolved below that.
-* **`band25`'s `dR/dψ` and, on `skew`, `dV′/dψ` stop at 4e-4 and 1e-4 whatever the
-  mesh**: the band's 25 nodes. On the closure its `dV′/dψ` is at the references' own
-  difference. `field`'s are the solved field's roughness across element faces, `dB/dψ`
-  above all.
+* **The check on the across-line column is `dR_mid/dψ = 1/( R B_Z )`.** On `skew`'s inner
+  edge the fourth-order extraction meets it to 3.3e-6 on either code's field, and `band25`
+  to 2.4e-7. At second order both codes' miss by 4.2e-4 there, alike, so their agreeing says
+  nothing of it.
+* On the closure at L1, `k = 3`, `band25` misses it by up to 7e-4 at mid-plasma; at 33 `σ` nodes
+  a half and 65 in `ψ` 2.7e-4 is left. `field`'s derivatives are the solved field's roughness across element faces,
+  `dB/dψ` above all.
 * `band0` is the band at its derived counts, 65 by 33 there (M-828), one take. Its lines take
   4.0 s of the 5.3, where 25 by 25's take 0.46 of 1.73, and are closer in `V′` (2e-5 against
   7e-5) and little closer in the rest.

@@ -5,8 +5,10 @@ for geq's equilibrium and for MEQ's.
 A line is put on its level by Newton in R at fixed Z, on 2 PANELS + 1 heights
 between the ends; its lengths and V' = 2 pi int dZ/| B_Z | (g = 0, plane ends) are
 integrals of splines along Z, split at z = 0, where a closure's field has a corner.
-An across-line derivative is a second-order difference of three such lines STEP of
-psi_n apart, one-sided at the plasma's two edges, where the source may jump. Every
+An across-line derivative is a fourth-order difference of five such lines STEP of
+psi_n apart, one-sided at the plasma's two edges, where the source may jump: at
+second order the inner edge's dR/dpsi is 4e-4 off, geq's and MEQ's alike
+(MEASUREMENTS.md M-825; dR_mid/dpsi is 1/( R B_Z ), which says so). Every
 derivative is per unit psi, at fixed s, as Snapshot.lines() has them.
 """
 
@@ -27,9 +29,11 @@ def extract(field, start, psi_inner, psi_outer, lines, count, edge, step=0.004, 
     span = psi_outer - psi_inner
     levels = np.linspace(0.0, 1.0, lines)
     inner, outer = levels == 0.0, levels == 1.0
-    offsets = np.where(inner[:, None], [0.0, 1.0, 2.0], np.where(outer[:, None], [0.0, -1.0, -2.0], [0.0, 1.0, -1.0]))
-    weights = np.where(inner[:, None], [-1.5, 2.0, -0.5],
-                       np.where(outer[:, None], [1.5, -2.0, 0.5], [0.0, 0.5, -0.5]))/(step*span)
+    offsets = np.where(inner[:, None], [0.0, 1.0, 2.0, 3.0, 4.0],
+                       np.where(outer[:, None], [0.0, -1.0, -2.0, -3.0, -4.0], [0.0, 1.0, -1.0, 2.0, -2.0]))
+    one_sided = np.array([-25.0, 48.0, -36.0, 16.0, -3.0])/12.0
+    weights = np.where(inner[:, None], one_sided,
+                       np.where(outer[:, None], -one_sided, np.array([0.0, 8.0, -8.0, -1.0, 1.0])/12.0))/(step*span)
     every = (levels[:, None] + step*offsets).ravel()
     height = np.linspace(-edge, edge, 2*panels + 1)
     R = np.array([start(level, height) for level in every])
@@ -66,7 +70,7 @@ def extract(field, start, psi_inner, psi_outer, lines, count, edge, step=0.004, 
         radius.append(CubicHermiteSpline(height, r, slope)(at_s))
     radius, place = np.array(radius), np.array(place)
     _, bR, bZ = at(radius, place)
-    one = {k: np.reshape(v, (lines, 3) + np.shape(v)[1:])
+    one = {k: np.reshape(v, (lines, 5) + np.shape(v)[1:])
            for k, v in dict(Vp=np.array(volume), Rmid=middle, R=radius, Z=place, B=np.hypot(bR, bZ)).items()}
 
     def across(key):
