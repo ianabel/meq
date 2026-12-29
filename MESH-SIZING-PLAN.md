@@ -112,6 +112,40 @@ one error; 0.6 saves 15%, its errors inside the scatter.
 
 **The table** takes about 2 s of one core, 0.14 s over 16 threads.
 
+**GF1 as MaNTA poses it**: `mirror-physics`'s configuration, the contents of a
+converged coupled run on 11 cells, the band on elements of 9 by `σ` 49, a mesh
+sized by the file's own profiles and not by those contents. Differences from
+degree 5 at `PlasmaSize = 0.03`, relative to each slot's largest, over every
+surface / over `0.02 < ψ_N < 0.98`, and `dB/dψ` over `0.05 < ψ_N < 0.95`; Newton's stop
+1e-9, warm the median of three contents within 3% at the file's own stop of
+1e-3, four threads beside other load. Degree 4 at `PlasmaSize = 0.02` says what
+the reference resolves:
+
+| mesh | elements | warm, s | `V'` | `dV'/dψ` | `dB/dψ` | `dB/dψ`, 0.05 to 0.95 | throat `dB/dψ`, of its own |
+|---|---|---|---|---|---|---|---|
+| k = 4, 0.02 | 15956 | 4.1 | 4e-6/4e-6 | 2e-3/1e-3 | 8e-2/7e-2 | 1e-2 | 4e-2/2e-2 |
+| k = 3, 0.1 | 1268 | 0.83 | 1e-4/1e-4 | 2e-2/2e-2 | 4e-1/1e-1 | 1e-1 | 9e-2/9e-2 |
+| k = 3, 0.05 | 3410 | 1.13 | 2e-5/2e-5 | 2e-2/2e-3 | 3e-1/1e-1 | 2e-2 | 9e-2/5e-2 |
+| k = 3, `Target` 1e-3 | 493 | 0.87 | 8e-4/8e-4 | 1e-1/1e-1 | 4e-1/2e-1 | 2e-1 | 1e-1/1e-1 |
+| k = 3, 1e-4 | 604 | 0.79 | 1e-4/1e-4 | 8e-3/8e-3 | 4e-1/1e-1 | 7e-2 | 9e-2/9e-2 |
+| k = 3, 3e-5 | 785 | 1.18 | 3e-5/3e-5 | 1e-2/8e-3 | 3e-1/1e-1 | 3e-2 | 7e-2/7e-2 |
+| k = 3, 1e-5 | 1062 | 0.83 | 2e-5/2e-5 | 1e-2/3e-3 | 3e-1/1e-1 | 3e-2 | 4e-2/4e-2 |
+| k = 4, 3e-5 | 789 | 0.95 | 2e-5/2e-5 | 5e-3/4e-3 | 3e-1/1e-1 | 2e-2 | 7e-2/7e-2 |
+
+The sized mesh reaches `PlasmaSize = 0.05`'s `V'`, `dV'/dψ` and `dB/dψ` between
+the walls on a third to a quarter of the elements. **It does not help `dB/dψ` at
+the wall**, whose largest error on every mesh lies within 0.01 of the inner
+label in `ψ_N`: the contents have a layer there that the file's profiles do not,
+and the least size is wider than it. Even the two references differ by 8e-2
+there, so nothing here says what it converges to. A weight on the served fields
+in the indicator would not see that layer either; sizing by the delivered
+contents, or an element graded to the label, would.
+
+At degree 4 some sessions fail on the way to these contents, the
+continuation's Newton stopping at a crawl: `Target` 1e-5 and 1e-6, and equally
+`PlasmaSize` 0.1, and 0.02 at the tight stop. No degree-3 session did. It is not the sizing's, and
+is open.
+
 ## 6. What is refused
 
 * beside `PlasmaSize`, which is the other way to say it;
