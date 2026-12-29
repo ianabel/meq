@@ -2483,7 +2483,7 @@ Raised 2026-08-25.
   AN-6d, M-800) and MEQ agrees with it to geq's own resolution (AN-6e,
   M-801), from a file as well as through the library (AN-6f, M-803). The race
   is run (AN-6g, M-817): from four threads MEQ is first to 5e-6 and below, geq
-  to 1e-4, and they are level at 2e-5.
+  to 1e-4; at 2e-5 geq is first at four and MEQ at eight.
   mirrorfp's distribution itself solves through the held mode up to the mirror
   limit, a fifth of the race's density (AN-6h, M-818). OPEN FROM AN-6:
     - speed at loose error, where geq's 65^2 is first (M-817). What a profile

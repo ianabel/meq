@@ -35266,10 +35266,9 @@ its lower X-point closes on; from 6276468f's files, whose tables differ by
 
 **THE RACE ON A mirrorfp CLOSURE** (ANISOTROPY-PLAN.md AN-6g): M-803's case and
 geq's own script on the same tables (`race_geq.py --case closure --threads 1,4,8
---orders 2,3,4`): fresh processes, interleaved, the median of three. The machine is
-shared, 1 to 5.5 of its 16 cores busy with another program throughout, and the
-takes of each rung lie within 9% but for two at eight threads (0.43 s at L0 and
-6.5 s at L2, `k = 2`). Error is the largest `|ψ − ψ_ref|` at
+--orders 2,3,4`): fresh processes, interleaved, the median of three, on an
+idle EC2 node of 16 cores (`b1bc938c`, 0.01 cores busy at most before a take). The takes
+of a rung lie within 3%, but for geq's 65² on one thread, whose first was 0.72 s. Error is the largest `|ψ − ψ_ref|` at
 geq's 65² nodes less the corners, `ψ_ref` MEQ's L2 `k = 4`, which resolves no
 better than the 7.3e-7 of its nearest rung. "Solve" is each code's own clock around
 its solve; the wall is the whole process, reading and writing included.
@@ -35277,27 +35276,28 @@ its solve; the wall is the whole process, reading and writing included.
 | | wall, s, 1 thread | 4 | 8 | solve, s, 1 thread | 4 | 8 | largest error |
 |---|---|---|---|---|---|---|---|
 | geq 65² | 0.67 | 0.68 | 0.68 | 0.13 | 0.13 | 0.13 | 5.4e-5 |
-| geq 129² | 1.05 | 1.06 | 1.10 | 0.39 | 0.39 | 0.39 | 1.8e-5 |
-| geq 257² | 2.82 | 2.86 | 2.93 | 1.54 | 1.55 | 1.58 | 4.5e-6 |
-| geq 513² | 12.8 | 12.8 | 12.8 | 6.38 | 6.37 | 6.38 | 1.3e-6 |
-| MEQ L0, `k = 2` | 1.78 | 0.63 | 0.62 | 1.42 | 0.47 | 0.43 | 2.0e-4 |
-| MEQ L0, `k = 3` | 2.34 | 0.79 | 0.60 | 1.84 | 0.59 | 0.43 | 1.1e-4 |
-| MEQ L0, `k = 4` | 3.69 | 1.19 | 0.83 | 2.96 | 0.93 | 0.63 | 2.3e-5 |
-| MEQ L1, `k = 2` | 4.41 | 1.56 | 1.10 | 3.55 | 1.23 | 0.87 | 6.5e-5 |
-| MEQ L1, `k = 3` | 6.82 | 2.29 | 1.53 | 5.46 | 1.85 | 1.23 | 4.8e-6 |
-| MEQ L1, `k = 4` | 10.4 | 3.41 | 2.22 | 8.17 | 2.72 | 1.80 | 2.1e-6 |
-| MEQ L2, `k = 2` | 15.2 | 5.49 | 3.70 | 12.4 | 4.59 | 3.08 | 9.9e-6 |
-| MEQ L2, `k = 3` | 23.4 | 8.13 | 5.33 | 18.8 | 6.73 | 4.47 | 7.3e-7 |
+| geq 129² | 1.03 | 1.04 | 1.05 | 0.39 | 0.39 | 0.39 | 1.8e-5 |
+| geq 257² | 2.81 | 2.82 | 2.82 | 1.53 | 1.54 | 1.54 | 4.5e-6 |
+| geq 513² | 12.7 | 12.7 | 12.7 | 6.32 | 6.30 | 6.31 | 1.3e-6 |
+| MEQ L0, `k = 2` | 1.77 | 0.63 | 0.43 | 1.42 | 0.48 | 0.30 | 2.0e-4 |
+| MEQ L0, `k = 3` | 2.34 | 0.79 | 0.53 | 1.85 | 0.60 | 0.38 | 1.1e-4 |
+| MEQ L0, `k = 4` | 3.70 | 1.19 | 0.76 | 2.97 | 0.93 | 0.57 | 2.3e-5 |
+| MEQ L1, `k = 2` | 4.39 | 1.55 | 1.02 | 3.54 | 1.24 | 0.81 | 6.5e-5 |
+| MEQ L1, `k = 3` | 6.74 | 2.30 | 1.46 | 5.40 | 1.85 | 1.18 | 4.8e-6 |
+| MEQ L1, `k = 4` | 10.3 | 3.38 | 2.09 | 8.08 | 2.71 | 1.68 | 2.1e-6 |
+| MEQ L2, `k = 2` | 15.0 | 5.52 | 3.64 | 12.2 | 4.61 | 3.07 | 9.9e-6 |
+| MEQ L2, `k = 3` | 23.3 | 8.17 | 5.23 | 18.7 | 6.75 | 4.39 | 7.3e-7 |
 
 geq at `--rtol` 1e-6; tighter does not lower its errors. It does not thread.
 
-* **To 5e-6 and below MEQ is first at four threads and eight**: 2.29 and 1.53 s
-  against geq's 2.86 at 4.5e-6 to 4.8e-6, and 3.41 and 2.22 s at 2.1e-6, where geq
-  takes 12.8 at 1.3e-6. Only MEQ is under 1e-6. On one thread geq is first to 5e-6.
-* **To 2e-5 they are level**: MEQ 1.19 and 0.83 s at 2.3e-5, geq 1.06 at 1.8e-5. To
-  1e-4 geq's 65² is first, 0.68 s at 5.4e-5 against MEQ's 1.56 and 1.10 at 6.5e-5.
-* **In the solve alone geq is first to 2e-5**, 0.39 s against 0.93 and 0.63, its
-  process being mostly start-up there; at 5e-6 it is 1.55 s against 1.85 and 1.23.
+* **To 5e-6 and below MEQ is first at four threads and eight**: 2.30 and 1.46 s
+  against geq's 2.82 at 4.5e-6 to 4.8e-6, and 3.38 and 2.09 s at 2.1e-6, where geq
+  takes 12.7 at 1.3e-6. Only MEQ is under 1e-6. On one thread geq is first to 5e-6.
+* **To 2e-5 MEQ is first at eight threads, 0.76 s at 2.3e-5 against 1.05 at 1.8e-5,**
+  and geq at four, 1.04 against 1.19. To 1e-4 geq's 65² is first, 0.68 s at 5.4e-5:
+  MEQ takes 1.55 and 1.02 at 6.5e-5, and 0.76 at eight threads at 2.3e-5.
+* **In the solve alone geq is first to 2e-5**, 0.39 s against 0.93 and 0.57, its
+  process being mostly start-up there; at 5e-6 it is 1.54 s against 1.85 and 1.18.
 * **A read of the midplane's flux costs one rule however many pieces the panel has**
   (`GradShafranovSolver::midplaneFieldOf()`): `Δ` is read 7 times a read, where
   summing every piece again reads it 1537 times.
@@ -35687,7 +35687,8 @@ share of 5e-8 asks the counts for what the mesh has not resolved.
 ### M-829
 
 **ELEMENTS IN `ψ` AT THE FACES WHERE THE PROFILES BREAK: 25 TO 200 TIMES NEARER IN `dV′/dψ`
-THAN ONE CHEBYSHEV DOMAIN AT 25, FOR ABOUT ITS TIME.** EC2 node beside other load, half band.
+THAN ONE CHEBYSHEV DOMAIN AT 25, FOR ABOUT ITS TIME.** EC2 node beside other load but
+where it says idle, half band.
 
 **A MaNTA session** (`meq.manta`, the shipped rotating mirror at `k = 2`, contents on equal
 cells at transport degree 2, whose profiles' second derivatives jump at every face), four
@@ -35707,6 +35708,25 @@ nodes, an element's where there are any; `σ` 25:
 | 16 | elements, 7 | 6.0 | 2.1 | 4e-6 | 2e-5 | 4e-5 | 8e-6 |
 
 The times are one take at 16 cells, two at 8.
+
+**On GF1**: `mirror-physics`'s configuration at `k = 3`, `PlasmaSize` 0.05, with the contents
+of a converged coupled run, 11 cells at transport degree 4 graded to 0.0023 at each wall; idle
+node, four threads, one take, warm the median of three contents within 3%. Differences as
+above; the lower half is the same contents with every cell halved:
+
+| cells | band | first, s | warm, s | `V′` | `dV′/dψ` | `dR/dψ` | `dB/dψ` |
+|---|---|---|---|---|---|---|---|
+| 11 | one domain, 25 | 13.4 | 1.00 | 2e-4 | 1e-1 | 7e-4 | 2e-3 |
+| 11 | one domain, 65 by `σ` 33 | 19.4 | 1.17 | 1e-5 | 3e-2 | 2e-4 | 3e-5 |
+| 11 | elements, 5 | 13.4 | 0.98 | 6e-4 | 2e-3 | 5e-4 | 1e-3 |
+| 11 | elements, 7 | 13.7 | 1.00 | 6e-6 | 3e-4 | 3e-4 | 3e-5 |
+| 11 | elements, 7 by `σ` 49 | 14.8 | 1.08 | 6e-6 | 3e-4 | 3e-6 | 5e-6 |
+| 22 | one domain, 25 | 58.9 | 1.53 | 2e-4 | 1e-1 | 6e-4 | 6e-4 |
+| 22 | elements, 5 | 61.1 | 1.55 | 5e-5 | 9e-4 | 3e-4 | 6e-5 |
+| 22 | elements, 7 | 61.0 | 1.57 | 4e-7 | 1e-5 | 3e-4 | 2e-5 |
+
+One domain's `dV′/dψ` is furthest off within 0.004 of the inner wall, in the graded cells; what
+elements leave of `dR/dψ` at `σ` 25 is `σ`'s, at the inner label.
 
 **M-825's cases at fixed counts**, 2 threads, the band's own dense solve, nine lines, against
 16 elements of 9 by `σ` 33. The closure's edges are at `k/16`, `n_D T`'s knots; its `B_mid`, linear
