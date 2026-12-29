@@ -1492,8 +1492,7 @@ BOOST_AUTO_TEST_CASE( theLadderStopsWhereTheDeliveredQuantitiesMeetTheTarget )
 }
 
 /*
- * ELEMENTS IN PSI (INVERSE-EQUILIBRIUM-PLAN.md, *Elements in psi: the
- * prototype*): an element axis on the closed form, each case against the
+ * ELEMENTS IN PSI (INVERSE-EQUILIBRIUM-PLAN.md, *Elements in psi*): an element axis on the closed form, each case against the
  * same closed form as the Chebyshev axis's.
  */
 namespace
