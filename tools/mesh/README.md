@@ -204,6 +204,16 @@ The saving grows with `rho`, which is the direction the exterior coupling
 pushes: moving Γ from 1.5 to 3.0 costs the graded mesh 14% more elements and
 the uniform one four times as many.
 
+## `--size-table`, a size at every point
+
+A box has one size. `--size-table FILE --size-digest HEX`, in place of
+`--plasma-size`, reads a grid of sizes over the disc instead, which `meq
+--mesh-command` writes for a mirror under `[mesh.generate] SizeFromSource`
+(`docs/configuration.rst`; MESH-SIZING-PLAN.md has the rule). The digest is the
+table's own, and a file that does not match it is refused, so a stale table
+cannot make a mesh. gmsh reads it as a `Structured` field, bilinear, beside the
+coils' sizes. The table's `#` lines say what it was sized for, and are printed.
+
 ## `--symmetric`, when the solve will project onto the symmetric subspace
 
 `[solver] UpDownSymmetry` finds the up–down symmetric equilibrium by projecting

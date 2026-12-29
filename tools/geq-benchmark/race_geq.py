@@ -86,6 +86,13 @@ which exists only for a build configured with -DMEQ_PYTHON=ON; a build without
 it, or `--meq-device cuda`, is refused.  Rows record the front end, and the
 provenance the module's path, version and build_info.
 
+THE SIZED ARM is `--sized k:Target,...`, off by default (MESH-SIZING-PLAN.md): the
+binary on a mesh sized from the case's own source, [mesh.generate]
+SizeFromSource in PlasmaSize's place, [accuracy] Target given and the file's
+Newton tolerances removed, so that Newton stops at the target's own. Its mesh is
+made before the clock starts, as every arm's is, and what making it took, the
+sizes and gmsh together, is each row's `mesh_seconds` and the summary's line.
+
 THE mirrorgs ARM is `--mirrorgs`, off by default: ../../../mirrorgs's CUDA
 reimplementation of geq's Picard solve, `mirrorgs.solve_equilibrium`, a drop-in
 for geq's.  It runs the case's geq script, by path, with four exact-once
@@ -289,9 +296,10 @@ INPUT_TABLE = re.compile(r'^((?:Omega|Temperature|Density|Pressure|Bracket|Paral
                          re.MULTILINE)
 
 
-def meq_config(case, directory, mesh, level, order, prefix, plasma_size=0.1):
+def meq_config(case, directory, mesh, level, order, prefix, plasma_size=0.1, target=None):
     """The case's meq.toml with the resolution, the mesh's path and the output
-    changed and its input tables made absolute, and nothing else.  Every
+    changed and its input tables made absolute, and nothing else; with a
+    `target`, sized from its source for it (THE SIZED ARM).  Every
     substitution must match exactly once."""
     source = os.path.join(shapes.CASES, case, "meq.toml")
     with open(source) as handle:
@@ -307,7 +315,10 @@ def meq_config(case, directory, mesh, level, order, prefix, plasma_size=0.1):
         (f'File = "mirror-{case}.msh"',
          f'File = "{mesh}"\nRefinementLevels = {level}'),
         ("PolynomialDegree = 2", f"PolynomialDegree = {order}"),
-        ("PlasmaSize = 0.1", f"PlasmaSize = {plasma_size}"),
+        *([("PlasmaSize = 0.1", "SizeFromSource = true"),
+           ("NewtonRelativeTolerance = 1.0e-12\n", ""),
+           ("NewtonAbsoluteTolerance = 1.0e-14\n", "")] if target
+          else [("PlasmaSize = 0.1", f"PlasmaSize = {plasma_size}")]),
         ('Directory = "."', f'Directory = "{directory}"'),
         (f'Prefix = "mirror-{case}"', f'Prefix = "{prefix}"'),
         ("GridNR = 129", f"GridNR = {COARSE}\n"
@@ -319,6 +330,8 @@ def meq_config(case, directory, mesh, level, order, prefix, plasma_size=0.1):
         if text.count(old) != 1:
             raise SystemExit(f"{source}: '{old}' matched {text.count(old)} times")
         text = text.replace(old, new)
+    if target:
+        text += f"\n[accuracy]\nTarget = {target!r}\n"
     path = os.path.join(directory, prefix + ".toml")
     with open(path, "w") as handle:
         handle.write(text)
@@ -337,9 +350,9 @@ def trace_unknowns(mesh_text, order):
 
 
 def run_meq(case, directory, mesh, level, order, threads, tag, plasma_size=0.1,
-            build=REFERENCE_BUILD, device=None, front="binary"):
+            build=REFERENCE_BUILD, device=None, front="binary", target=None):
     os.makedirs(directory, exist_ok=True)
-    config = meq_config(case, directory, mesh, level, order, tag, plasma_size)
+    config = meq_config(case, directory, mesh, level, order, tag, plasma_size, target)
     env = thread_env(threads)
     # --mesh-ready: the mesh was made once by meq-run --mesh-only from the same
     # [mesh.generate] block, which no variant changes. --device cuda takes the
@@ -572,6 +585,11 @@ def main(argv=None):
                     help="[mesh.generate] PlasmaSize for MEQ's ladder, the element "
                          "size inside the plasma box; the shipped 0.1 by default. "
                          "The reference is always the shipped mesh at L2, k = 4")
+    ap.add_argument("--sized", default="",
+                    help="the sized arm's rungs, k:Target pairs, e.g. "
+                         "2:1e-3,3:1e-4: the mesh sized from the case's source for "
+                         "that Target at that degree. Needs --reference-build's "
+                         "meq-run, and the ladder's meq, to read SizeFromSource")
     ap.add_argument("--threads", default=None,
                     help="default: 1 and the physical core count")
     ap.add_argument("--repeats", type=int, default=3)
@@ -639,6 +657,19 @@ def main(argv=None):
         ladder = os.path.join(out, f"mirror-ps{args.plasma_size:g}.msh")
         make_mesh(ladder, args.plasma_size)
 
+    # THE SIZED ARM'S MESHES, one a rung, made by the ladder's own meq-run.
+    sized = [(int(k), float(t)) for k, t in (x.split(":") for x in args.sized.split(",") if x)]
+    sized_mesh = {}
+    for k, target in sized:
+        path = os.path.join(out, f"mirror-sized-k{k}-{target:g}.msh")
+        probe = meq_config(case, out, path, 0, k, f"mesh-probe-sized-k{k}-{target:g}", target=target)
+        started = time.perf_counter()
+        done = subprocess.run([install_binary(args.meq_build, "meq-run"), "--mesh-only", probe],
+                              capture_output=True, text=True, cwd=out, env=thread_env(max(threads)))
+        if done.returncode != 0:
+            raise SystemExit("meq-run --mesh-only failed:\n" + done.stdout + done.stderr)
+        sized_mesh[k, target] = (path, time.perf_counter() - started)
+
     # THE REFERENCE, UNTIMED: MEQ at level 2, k = 4.
     print("\nreference: MEQ, RefinementLevels = 2, k = 4", flush=True)
     ref = run_meq(case, os.path.join(out, "reference"), mesh, 2, 4, max(threads),
@@ -678,6 +709,9 @@ def main(argv=None):
                 for t in meq_threads:
                     entries.append((name, dict(level=level, order=order, threads=t,
                                                plasma_size=args.plasma_size)))
+    for k, target in sized:
+        for t in meq_threads:
+            entries.append(("meq-sized", dict(target=target, order=k, threads=t)))
     # INTERLEAVED: alternate the arms, cheap to expensive within each; two MEQ
     # fronts on one rung run back to back, then geq's next.
     geq_list = [e for e in entries if e[0] in GEQ_ARMS]
@@ -703,6 +737,11 @@ def main(argv=None):
                 tag = f"{arm}-{cfg['n']}-{cfg['rtol']:g}-t{cfg['threads']}-r{repeat}"
                 r = run_geq(case, os.path.join(out, tag), cfg["n"], cfg["rtol"],
                             cfg["threads"], tag, arm)
+            elif arm == "meq-sized":
+                tag = f"{arm}-k{cfg['order']}-{cfg['target']:g}-t{cfg['threads']}-r{repeat}"
+                path, mesh_seconds = sized_mesh[cfg["order"], cfg["target"]]
+                r = run_meq(case, os.path.join(out, tag), path, 0, cfg["order"], cfg["threads"], tag,
+                            build=args.meq_build, device=args.meq_device, target=cfg["target"])
             else:
                 tag = (f"{arm}-ps{cfg['plasma_size']:g}-L{cfg['level']}-k{cfg['order']}"
                        f"-t{cfg['threads']}-r{repeat}")
@@ -713,6 +752,8 @@ def main(argv=None):
             row = dict(arm=arm, repeat=repeat, load=load, **cfg)
             if arm not in GEQ_ARMS:
                 row["front"] = "python" if arm.endswith("-py") else "binary"
+            if arm == "meq-sized":
+                row["mesh_seconds"] = mesh_seconds
             if r["ok"] and arm in GEQ_ARMS and node_gap(r) > 1e-12:
                 raise SystemExit(f"geq's {cfg['n']}^2 nodes are not MEQ's grid:"
                                  f" {node_gap(r):.2e} m")
@@ -734,6 +775,7 @@ def main(argv=None):
             with open(os.path.join(out, "race.json"), "w") as handle:
                 json.dump(record, handle, indent=1)
             label = (f"{arm} {cfg['n']:4d}^2 rtol {cfg['rtol']:.0e}" if arm in GEQ_ARMS
+                     else f"{arm} {cfg['target']:g} k={cfg['order']}" if arm == "meq-sized"
                      else f"{arm} ps{cfg['plasma_size']:g} L{cfg['level']} k={cfg['order']}")
             print(f"  [{repeat}] {label:24s} t={cfg['threads']:2d}  "
                   + (f"{row['seconds']:8.2f} s ({'script ' if 'script_solve' in row else ''}"
@@ -751,6 +793,7 @@ def summarise(record, out):
         if "seconds" not in row:
             continue
         key = ((row["arm"], row["n"], row["rtol"], row["threads"]) if row["arm"] in GEQ_ARMS
+               else (row["arm"], row["target"], row["order"], row["threads"]) if row["arm"] == "meq-sized"
                else (row["arm"], row["level"], row["order"], row["threads"]))
         groups.setdefault(key, []).append(row)
     table = []
@@ -762,8 +805,17 @@ def summarise(record, out):
                           script_solve=(statistics.median(r["script_solve"] for r in rows)
                                         if "script_solve" in first else None),
                           max=first["max"], rms=first["rms"],
-                          unknowns=first["unknowns"],
+                          unknowns=first["unknowns"], elements=first.get("elements"),
                           ps=first.get("plasma_size", float("nan"))))
+    def cell(t):
+        if t is None:
+            return "not reached", "-"
+        k = t["key"]
+        res = (f"{k[1]}^2 rtol {k[2]:.0e}" if t["arm"] in GEQ_ARMS
+               else f"Target {k[1]:g} k={k[2]}" if t["arm"] == "meq-sized"
+               else f"ps {t['ps']:g} L{k[1]} k={k[2]}")
+        return res, f"{t['seconds']:.2f}"
+
     lines = [f"# MEQ against geq on the rotating mirror, case {record['case']}", "",
              "```", json.dumps(record["provenance"], indent=1), "```", "",
              "| arm | resolution | threads | takes | wall s | solve s | script solve s | unknowns | max err | rms err |",
@@ -771,6 +823,7 @@ def summarise(record, out):
     for t in table:
         k = t["key"]
         res = (f"{k[1]}^2, rtol {k[2]:.0e}" if t["arm"] in GEQ_ARMS
+               else f"Target {k[1]:g}, k = {k[2]}, {t['elements']} elements" if t["arm"] == "meq-sized"
                else f"ps {t['ps']:g}, L{k[1]}, k = {k[2]}")
         lines.append(f"| {t['arm']} | {res} | {t['threads']} | {t['takes']} | "
                      f"{t['seconds']:.2f} | {t['solve']:.2f} | "
@@ -780,6 +833,10 @@ def summarise(record, out):
     if any(t["arm"] == "mirrorgs" for t in table):
         lines += ["", "mirrorgs: " + BOUNDARY_NOTE + " It is not entered in the matched "
                   "or time-to-accuracy tables, which compare geq with MEQ."]
+    made = {(r["order"], r["target"]): r["mesh_seconds"] for r in record["runs"] if r["arm"] == "meq-sized"}
+    if made:
+        lines += ["", "The sized meshes, made before the clock starts: " + ", ".join(
+            f"k = {k} Target {target:g} {s:.2f} s" for (k, target), s in sorted(made.items())) + "."]
     # WHAT THE REFERENCE RESOLVES: its own error is not known on these cases,
     # so its nearest rungs are read against it.
     rungs = {(t["key"][1], t["key"][2]): t["max"] for t in table
@@ -801,16 +858,8 @@ def summarise(record, out):
                 break
             m = min(meqs, key=lambda t: abs(np.log(t["unknowns"]/g["unknowns"])))  # noqa
             lines.append(f"| {g['key'][1]}^2 rtol {g['key'][2]:.0e} | {g['unknowns']} | "
-                         f"{g['seconds']:.2f} | {g['max']:.2e} | {m['arm']} ps {m['ps']:g} L{m['key'][1]} k={m['key'][2]} | "
+                         f"{g['seconds']:.2f} | {g['max']:.2e} | {m['arm']} {cell(m)[0]} | "
                          f"{m['unknowns']} | {m['seconds']:.2f} | {m['max']:.2e} |")
-    def cell(t):
-        if t is None:
-            return "not reached", "-"
-        k = t["key"]
-        res = (f"{k[1]}^2 rtol {k[2]:.0e}" if t["arm"] in GEQ_ARMS
-               else f"ps {t['ps']:g} L{k[1]} k={k[2]}")
-        return res, f"{t['seconds']:.2f}"
-
     # ONE TABLE PER MEQ ARM AND THREAD COUNT, against geq at the same count.
     # A device arm runs at one host thread, and geq has no device path.
     for arm in sorted({t["arm"] for t in table} - set(GEQ_ARMS)):
