@@ -3749,8 +3749,6 @@ namespace meq
 				refuse( "takes the labels' vacuum flux at two points, and needs [boundary.electrode] R, Z and [boundary.limiter] R, Z" );
 			if ( !meshOptions.generate.alignPlasma )
 				refuse( "sees no jump at the box's ends, which have to be element faces: set AlignPlasma = true" );
-			if ( sourceOptions.plasmaCurrent() != 0.0 )
-				refuse( "reads the source at its stated size, and [source] PlasmaCurrent makes its scale an unknown of the solve. Give PlasmaSize" );
 			if ( discretisationOptions.polynomialDegree < 2 )
 				refuse( "is calibrated at [discretisation] PolynomialDegree of 2 and above; give PlasmaSize at degree 1 and below" );
 			if ( !accuracyOptions.targetGiven )

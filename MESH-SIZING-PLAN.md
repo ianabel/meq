@@ -29,6 +29,14 @@ for every derivative past the second, which a profile table does not have.
 * **Capped** in the plasma by the distance between the labels at that `z`: an
   element that meets both labels cannot be solved on. `Size` outside.
 * **Graded**: `h` changes by at most `g` per unit distance.
+* **Finer on the line the gauge reads.** `Gauge = "midplane"` finds where each
+  surface crosses `z = 0` by integrating `q_h` along it, one order lower than
+  `ψ_h`, and that crossing enters `F` everywhere. So on `z = 0` in the plasma
+  the size `h_0` satisfies the same bound at one order less,
+
+      h_0 = ( h^(k+2)/( ( k+2 ) d ) )^( 1/(k+1) ),    d the labels' separation there
+
+  a source that does not read the midplane has no such line.
 
 ## 2. The constants
 
@@ -67,8 +75,10 @@ work before any Device exists, like all meshing.
 
 ## 4. `Target`, and Newton's stop
 
-`τ( Target, k )` is calibrated on the five race cases (§5) with a margin of 2,
-`Target` being the error of `ψ` over the span. The key is refused without
+`Target` is the largest error of `ψ` over the span. The error follows the
+envelope `C_k τ^(3/4)` on the five race cases (§5), so with a margin of 2
+
+    τ = ( Target/( 2 C_k ) )^(4/3),    C_2 = 7e-4, C_3 = 7e-5, C_4 = 1.1e-5 (and above) The key is refused without
 `[accuracy] Target`: its default, 5e-7, is not a mesh anybody asked for.
 
 Newton's stop is `Target/100` relative where the key is on and the file gives
@@ -76,6 +86,31 @@ neither tolerance, for `meq` and `meq.Equilibrium`. A session, a response, a `q`
 file's: their answers are differenced, or read against that stop.
 
 ## 5. What is measured
+
+geq's five race cases (`tools/geq-benchmark`), the error of `ψ` against MEQ at
+degree 4 on `PlasmaSize = 0.03`, over the span.
+
+**The calibration.** With `Target` from 1e-2 to 1e-5 at degrees 2, 3 and 4 every
+run is below its `Target`, the worst at 0.85 of it (the closure, degree 3,
+1e-3), but where the least size `w` is reached: at degree 2, `Target = 3e-5`
+gives 1.05 of it on the closure and 0.95 on GF1, and 1e-5 gives 2.5 and 3.7.
+The generator prints that the least size was reached. The remedy is the degree.
+
+**The midplane's line.** Without it the closure and GF1 scatter by 3 to 20 at
+one `τ`, the error largest at `z = 0`. Halving the elements within 0.03 m of it
+takes the closure from 7.6e-4 to 7.6e-5 and GF1 from 2.8e-3 to 1.4e-4 at degree
+2, for a fifth more elements. Newton's stop, the source's quadrature and the
+outer `Size` move neither.
+
+**Degree 1** does not follow the rule: GF1 stays between 4e-3 and 9e-3 as `τ`
+falls, not monotonically. Hence §6.
+
+**The constants**, on the closure, GF1 and `double` at two `τ`. `w` at a tenth
+of the separation has fewer elements and up to 4 times the error; at a fortieth
+more elements and no less error for each. `g = 0.3` costs 15% more elements at
+one error; 0.6 saves 15%, its errors inside the scatter.
+
+**The table** takes about 2 s of one core, 0.14 s over 16 threads.
 
 ## 6. What is refused
 
@@ -86,7 +121,7 @@ file's: their answers are differenced, or read against that stop.
   before the solve only there. A tokamak's axis is not;
 * without `AlignPlasma`: the ends must be element faces, since the rule sees no
   jump there;
-* beside `PlasmaCurrent`: the source's scale is then an unknown;
+* below degree 2, where the rule's order is too low for its calibration to hold (§5);
 * a source that does not evaluate on the vacuum's flux (a gauge crossing that
   is not monotone, `Δ ≥ 1`), naming why.
 
