@@ -175,10 +175,11 @@ namespace meq
 	                                               std::vector<double> &dFdPsi )>;
 
 	/// 1 - Delta and F at nodes, each with its slopes in R, z and B at the
-	/// others and psi fixed.
+	/// others and psi fixed; and 1 - Delta's in psi, which the lines' dV'/dpsi
+	/// reads (inverseBandFamily()) and the band's Newton does not.
 	struct BandLawValues
 	{
-		std::vector<double> tension, tensionByRadius, tensionByZ, tensionByField;
+		std::vector<double> tension, tensionByRadius, tensionByZ, tensionByField, tensionByPsi;
 		std::vector<double> source, sourceByRadius, sourceByZ, sourceByField;
 
 		void resize( std::size_t count );
@@ -710,6 +711,10 @@ namespace meq
 		std::vector<double> flux;
 		/// d F at inverseBandSourceNodes(), at each node's own psi, R and Z.
 		std::vector<double> source;
+		/// d F at inverseBandUnsolvedNodes(), the same: the lines' dV'/dpsi
+		/// reads it (InverseBandFamilyTangent) and the band's own motion does
+		/// not.
+		std::vector<double> unsolvedSource;
 		/// d psi_a and d psi_b, the band's edge levels.
 		double psiInner = 0.0;
 		double psiOuter = 0.0;
@@ -719,6 +724,10 @@ namespace meq
 	/// whose rows read F, in BandDataDirection's order.
 	std::vector<std::size_t> inverseBandFluxNodes( InverseBandSolution const &solution );
 	std::vector<std::size_t> inverseBandSourceNodes( InverseBandSolution const &solution );
+
+	/// The rest of the nodes: the labels' lines, the ends and the sigma
+	/// interfaces, where no row holds the equation.
+	std::vector<std::size_t> inverseBandUnsolvedNodes( InverseBandSolution const &solution );
 
 	/// dX at the nodes (R then Z, node-major) for @a direction.
 	/// @throws std::logic_error without kept double-precision factors.

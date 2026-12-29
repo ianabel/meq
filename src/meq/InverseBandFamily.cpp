@@ -20,8 +20,7 @@ namespace meq
 		{
 			InverseBandSolution const &band;
 			std::size_t np, ns;
-			/// rpp, zpp: the second psi-derivatives, for the line's own
-			/// derivatives across lines (dV'/dpsi and the map's dB/dpsi).
+			/// rpp, zpp: the second psi-derivatives, for the map's dB/dpsi.
 			std::vector<double> rp, zp, rs, zs, rpp, zpp;
 
 			explicit BandData( InverseBandSolution const &solution )
@@ -164,6 +163,176 @@ namespace meq
 			return sigma;
 		}
 
+		/*
+		 * V'' = dV'/dpsi ON THE BAND'S OWN PSI LINES, FROM THE EQUATION. V' = 2 pi int
+		 * | P |/R . R dsigma with P = R D, so V'' = sign 2 pi int sgn( D ) P_psi dsigma,
+		 * and the equation has P_psi in it: with q = | X_sigma |^2, m = X_sigma . X_psi,
+		 * T = 1 - Delta and B = sqrt( q )/| P |,
+		 *
+		 *   ( T q/P )_psi = ( T m/P )_sigma - F D/R,
+		 *
+		 * whose left side is ( T_psi + T_R R_psi + T_Z Z_psi + T_B B q_psi/( 2 q ) ) q/P
+		 * + T q_psi/P - ( T + T_B B ) q P_psi/P^2, q_psi = 2 X_sigma . X_psi-sigma. Every
+		 * term but P_psi's has one psi-derivative of X at most. The polynomial's own
+		 * X_psi-psi is no substitute on the label lines: the equation is imposed at
+		 * the interior nodes, a label's rows hold its flux and arc length alone, and
+		 * its second derivative there is what the interior's polynomial leaves
+		 * (MEASUREMENTS.md M-826). A line between the nodes interpolates V'' in psi.
+		 */
+		struct LineCurvature
+		{
+			/// V'' at each psi node.
+			std::vector<double> value;
+			/// ITS DERIVATIVE, node-major over the band's nodes, line i's V'' in
+			/// line i's own X, X_psi and dF (at fixed psi, R and Z), and in the edge
+			/// levels: filled where asked, and of a source, not a law.
+			std::vector<double> byR, byZ, byRp, byZp, byF, byInner, byOuter;
+
+			LineCurvature( BandData const &data, InverseBandProblem const &problem, double sign, bool derivative )
+			{
+				InverseBandSolution const &band = data.band;
+				std::size_t const np = data.np, ns = data.ns, n = np*ns;
+				std::vector<double> const &radius = band.radius, &height = band.z;
+				BandAxis const &axis = band.sigmaAxis;
+				std::vector<double> psi( n ), sigma( n ), field( n );
+				for ( std::size_t node = 0; node < n; ++node )
+				{
+					psi[ node ] = band.psiAxis.nodes[ node/ns ];
+					sigma[ node ] = axis.nodes[ node%ns ];
+					double const d = data.rp[ node ]*data.zs[ node ] - data.rs[ node ]*data.zp[ node ];
+					field[ node ] = std::hypot( data.rs[ node ], data.zs[ node ] )/( radius[ node ]*std::abs( d ) );
+				}
+				BandLawValues law;
+				std::vector<double> forcing, forcingByR, forcingByZ, forcingByPsi;
+				if ( problem.law )
+				{
+					if ( derivative )
+						throw std::invalid_argument( "meq::InverseBandFamilyTangent: the problem's 1 - Delta and F are a "
+						                             "law's, and the lines have no tangent beside one" );
+					problem.law( psi, sigma, radius, height, field, law );
+					forcing = law.source;
+				}
+				else if ( problem.source )
+					problem.source( psi, sigma, radius, height, forcing, forcingByR, forcingByZ );
+				else
+					throw std::invalid_argument( "meq::inverseBandFamily: the band's problem has neither a source nor a law, "
+					                             "and dV'/dpsi is read from its equation" );
+				if ( derivative )
+				{
+					if ( !problem.sourcePsiSlope )
+						throw std::invalid_argument( "meq::InverseBandFamilyTangent: the edge levels move every line's psi, and "
+						                             "the problem has no sourcePsiSlope to say how F moves with it" );
+					problem.sourcePsiSlope( psi, sigma, radius, height, forcingByPsi );
+					for ( std::vector<double> *one : { &byR, &byZ, &byRp, &byZp, &byF } )
+						one->assign( n, 0.0 );
+					byInner.assign( np, 0.0 );
+					byOuter.assign( np, 0.0 );
+				}
+				value.assign( np, 0.0 );
+				std::vector<double> const weights = bandAxisWeights( axis );
+				double const first = band.psiAxis.nodes.front(), width = band.psiAxis.nodes.back() - first;
+				// Each psi line its own entries: threaded, bit for bit at any
+				// count; host work, as the band is.
+				#pragma omp parallel for schedule( static )
+				for ( std::size_t i = 0; i < np; ++i )
+				{
+					std::size_t const at = i*ns;
+					std::vector<double> rps( ns, 0.0 ), zps( ns, 0.0 ), area( ns ), q( ns ), m( ns ), b( ns ), tension( ns, 1.0 );
+					for ( std::size_t j = 0; j < ns; ++j )
+					{
+						std::size_t const node = at + j;
+						for ( std::size_t l = 0; l < ns; ++l )
+						{
+							rps[ j ] += axis.derivative[ j*ns + l ]*data.rp[ at + l ];
+							zps[ j ] += axis.derivative[ j*ns + l ]*data.zp[ at + l ];
+						}
+						area[ j ] = radius[ node ]*( data.rp[ node ]*data.zs[ node ] - data.rs[ node ]*data.zp[ node ] );
+						q[ j ] = data.rs[ node ]*data.rs[ node ] + data.zs[ node ]*data.zs[ node ];
+						m[ j ] = data.rs[ node ]*data.rp[ node ] + data.zs[ node ]*data.zp[ node ];
+						if ( problem.law )
+							tension[ j ] = law.tension[ node ];
+						b[ j ] = tension[ j ]*m[ j ]/area[ j ];
+					}
+					// The cotangents of m/P, q_psi, P (area), q and D at each node, for
+					// the derivative.
+					std::vector<double> bBar( ns, 0.0 ), qpBar( ns ), fluxBar( ns ), qBar( ns ), dBar( ns );
+					double sum = 0.0;
+					for ( std::size_t j = 0; j < ns; ++j )
+					{
+						std::size_t const node = at + j;
+						double along = 0.0;
+						for ( std::size_t l = 0; l < ns; ++l )
+							along += axis.derivative[ j*ns + l ]*b[ l ];
+						double const r = band.radius[ node ], d = area[ j ]/r;
+						double const qp = 2.0*( data.rs[ node ]*rps[ j ] + data.zs[ node ]*zps[ j ] );
+						double const wanted = along - forcing[ node ]*d/r;
+						double known = tension[ j ]*qp/area[ j ], stiffness = tension[ j ];
+						if ( problem.law )
+						{
+							double const lean = law.tensionByField[ node ]*field[ node ];
+							known += ( law.tensionByPsi[ node ] + law.tensionByRadius[ node ]*data.rp[ node ]
+							           + law.tensionByZ[ node ]*data.zp[ node ] + lean*qp/( 2.0*q[ j ] ) )*q[ j ]/area[ j ];
+							stiffness += lean;
+						}
+						double const slope = ( known - wanted )*area[ j ]*area[ j ]/( q[ j ]*stiffness );
+						double const c = sign*2.0*pi*weights[ j ]*( d < 0.0 ? -1.0 : 1.0 );
+						sum += c*slope;
+						if ( !derivative )
+							continue;
+						// Isotropic: slope = q_psi P/q - wanted P^2/q.
+						double const wantedBar = -c*area[ j ]*area[ j ]/q[ j ];
+						for ( std::size_t l = 0; l < ns; ++l )
+							bBar[ l ] += wantedBar*axis.derivative[ j*ns + l ];
+						qpBar[ j ] = c*area[ j ]/q[ j ];
+						fluxBar[ j ] = c*( qp - 2.0*wanted*area[ j ] )/q[ j ];
+						qBar[ j ] = -c*slope/q[ j ];
+						dBar[ j ] = -wantedBar*forcing[ node ]/r;
+						byF[ node ] = -wantedBar*d/r;
+						byR[ node ] = wantedBar*forcing[ node ]*d/( r*r );
+					}
+					value[ i ] = sum;
+					if ( !derivative )
+						continue;
+					std::vector<double> rsBar( ns ), zsBar( ns );
+					double const outer = ( band.psiAxis.nodes[ i ] - first )/width;
+					double scale = 0.0, level = 0.0;
+					for ( std::size_t j = 0; j < ns; ++j )
+					{
+						std::size_t const node = at + j;
+						double const mBar = bBar[ j ]/area[ j ];
+						fluxBar[ j ] -= bBar[ j ]*m[ j ]/( area[ j ]*area[ j ] );
+						byR[ node ] += fluxBar[ j ]*area[ j ]/radius[ node ] + byF[ node ]*forcingByR[ node ];
+						byZ[ node ] += byF[ node ]*forcingByZ[ node ];
+						dBar[ j ] += fluxBar[ j ]*radius[ node ];
+						byRp[ node ] += dBar[ j ]*data.zs[ node ] + mBar*data.rs[ node ];
+						byZp[ node ] += -dBar[ j ]*data.rs[ node ] + mBar*data.zs[ node ];
+						rsBar[ j ] = -dBar[ j ]*data.zp[ node ] + mBar*data.rp[ node ] + 2.0*qBar[ j ]*data.rs[ node ]
+						             + 2.0*qpBar[ j ]*rps[ j ];
+						zsBar[ j ] = dBar[ j ]*data.rp[ node ] + mBar*data.zp[ node ] + 2.0*qBar[ j ]*data.zs[ node ]
+						             + 2.0*qpBar[ j ]*zps[ j ];
+						level += byF[ node ]*forcingByPsi[ node ];
+					}
+					for ( std::size_t l = 0; l < ns; ++l )
+						for ( std::size_t j = 0; j < ns; ++j )
+						{
+							double const w = axis.derivative[ j*ns + l ];
+							byR[ at + l ] += w*rsBar[ j ];
+							byZ[ at + l ] += w*zsBar[ j ];
+							byRp[ at + l ] += 2.0*w*qpBar[ j ]*data.rs[ at + j ];
+							byZp[ at + l ] += 2.0*w*qpBar[ j ]*data.zs[ at + j ];
+						}
+					// The levels: each line's psi rides them, and X_psi scales as
+					// 1/( psi_b - psi_a ).
+					for ( std::size_t node = at; node < at + ns; ++node )
+						scale += ( byRp[ node ]*data.rp[ node ] + byZp[ node ]*data.zp[ node ] )/width;
+					byInner[ i ] = level*( 1.0 - outer ) + scale;
+					byOuter[ i ] = level*outer - scale;
+				}
+			}
+			/// V'' on the line at @a psi.
+			double at( BandAxis const &psiAxis, double psi ) const { return chebyshevInterpolate( psiAxis, value, psi ); }
+		};
+
 		/// Everything a line's columns need, and R_mid's psi-derivative.
 		struct Reading
 		{
@@ -172,10 +341,10 @@ namespace meq
 			double sigmaMidplanePrime = 0.0;   ///< d sigma_0/d psi
 			double rMidplane = 0.0, rMidplanePrime = 0.0;
 			double vPrime = 0.0, length = 0.0, rawVolume = 0.0;
-			/// dV'/dpsi and dL/dpsi: V''s and L's integrands differentiated in
-			/// psi under the same rule, so each is the psi-derivative of the
-			/// value served, the band's polynomial in psi read exactly.
-			double vPrimePrime = 0.0, lengthPrime = 0.0;
+			/// dL/dpsi: L's integrand differentiated in psi under the same rule,
+			/// so the psi-derivative of the value served, the band's polynomial
+			/// in psi read exactly.
+			double lengthPrime = 0.0;
 		};
 
 		Reading read( BandData const &data, double psi, double psiN, double sign, BandEnds const &ends )
@@ -191,21 +360,17 @@ namespace meq
 			out.rMidplanePrime = line.at( line.rp, s0 ) + line.at( line.rs, s0 )*out.sigmaMidplanePrime;
 
 			std::vector<double> const weights = bandAxisWeights( *line.sigmaAxis );
-			double inverseField = 0.0, length = 0.0, volume = 0.0, inverseFieldPrime = 0.0, lengthPrime = 0.0;
+			double inverseField = 0.0, length = 0.0, volume = 0.0, lengthPrime = 0.0;
 			for ( std::size_t j = 0; j < weights.size(); ++j )
 			{
 				double const d = line.rp[ j ]*line.zs[ j ] - line.rs[ j ]*line.zp[ j ];
-				double const dPsi = line.rpp[ j ]*line.zs[ j ] + line.rp[ j ]*line.zps[ j ]
-				                    - line.rps[ j ]*line.zp[ j ] - line.rs[ j ]*line.zpp[ j ];
 				double const speed = std::hypot( line.rs[ j ], line.zs[ j ] );
 				inverseField += weights[ j ]*line.r[ j ]*std::abs( d );
-				inverseFieldPrime += weights[ j ]*( line.rp[ j ]*std::abs( d ) + line.r[ j ]*( d < 0.0 ? -dPsi : dPsi ) );
 				length += weights[ j ]*speed;
 				lengthPrime += weights[ j ]*( line.rs[ j ]*line.rps[ j ] + line.zs[ j ]*line.zps[ j ] )/speed;
 				volume += weights[ j ]*line.r[ j ]*line.r[ j ]*line.zs[ j ];
 			}
 			out.vPrime = sign*2.0*pi*inverseField;
-			out.vPrimePrime = sign*2.0*pi*inverseFieldPrime;
 			out.length = length;
 			out.lengthPrime = lengthPrime;
 			out.rawVolume = pi*( volume + endCap( ends.lowerRadius, ends.lowerZ, ends.smooth, line.r.front() )
@@ -740,9 +905,10 @@ namespace meq
 		            - endCap( ends.upperRadius, ends.upperZ, ends.smooth, radius.back() ) );
 	}
 
-	MirrorGeometry inverseBandFamily( InverseBandSolution const &band, double psiInner, double psiBoundary,
-	                                  double bandEdge, double axialEdge, double innerVolumeOffset,
-	                                  BandEnds const &ends, BandFamilyOptions const &options )
+	MirrorGeometry inverseBandFamily( InverseBandProblem const &problem, InverseBandSolution const &band,
+	                                  double psiInner, double psiBoundary, double bandEdge, double axialEdge,
+	                                  double innerVolumeOffset, BandEnds const &ends,
+	                                  BandFamilyOptions const &options )
 	{
 		if ( psiBoundary == psiInner )
 			throw std::invalid_argument( "meq::inverseBandFamily: the two labels carry one flux" );
@@ -801,6 +967,7 @@ namespace meq
 
 		BandData const data( band );
 		double const sign = psiBoundary > psiInner ? 1.0 : -1.0;
+		LineCurvature const curvature( data, problem, sign, false );
 		EndCurves const endsOf{ ends.smooth ? splineEnd( ends.lowerRadius, ends.lowerZ )
 		                                    : polygonEnd( ends.lowerRadius, ends.lowerZ ),
 		                        ends.smooth ? splineEnd( ends.upperRadius, ends.upperZ )
@@ -1093,7 +1260,7 @@ namespace meq
 				 * L ( 1 - sigma_0 )/2, sigma being arc length's; and B_j's at
 				 * fixed s, through the field's gradient or off the map.
 				 */
-				out.vPrimePrime = reading.vPrimePrime;
+				out.vPrimePrime = curvature.at( band.psiAxis, out.psi );
 				out.lengthLowerPrime = reading.lengthPrime*( 1.0 + s0 )/2.0
 				                       + reading.length*reading.sigmaMidplanePrime/2.0;
 				out.lengthUpperPrime = reading.lengthPrime*( 1.0 - s0 )/2.0
@@ -1269,22 +1436,20 @@ namespace meq
 		/*
 		 * ONE LINE'S SLOTS' DIRECTION, LINEAR IN u = ( dR, dZ, dR_psi, dZ_psi
 		 * on the line at the band's sigma nodes, d( psi_b - psi_a ), dB_R and
-		 * dB_Z at the read points, dR_psi-psi, dZ_psi-psi on the line ), into
+		 * dB_Z at the read points ), into
 		 * y = ( R_mid, dR_mid/dpsi, B_mid, V', L_lower, L_upper, dV'/dpsi,
-		 * dL_lower/dpsi, dL_upper/dpsi, R_j, Z_j, B_j ). The psi-derivatives
-		 * are at fixed node index, the psi scale's motion added here: X_psi
-		 * moves by -X_psi d( psi_b - psi_a )/( psi_b - psi_a ), X_psi-psi by
-		 * twice that. InverseBandFamilyTangent's matrices are this map's
+		 * dL_lower/dpsi, dL_upper/dpsi, R_j, Z_j, B_j ), dV'/dpsi's row zero:
+		 * LineCurvature has it. The psi-derivatives are at fixed node index, the
+		 * psi scale's motion added here: X_psi moves by -X_psi d( psi_b - psi_a )/
+		 * ( psi_b - psi_a ). InverseBandFamilyTangent's matrices are this map's
 		 * columns.
 		 */
 		void lineForward( LineBase const &base, BandAxis const &axis, double const *u, double *y )
 		{
-			std::size_t const ns = axis.size(), points = base.sigma.size(), nodes = base.nodeSigma.size();
+			std::size_t const ns = axis.size(), nodes = base.nodeSigma.size();
 			std::vector<double> const dR( u, u + ns ), dZ( u + ns, u + 2*ns ), dRp( u + 2*ns, u + 3*ns ),
 			    dZp( u + 3*ns, u + 4*ns );
 			double const dWidth = u[ 4*ns ];
-			double const *const dRpp = u + 4*ns + 1 + 2*points;
-			double const *const dZpp = dRpp + ns;
 			auto derivative = [ & ]( std::vector<double> const &v )
 			{
 				std::vector<double> out( ns, 0.0 );
@@ -1321,37 +1486,25 @@ namespace meq
 			}
 
 			/*
-			 * THE DERIVATIVES ACROSS LINES: dV'/dpsi = sign 2 pi int ( R_psi | D |
-			 * + R sign( D ) D_psi ), dL/dpsi = int ( X_sigma . X_psi-sigma )/
-			 * | X_sigma |, and each half's L' ( 1 -+ sigma_0 )/2 -+ L sigma_0'/2,
+			 * THE DERIVATIVES ACROSS LINES but dV'/dpsi's, which reads the band
+			 * across the line (LineCurvature): dL/dpsi = int ( X_sigma .
+			 * X_psi-sigma )/| X_sigma |, and each half's L' ( 1 -+ sigma_0 )/2 -+ L sigma_0'/2,
 			 * every factor moved; the psi-derivatives' totals t carry the psi
 			 * scale's motion.
 			 */
 			{
 				Line const &line = base.line;
 				double const w = dWidth/base.width;
-				std::vector<double> tRp( ns ), tZp( ns ), tRpp( ns ), tZpp( ns );
+				std::vector<double> tRp( ns ), tZp( ns );
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
 					tRp[ j ] = dRp[ j ] - line.rp[ j ]*w;
 					tZp[ j ] = dZp[ j ] - line.zp[ j ]*w;
-					tRpp[ j ] = dRpp[ j ] - 2.0*line.rpp[ j ]*w;
-					tZpp[ j ] = dZpp[ j ] - 2.0*line.zpp[ j ]*w;
 				}
 				std::vector<double> const tRps = derivative( tRp ), tZps = derivative( tZp );
-				double sum = 0.0, dLengthPrime = 0.0;
+				double dLengthPrime = 0.0;
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
-					double const d = base.d[ j ], sign = d < 0.0 ? -1.0 : 1.0;
-					double const dD = tRp[ j ]*line.zs[ j ] + line.rp[ j ]*dZs[ j ] - dRs[ j ]*line.zp[ j ]
-					                  - line.rs[ j ]*tZp[ j ];
-					double const dPsi = line.rpp[ j ]*line.zs[ j ] + line.rp[ j ]*line.zps[ j ]
-					                    - line.rps[ j ]*line.zp[ j ] - line.rs[ j ]*line.zpp[ j ];
-					double const dDPsi = tRpp[ j ]*line.zs[ j ] + line.rpp[ j ]*dZs[ j ] + tRp[ j ]*line.zps[ j ]
-					                     + line.rp[ j ]*tZps[ j ] - tRps[ j ]*line.zp[ j ] - line.rps[ j ]*tZp[ j ]
-					                     - dRs[ j ]*line.zpp[ j ] - line.rs[ j ]*tZpp[ j ];
-					sum += base.weights[ j ]*( tRp[ j ]*std::abs( d ) + line.rp[ j ]*sign*dD + dR[ j ]*sign*dPsi
-					                           + line.r[ j ]*sign*dDPsi );
 					double const speed = base.speed[ j ];
 					double const along = line.rs[ j ]*line.rps[ j ] + line.zs[ j ]*line.zps[ j ];
 					double const dAlong = dRs[ j ]*line.rps[ j ] + line.rs[ j ]*tRps[ j ] + dZs[ j ]*line.zps[ j ]
@@ -1359,7 +1512,7 @@ namespace meq
 					double const dSpeed = ( line.rs[ j ]*dRs[ j ] + line.zs[ j ]*dZs[ j ] )/speed;
 					dLengthPrime += base.weights[ j ]*( dAlong - along*dSpeed/speed )/speed;
 				}
-				y[ 6 ] = base.sign*2.0*pi*sum;
+				y[ 6 ] = 0.0;
 				double const dS0Prime = -( at( tZp, s0 ) + base.zps0*ds0 )/base.zs0
 				                        + base.zp0*( at( dZs, s0 ) + base.zss0*ds0 )/( base.zs0*base.zs0 );
 				y[ 7 ] = dLengthPrime*( 1.0 + s0 )/2.0 + base.lengthPrime*ds0/2.0 + dLength*base.s0Prime/2.0
@@ -1592,8 +1745,8 @@ namespace meq
 		struct LineMap
 		{
 			/// The line's place across the band: psi-interpolation weights
-			/// over the psi nodes, and their first and second psi-derivatives'.
-			std::vector<double> across, acrossPrime, acrossPrime2;
+			/// over the psi nodes, and their psi-derivatives'.
+			std::vector<double> across, acrossPrime;
 			std::size_t firstPoint = 0, points = 0, inputs = 0;
 			std::vector<double> matrix;   ///< slots x inputs, row-major
 		};
@@ -1601,6 +1754,73 @@ namespace meq
 		/// Each line's base state: what E'' of the nodes' motion reads.
 		std::vector<LineBase> bases;
 		bool hessian = false;
+		/// dV'/dpsi's own map, on the band's psi lines, and where F is read:
+		/// the equation's nodes, then the rest.
+		std::unique_ptr<LineCurvature const> curvature;
+		std::vector<std::size_t> solvedNodes, unsolvedNodes;
+
+		/// dV'/dpsi's direction on the band's psi lines, for the band's motion
+		/// @a dX, @a dY and the data's own.
+		std::vector<double> curvatureDirection( BandDataDirection const &data, std::vector<double> const &dX,
+		                                        std::vector<double> const &dY ) const
+		{
+			LineCurvature const &c = *curvature;
+			std::vector<double> dF( np*ns );
+			for ( std::size_t k = 0; k < solvedNodes.size(); ++k )
+				dF[ solvedNodes[ k ] ] = data.source[ k ];
+			for ( std::size_t k = 0; k < unsolvedNodes.size(); ++k )
+				dF[ unsolvedNodes[ k ] ] = data.unsolvedSource[ k ];
+			std::vector<double> out( np );
+			#pragma omp parallel for schedule( static )
+			for ( std::size_t i = 0; i < np; ++i )
+			{
+				double sum = c.byInner[ i ]*data.psiInner + c.byOuter[ i ]*data.psiOuter;
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					std::size_t const node = i*ns + j;
+					double dRp = 0.0, dZp = 0.0;
+					for ( std::size_t k = 0; k < np; ++k )
+					{
+						dRp += band->psiAxis.derivative[ i*np + k ]*dX[ k*ns + j ];
+						dZp += band->psiAxis.derivative[ i*np + k ]*dY[ k*ns + j ];
+					}
+					sum += c.byR[ node ]*dX[ node ] + c.byZ[ node ]*dY[ node ] + c.byRp[ node ]*dRp + c.byZp[ node ]*dZp
+					       + c.byF[ node ]*dF[ node ];
+				}
+				out[ i ] = sum;
+			}
+			return out;
+		}
+
+		/// Its transpose: @a bar on the psi lines added to the band's motion's
+		/// cotangent, and the data's own in @a dataBar.
+		void curvatureTransposed( std::vector<double> const &bar, std::vector<double> &xBar, std::vector<double> &yBar,
+		                          BandDataDirection &dataBar ) const
+		{
+			LineCurvature const &c = *curvature;
+			dataBar.psiInner = dataBar.psiOuter = 0.0;
+			for ( std::size_t i = 0; i < np; ++i )
+			{
+				dataBar.psiInner += c.byInner[ i ]*bar[ i ];
+				dataBar.psiOuter += c.byOuter[ i ]*bar[ i ];
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					std::size_t const node = i*ns + j;
+					xBar[ node ] += c.byR[ node ]*bar[ i ];
+					yBar[ node ] += c.byZ[ node ]*bar[ i ];
+					for ( std::size_t k = 0; k < np; ++k )
+					{
+						double const w = band->psiAxis.derivative[ i*np + k ]*bar[ i ];
+						xBar[ k*ns + j ] += w*c.byRp[ node ];
+						yBar[ k*ns + j ] += w*c.byZp[ node ];
+					}
+				}
+			}
+			for ( std::size_t node : solvedNodes )
+				dataBar.source.push_back( c.byF[ node ]*bar[ node/ns ] );
+			for ( std::size_t node : unsolvedNodes )
+				dataBar.unsolvedSource.push_back( c.byF[ node ]*bar[ node/ns ] );
+		}
 	};
 
 	InverseBandFamilyTangent::InverseBandFamilyTangent( InverseBandProblem const &problem,
@@ -1626,6 +1846,9 @@ namespace meq
 
 		BandData const data( band );
 		double const sign = family.psiBoundary > family.psiInner ? 1.0 : -1.0;
+		m.curvature = std::make_unique<LineCurvature const>( data, problem, sign, true );
+		m.solvedNodes = inverseBandSourceNodes( band );
+		m.unsolvedNodes = inverseBandUnsolvedNodes( band );
 		double const width = band.psiAxis.nodes.back() - band.psiAxis.nodes.front();
 		std::vector<double> const weights = bandAxisWeights( band.sigmaAxis );
 		if ( options.midplaneCorner )
@@ -1692,10 +1915,6 @@ namespace meq
 			for ( std::size_t i = 0; i < np; ++i )
 				for ( std::size_t k = 0; k < np; ++k )
 					map.acrossPrime[ k ] += map.across[ i ]*band.psiAxis.derivative[ i*np + k ];
-			map.acrossPrime2.assign( np, 0.0 );
-			for ( std::size_t i = 0; i < np; ++i )
-				for ( std::size_t k = 0; k < np; ++k )
-					map.acrossPrime2[ k ] += map.acrossPrime[ i ]*band.psiAxis.derivative[ i*np + k ];
 			m.lines.push_back( std::move( map ) );
 			bases.push_back( std::move( base ) );
 		}
@@ -1781,13 +2000,11 @@ namespace meq
 
 			// The map's columns, the field's own direction's in B's rows alone.
 			std::size_t const slots = slotCount( nodes );
-			map.inputs = 4*ns + 1 + 2*map.points + 2*ns;
+			map.inputs = 4*ns + 1 + 2*map.points;
 			map.matrix.assign( slots*map.inputs, 0.0 );
 			std::vector<double> u( map.inputs, 0.0 ), y( slots );
-			for ( std::size_t c = 0; c < map.inputs; ++c )
+			for ( std::size_t c = 0; c <= 4*ns; ++c )
 			{
-				if ( c > 4*ns && c < 4*ns + 1 + 2*map.points )
-					continue;
 				u[ c ] = 1.0;
 				lineForward( base, band.sigmaAxis, u.data(), y.data() );
 				u[ c ] = 0.0;
@@ -1834,9 +2051,15 @@ namespace meq
 					throw std::invalid_argument( "meq::InverseBandFamilyTangent::apply: the field's direction's gradient "
 					                             "at " + std::to_string( v->size() ) + " points, where it is read at "
 					                             + std::to_string( total ) );
+		if ( data.unsolvedSource.size() != m.unsolvedNodes.size() )
+			throw std::invalid_argument( "meq::InverseBandFamilyTangent::apply: F's direction at "
+			                             + std::to_string( data.unsolvedSource.size() ) + " of the "
+			                             + std::to_string( m.unsolvedNodes.size() ) + " nodes that hold no equation, "
+			                             "which the lines' dV'/dpsi reads" );
 		std::vector<double> dX, dY;
 		inverseBandTangent( *m.problem, *m.band, data, dX, dY );
 		std::size_t const np = m.np, ns = m.ns;
+		std::vector<double> const dCurvature = m.curvatureDirection( data, dX, dY );
 		BandAxis const &axis = m.band->sigmaAxis;
 		std::vector<BandLineSlots> out( m.lines.size() );
 		// Threaded over the lines, each writing its own slots.
@@ -1845,7 +2068,6 @@ namespace meq
 		{
 			Impl::LineMap const &map = m.lines[ l ];
 			std::vector<double> u( map.inputs, 0.0 );
-			std::size_t const second = 4*ns + 1 + 2*map.points;
 			for ( std::size_t k = 0; k < np; ++k )
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
@@ -1853,8 +2075,6 @@ namespace meq
 					u[ ns + j ] += map.across[ k ]*dY[ k*ns + j ];
 					u[ 2*ns + j ] += map.acrossPrime[ k ]*dX[ k*ns + j ];
 					u[ 3*ns + j ] += map.acrossPrime[ k ]*dY[ k*ns + j ];
-					u[ second + j ] += map.acrossPrime2[ k ]*dX[ k*ns + j ];
-					u[ second + ns + j ] += map.acrossPrime2[ k ]*dY[ k*ns + j ];
 				}
 			u[ 4*ns ] = data.psiOuter - data.psiInner;
 			for ( std::size_t p = 0; p < map.points; ++p )
@@ -1868,6 +2088,8 @@ namespace meq
 				for ( std::size_t c = 0; c < map.inputs; ++c )
 					y[ r ] += map.matrix[ r*map.inputs + c ]*u[ c ];
 			out[ l ] = vectorToSlots( y, m.nodes );
+			for ( std::size_t k = 0; k < np; ++k )
+				out[ l ].vPrimePrime += map.across[ k ]*dCurvature[ k ];
 			nodesAcross( m.bases[ l ], axis, u.data(), m.nodes,
 			             m.hessian && gradient != nullptr ? gradient : nullptr, map.firstPoint, out[ l ] );
 		}
@@ -1887,6 +2109,7 @@ namespace meq
 		bRBar.assign( m.readRadius.size(), 0.0 );
 		bZBar.assign( m.readRadius.size(), 0.0 );
 		double widthBar = 0.0;
+		std::vector<double> curvatureBar( np, 0.0 );
 		for ( std::size_t l = 0; l < m.lines.size(); ++l )
 		{
 			Impl::LineMap const &map = m.lines[ l ];
@@ -1895,18 +2118,17 @@ namespace meq
 				                        "dB/dpsi have no transpose (G'^T is deferred)" );
 			std::vector<double> const y = slotsToVector( bar[ l ], m.nodes );
 			std::vector<double> u( map.inputs, 0.0 );
-			std::size_t const second = 4*ns + 1 + 2*map.points;
 			for ( std::size_t r = 0; r < y.size(); ++r )
 				for ( std::size_t c = 0; c < map.inputs; ++c )
 					u[ c ] += map.matrix[ r*map.inputs + c ]*y[ r ];
 			for ( std::size_t k = 0; k < np; ++k )
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
-					xBar[ k*ns + j ] += map.across[ k ]*u[ j ] + map.acrossPrime[ k ]*u[ 2*ns + j ]
-					                    + map.acrossPrime2[ k ]*u[ second + j ];
-					yBar[ k*ns + j ] += map.across[ k ]*u[ ns + j ] + map.acrossPrime[ k ]*u[ 3*ns + j ]
-					                    + map.acrossPrime2[ k ]*u[ second + ns + j ];
+					xBar[ k*ns + j ] += map.across[ k ]*u[ j ] + map.acrossPrime[ k ]*u[ 2*ns + j ];
+					yBar[ k*ns + j ] += map.across[ k ]*u[ ns + j ] + map.acrossPrime[ k ]*u[ 3*ns + j ];
 				}
+			for ( std::size_t k = 0; k < np; ++k )
+				curvatureBar[ k ] += map.across[ k ]*bar[ l ].vPrimePrime;
 			widthBar += u[ 4*ns ];
 			for ( std::size_t p = 0; p < map.points; ++p )
 			{
@@ -1914,8 +2136,13 @@ namespace meq
 				bZBar[ map.firstPoint + p ] = u[ 4*ns + 1 + map.points + p ];
 			}
 		}
+		BandDataDirection own;
+		m.curvatureTransposed( curvatureBar, xBar, yBar, own );
 		dataBar = inverseBandTangentTranspose( *m.problem, *m.band, xBar, yBar );
-		dataBar.psiOuter += widthBar;
-		dataBar.psiInner -= widthBar;
+		dataBar.psiOuter += widthBar + own.psiOuter;
+		dataBar.psiInner += own.psiInner - widthBar;
+		for ( std::size_t k = 0; k < own.source.size(); ++k )
+			dataBar.source[ k ] += own.source[ k ];
+		dataBar.unsolvedSource = std::move( own.unsolvedSource );
 	}
 }

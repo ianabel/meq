@@ -661,6 +661,7 @@ BOOST_AUTO_TEST_CASE( theEquationAtAFieldIsTheOneAtItsFlux )
 		slope( [ & ]( double d ) { return source.atField( R + d, z, psi, B ).tension; }, m.tensionByRadius, "1 - Delta in R" );
 		slope( [ & ]( double d ) { return source.atField( R, z + d, psi, B ).tension; }, m.tensionByZ, "1 - Delta in z" );
 		slope( [ & ]( double d ) { return source.atField( R, z, psi, B + d ).tension; }, m.tensionByField, "1 - Delta in B" );
+		slope( [ & ]( double d ) { return source.atField( R, z, psi + d, B ).tension; }, m.tensionByPsi, "1 - Delta in psi" );
 		slope( [ & ]( double d ) { return source.atField( R + d, z, psi, B ).source; }, m.sourceByRadius, "F in R" );
 		slope( [ & ]( double d ) { return source.atField( R, z + d, psi, B ).source; }, m.sourceByZ, "F in z" );
 		slope( [ & ]( double d ) { return source.atField( R, z, psi, B + d ).source; }, m.sourceByField, "F in B" );

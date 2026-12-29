@@ -1667,8 +1667,8 @@ namespace meq
 
 	void BandLawValues::resize( std::size_t count )
 	{
-		for ( std::vector<double> *one : { &tension, &tensionByRadius, &tensionByZ, &tensionByField, &source,
-		                                   &sourceByRadius, &sourceByZ, &sourceByField } )
+		for ( std::vector<double> *one : { &tension, &tensionByRadius, &tensionByZ, &tensionByField, &tensionByPsi,
+		                                   &source, &sourceByRadius, &sourceByZ, &sourceByField } )
 			one->resize( count );
 	}
 
@@ -1684,6 +1684,19 @@ namespace meq
 		std::vector<std::size_t> flux, rows, source;
 		tangentRows( solution, flux, rows, source );
 		return source;
+	}
+
+	std::vector<std::size_t> inverseBandUnsolvedNodes( InverseBandSolution const &solution )
+	{
+		std::vector<std::size_t> const solved = inverseBandSourceNodes( solution );
+		std::vector<std::size_t> out;
+		auto next = solved.begin();
+		for ( std::size_t node = 0; node < solution.radius.size(); ++node )
+			if ( next != solved.end() && *next == node )
+				++next;
+			else
+				out.push_back( node );
+		return out;
 	}
 
 	void inverseBandTangent( InverseBandProblem const &problem, InverseBandSolution const &solution,
@@ -2006,7 +2019,7 @@ namespace meq
 				law( withImages( psi, 1.0 ), withImages( sigma, -1.0 ), withImages( radius, 1.0 ),
 				     withImages( z, -1.0 ), withImages( field, 1.0 ), values );
 				for ( std::vector<double> *one : { &values.tension, &values.tensionByRadius, &values.tensionByField,
-				                                   &values.source, &values.sourceByRadius, &values.sourceByField } )
+				                                   &values.tensionByPsi, &values.source, &values.sourceByRadius, &values.sourceByField } )
 					meanWithImage( *one, 1.0 );
 				meanWithImage( values.tensionByZ, -1.0 );
 				meanWithImage( values.sourceByZ, -1.0 );

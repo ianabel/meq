@@ -300,6 +300,58 @@ BOOST_AUTO_TEST_CASE( aPrescribedDeltasLinesAreItsFields )
 	} );
 }
 
+/*
+ * THE BAND'S 1 - Delta ON A LABEL LINE IS THE PLASMA'S LIMIT THERE. A table need
+ * not end at zero, and Delta is zero off the open interval between the labels,
+ * so read at the label itself 1 - Delta is one, a jump on the band's edge node
+ * that its psi-derivatives amplify with the count (MEASUREMENTS.md M-826). Held
+ * against its value a short way in, with its psi-slope, which the lines'
+ * dV'/dpsi reads.
+ */
+BOOST_AUTO_TEST_CASE( theLabelsDeltaIsThePlasmasLimit )
+{
+	std::filesystem::path const stem = std::filesystem::absolute( "closure-scratch/label" );
+	std::unique_ptr<meq::Run> const run = solved( stem, caseText( stem, 1 ) );
+	meq::Run::InverseBandRequest request;
+	request.options.psiNodes = 9;
+	request.options.sigmaNodes = 17;
+	meq::Run::InverseBandResult const band = run->inverseBand( request );
+	meq::InverseBandSolution const &s = band.solution;
+	std::size_t const ns = s.sigmaAxis.size(), np = s.psiAxis.size();
+	for ( std::size_t const i : { std::size_t( 0 ), np - 1 } )
+	{
+		auto const row = [ & ]( std::vector<double> const &all )
+		{ return std::vector<double>( all.begin() + static_cast<long>( i*ns ), all.begin() + static_cast<long>( ( i + 1 )*ns ) ); };
+		std::vector<double> const field( ns, 1.0 );
+		auto const lawAt = [ & ]( double in )
+		{
+			double const psi = s.psiAxis.nodes[ i ] + in*( s.psiAxis.nodes[ i == 0 ? np - 1 : 0 ] - s.psiAxis.nodes[ i ] );
+			meq::BandLawValues values;
+			band.problem->law( std::vector<double>( ns, psi ), s.sigmaAxis.nodes, row( s.radius ), row( s.z ), field, values );
+			return values;
+		};
+		double const h = 1.0e-5;
+		meq::BandLawValues const label = lawAt( 0.0 ), inside = lawAt( h ), further = lawAt( 2.0*h );
+		double const step = h*( s.psiAxis.nodes[ i == 0 ? np - 1 : 0 ] - s.psiAxis.nodes[ i ] );
+		double worst = 0.0, worstSlope = 0.0, delta = 0.0, slope = 0.0;
+		for ( std::size_t j = 0; j < ns; ++j )
+		{
+			// The limit by the line through the two inside, and their slope.
+			worst = std::max( worst, std::abs( label.tension[ j ] - ( 2.0*inside.tension[ j ] - further.tension[ j ] ) ) );
+			worstSlope = std::max( worstSlope, std::abs( label.tensionByPsi[ j ]
+			                                             - ( further.tension[ j ] - inside.tension[ j ] )/step ) );
+			delta = std::max( delta, std::abs( inside.tension[ j ] - 1.0 ) );
+			slope = std::max( slope, std::abs( label.tensionByPsi[ j ] ) );
+		}
+		std::printf( "    label %zu: Delta to %.2e, the label's off its limit by %.1e; its psi-slope %.2e, off by %.1e\n", i,
+		             delta, worst, slope, worstSlope );
+		BOOST_TEST( delta > 1.0e-6 );
+		BOOST_TEST( worst < 1.0e-3*delta );
+		BOOST_TEST( slope > 0.0 );
+		BOOST_TEST( worstSlope < 1.0e-2*slope );
+	}
+}
+
 /// A GIVEN MESH WITH ELEMENTS ACROSS z = 0 IS WARNED OF, where a generated one
 /// is refused at the key: GF1's, whose geometry is the case's without the
 /// symmetry. The case's own mesh is not.

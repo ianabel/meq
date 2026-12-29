@@ -437,9 +437,7 @@ BOOST_AUTO_TEST_CASE( theSymmetricFamilysTangentIsTheFrozenStatesCentralDifferen
  */
 namespace
 {
-	/// @a withCurvature: V''s slots with the rest; @a curvatureAtItsTerms: their
-	/// size that of the terms each is the sum of.
-	void checkPairing( Frozen const &setup, bool withCurvature = true, bool curvatureAtItsTerms = false )
+	void checkPairing( Frozen const &setup )
 	{
 		meq::InverseBandFamilyTangent const &tangent = setup.base->mirrorFamilyTangent();
 		meq::Run::MirrorDataDirection const data = setup.base->mirrorDataDirection( setup.direction );
@@ -478,7 +476,7 @@ namespace
 				b.radiusPrime.clear();
 				b.zPrime.clear();
 				b.fieldPrime.clear();
-				b.vPrimePrime = withCurvature ? next() : 0.0;
+				b.vPrimePrime = next();
 				b.lengthLowerPrime = next();
 				b.lengthUpperPrime = next();
 				for ( double const term : { b.vPrimePrime*moved[ l ].vPrimePrime,
@@ -498,43 +496,23 @@ namespace
 			right += dataBar.flux[ k ]*data.data.flux[ k ];
 		for ( std::size_t k = 0; k < data.data.source.size(); ++k )
 			right += dataBar.source[ k ]*data.data.source[ k ];
+		for ( std::size_t k = 0; k < data.data.unsolvedSource.size(); ++k )
+			right += dataBar.unsolvedSource[ k ]*data.data.unsolvedSource[ k ];
 		for ( std::size_t p = 0; p < data.bR.size(); ++p )
 			right += bRBar[ p ]*data.bR[ p ] + bZBar[ p ]*data.bZ[ p ];
 		// The round-off is the larger side's: the transposed side's terms carry
-		// the second psi-derivative weights of V''s, far larger than the slots.
+		// the psi-derivatives' weights, larger than the slots.
 		double transposedSize = std::abs( dataBar.psiInner*data.data.psiInner )
 		                        + std::abs( dataBar.psiOuter*data.data.psiOuter );
 		for ( std::size_t k = 0; k < data.data.flux.size(); ++k )
 			transposedSize += std::abs( dataBar.flux[ k ]*data.data.flux[ k ] );
 		for ( std::size_t k = 0; k < data.data.source.size(); ++k )
 			transposedSize += std::abs( dataBar.source[ k ]*data.data.source[ k ] );
+		for ( std::size_t k = 0; k < data.data.unsolvedSource.size(); ++k )
+			transposedSize += std::abs( dataBar.unsolvedSource[ k ]*data.data.unsolvedSource[ k ] );
 		for ( std::size_t p = 0; p < data.bR.size(); ++p )
 			transposedSize += std::abs( bRBar[ p ]*data.bR[ p ] ) + std::abs( bZBar[ p ]*data.bZ[ p ] );
 		size = std::max( size, transposedSize );
-		if ( curvatureAtItsTerms )
-		{
-			// V'' at a line is the psi axis's derivative row there times V' at
-			// the nodes: the sum its round-off is of, each dV' its largest.
-			std::vector<meq::MirrorFieldLine> const &lines = setup.base->snapshot()->mirror->lines;
-			meq::BandAxis const &psiAxis = tangent.band().psiAxis;
-			std::size_t const np = psiAxis.size();
-			double largest = 0.0, terms = 0.0;
-			for ( meq::BandLineSlots const &moved : tangent.apply( data.data, data.bR, data.bZ ) )
-				largest = std::max( largest, std::abs( moved.vPrime ) );
-			BOOST_TEST_REQUIRE( lines.size() == bar.size() );
-			for ( std::size_t l = 0; l < bar.size(); ++l )
-			{
-				std::vector<double> const at = meq::bandInterpolationWeights( psiAxis, lines[ l ].psi );
-				for ( std::size_t k = 0; k < np; ++k )
-				{
-					double weight = 0.0;
-					for ( std::size_t i = 0; i < np; ++i )
-						weight += at[ i ]*psiAxis.derivative[ i*np + k ];
-					terms += std::abs( bar[ l ].vPrimePrime*weight )*largest;
-				}
-			}
-			size = std::max( size, terms );
-		}
 		double const kappa = tangent.band().conditionEstimate();
 		double const adjointBound = 3.0*kappa*std::numeric_limits<double>::epsilon()*size;
 		BOOST_TEST_MESSAGE( "< bar, E' d > " << left << ", < E'^T bar, d > " << right << ", the sums' size " << size
@@ -543,22 +521,10 @@ namespace
 	}
 }
 
-/*
- * V'' IS HELD APART FROM THE OTHER SLOTS. It is differentiated along psi twice,
- * by weights that cancel, which multiply the band solves' round-off: the pair's
- * gap is V'' alone, 1e3 times the other slots' together, and one step of
- * iterative refinement in both solves takes it down about 10 to 100 times
- * (MEASUREMENTS.md M-827). C kappa eps size does not carry those weights where
- * size is V'' itself: over random cotangents the gap passes it by up to 1.7
- * times. So the other slots are held to the bound as it stands, and V'' with
- * them at the size of the terms it is the sum of, which is what the solves'
- * round-off is relative to.
- */
 BOOST_AUTO_TEST_CASE( theFamilysTangentAndItsTransposeArePaired )
 {
 	Frozen const setup = frozen();
-	checkPairing( setup, false );
-	checkPairing( setup, true, true );
+	checkPairing( setup );
 }
 
 /// The same with the band solved on its upper half, whose Jacobian is an order
@@ -566,6 +532,5 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentAndItsTransposeArePaired )
 BOOST_AUTO_TEST_CASE( theSymmetricFamilysTangentAndItsTransposeArePaired )
 {
 	Frozen const setup = frozen( true );
-	checkPairing( setup, false );
-	checkPairing( setup, true, true );
+	checkPairing( setup );
 }

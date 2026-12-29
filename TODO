@@ -2495,13 +2495,11 @@ Raised 2026-08-25.
       gradients are assembled again every step.
     - CutRuleMultiArc's unrefined box crawls 7 steps on the derived Gauss
       count, near the fold the test is about (M-823).
-    - THE BAND'S dV'/dpsi AT ITS TWO LABEL LINES (M-826): on the closure 13.2
-      and 4.8 at 41 by 41 nodes, where geq and MEQ's own field read 9.1 to
-      10.0 and 8.0 to 8.6; 0.4% off at 25 by 25 on an isotropic case. MaNTA
-      reads it. On a closure the derived counts run to their cap for it. To
-      find: whether it is the expansion's end derivative on a source of
-      finite smoothness, or the sides' data. geq is first to every
-      derivative across lines until it is mended (M-825).
+    - THE BAND'S dB/dpsi AT THE OUTER LABEL (M-826): on the closure it moves by
+      8.5e-3 of its largest at 65 by 65, so the derived counts run to their
+      cap. To find: whether it is the label line's reads of B, half of which
+      may fall outside the plasma, where Delta is zero. geq is first to dR/dpsi
+      and dB/dpsi (M-825).
     - no test holds AN-6h: its f is in mirrorfp's repository, which is private,
       so tools/geq-benchmark/distribution_case.py is run by hand.
     - B along a closure's lines has second wells beside z = 0, 3e-5 to 1e-3

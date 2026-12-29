@@ -40,6 +40,7 @@
 namespace
 {
 	using meq::test::CircleBand;
+	using meq::test::CircleLaw;
 
 	meq::BandWarmStartOptions rays()
 	{
@@ -59,63 +60,6 @@ namespace
 			worst = std::max( worst, std::hypot( solution.radius[ m ] - radius[ m ], solution.z[ m ] - z[ m ] ) );
 		return worst/solution.extent;
 	}
-
-	/*
-	 * THE CIRCLES UNDER A LAW, still the closed form. At B = r/R, the circles'
-	 * own, w = 1 - Delta = 1 + field B ( 1 + tilt z ) + place psi R is a
-	 * function W( R, z ), and
-	 *
-	 *     F = -R^2 div( W grad psi/R^2 ) = -( W ( 1 + R_c/R ) + grad W . grad psi )
-	 *
-	 * makes them the answer; F is given 3 ( B^2 - 2 psi/R^2 ) more, zero there
-	 * and nowhere else, so that its B-slope is pinned too. The slopes in R and
-	 * z are F's fourth-order differences, good to 1e-11.
-	 */
-	struct CircleLaw
-	{
-		double field = 0.2, tilt = 0.5, place = 0.3;
-
-		double forcing( double centre, double radius, double z ) const
-		{
-			double const x = radius - centre, r = std::hypot( x, z ), psi = 0.5*r*r, b = r/radius, lean = 1.0 + tilt*z;
-			double const w = 1.0 + field*b*lean + place*psi*radius;
-			double const byR = field*lean*( x/( r*radius ) - b/radius ) + place*( x*radius + psi );
-			double const byZ = field*( lean*z/( r*radius ) + b*tilt ) + place*z*radius;
-			return -( w*( 1.0 + centre/radius ) + byR*x + byZ*z );
-		}
-
-		meq::InverseBandProblem on( CircleBand const &band ) const
-		{
-			meq::InverseBandProblem problem = band.problem();
-			problem.source = nullptr;
-			problem.sourcePsiSlope = nullptr;
-			problem.law = [ law = *this, centre = band.centre ](
-				std::vector<double> const &psi, std::vector<double> const &, std::vector<double> const &radius,
-				std::vector<double> const &z, std::vector<double> const &b, meq::BandLawValues &out )
-			{
-				out.resize( psi.size() );
-				double const h = 1.0e-3;
-				for ( std::size_t m = 0; m < psi.size(); ++m )
-				{
-					double const R = radius[ m ], lean = 1.0 + law.tilt*z[ m ];
-					out.tension[ m ] = 1.0 + law.field*b[ m ]*lean + law.place*psi[ m ]*R;
-					out.tensionByRadius[ m ] = law.place*psi[ m ];
-					out.tensionByZ[ m ] = law.field*b[ m ]*law.tilt;
-					out.tensionByField[ m ] = law.field*lean;
-					auto const slope = [ & ]( double dR, double dZ )
-					{
-						auto const f = [ & ]( double s ) { return law.forcing( centre, R + s*dR, z[ m ] + s*dZ ); };
-						return ( 8.0*( f( h ) - f( -h ) ) - ( f( 2.0*h ) - f( -2.0*h ) ) )/( 12.0*h );
-					};
-					out.source[ m ] = law.forcing( centre, R, z[ m ] ) + 3.0*( b[ m ]*b[ m ] - 2.0*psi[ m ]/( R*R ) );
-					out.sourceByRadius[ m ] = slope( 1.0, 0.0 ) + 12.0*psi[ m ]/( R*R*R );
-					out.sourceByZ[ m ] = slope( 0.0, 1.0 );
-					out.sourceByField[ m ] = 6.0*b[ m ];
-				}
-			};
-			return problem;
-		}
-	};
 
 	meq::InverseBandSolution solveCircle( CircleBand const &band, std::size_t psiNodes, std::size_t sigmaNodes,
 	                                      meq::BandPrecision precision = meq::BandPrecision::Double,

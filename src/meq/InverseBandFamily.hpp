@@ -28,9 +28,9 @@
  *                   instead (fieldDRdV(), M-591);
  *   dX/dpsi at s    R_psi + R_sigma dsigma/dpsi|_s and its Z, the map's own,
  *                   always: the served nodes' x-derivatives (M-605);
- *   dV'/dpsi        V''s integrand differentiated in psi under the same rule,
- *                   R_psi | D | + R sign( D ) D_psi, X_psi-psi and X_psi-sigma
- *                   the band's own: the psi-derivative of the V' served;
+ *   dV'/dpsi        2 pi int sgn( D ) ( R D )_psi dsigma, ( R D )_psi from the
+ *                   band's equation in X's first psi-derivatives, on its own
+ *                   psi lines and interpolated between them (M-826);
  *   dL/dpsi, halves int ( X_sigma . X_psi-sigma )/| X_sigma | dsigma, and each
  *                   half's L ( 1 -+ sigma_0 )/2 differentiated with sigma_0;
  *   dB/dpsi at s    that fit's derivative, grad| B | . dX/dpsi at its samples
@@ -162,6 +162,11 @@ namespace meq
 	 * upDownSymmetric) every line is its own image about z = 0 to the bit, B's
 	 * fit being even: at -s, R, B and their derivatives are s's, and Z minus
 	 * it.
+	 * dV'/dpsi is @a problem's equation's, whose flux divergence has V''s
+	 * psi-derivative in it: F, and 1 - Delta with its slopes, are asked for at the
+	 * band's nodes, so @a problem is the one the band was solved for. The map's
+	 * own second psi-derivative is not determined on the label lines, where no
+	 * row holds the equation (MEASUREMENTS.md M-826).
 	 * fitDistance and worstResidual are left zero, for a caller holding the
 	 * boundary flux to fill; `modes` is the band's sigma nodes per domain.
 	 * @throws std::invalid_argument for an option out of range, a label
@@ -169,9 +174,10 @@ namespace meq
 	 * @throws std::runtime_error, naming the line, where it does not cross
 	 *         z = 0.
 	 */
-	MirrorGeometry inverseBandFamily( InverseBandSolution const &band, double psiInner, double psiBoundary,
-	                                  double bandEdge, double axialEdge, double innerVolumeOffset,
-	                                  BandEnds const &ends, BandFamilyOptions const &options );
+	MirrorGeometry inverseBandFamily( InverseBandProblem const &problem, InverseBandSolution const &band,
+	                                  double psiInner, double psiBoundary, double bandEdge, double axialEdge,
+	                                  double innerVolumeOffset, BandEnds const &ends,
+	                                  BandFamilyOptions const &options );
 
 	/*
 	 * THE FAMILY'S TANGENT (INVERSE-EQUILIBRIUM-PLAN.md tier 1; MANTA-EQUILIBRIUM-
@@ -190,16 +196,17 @@ namespace meq
 	 *                   carries X_psi's, the psi scale 1/( psi_b - psi_a )
 	 *                   included;
 	 *   L per half      L ( 1 -+ sigma_0 )/2, sigma being arc length's;
- *   dV'/dpsi        its integrand's direction, X_psi-psi's from the psi nodes'
- *                   second derivative weights, the psi scale's square with it;
- *   dL/dpsi, halves L' ( 1 -+ sigma_0 )/2 -+ L sigma_0'/2, sigma_0' = -Z_psi/Z_sigma
- *                   at sigma_0, each factor moved;
- *   dX_j/dpsi       X_psi + X_sigma s' sigma_0' at the node, s' each half's
- *                   ( 1 -+ s ), every factor moved with the node's sigma;
- *   dB_j/dpsi       the fit's to grad| B | . dX/dpsi at its samples, grad| B |
- *                   moved by the field's direction's gradient and its own
- *                   second derivatives times the sample's motion
- *                   (options.hessian).
+	 *   dV'/dpsi        the equation's on the band's own psi lines, in X, X_psi
+	 *                   and F there, F's direction at every node of the band
+	 *                   (BandDataDirection::unsolvedSource beside source);
+	 *   dL/dpsi, halves L' ( 1 -+ sigma_0 )/2 -+ L sigma_0'/2, sigma_0' = -Z_psi/Z_sigma
+	 *                   at sigma_0, each factor moved;
+	 *   dX_j/dpsi       X_psi + X_sigma s' sigma_0' at the node, s' each half's
+	 *                   ( 1 -+ s ), every factor moved with the node's sigma;
+	 *   dB_j/dpsi       the fit's to grad| B | . dX/dpsi at its samples, grad| B |
+	 *                   moved by the field's direction's gradient and its own
+	 *                   second derivatives times the sample's motion
+	 *                   (options.hessian).
 	 *
 	 * B at a point P is | q |( P ), q the field given (q~ from meq::Run):
 	 * d| B | = ( B . ( dq( P ) + grad q dP ) )/| B |,

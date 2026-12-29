@@ -164,7 +164,7 @@ BOOST_AUTO_TEST_CASE( everySlotIsTheClosedForm )
 		double const shift = ( 0.5*0.45*0.45 - innerLabel )/( outerLabel - innerLabel );
 		options.labels = { 0.1 + shift, 0.35 + shift, 0.6 + shift, 0.8 + shift };
 		options.nodes = 17;
-		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+		meq::MirrorGeometry const family = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 		                                                          endsOf( band ), options );
 		BOOST_TEST( family.lines.size() == 4u );
 		BOOST_TEST( family.s.size() == 17u );
@@ -245,7 +245,7 @@ BOOST_AUTO_TEST_CASE( aLooserAccuracyTargetTakesNoMoreNodesAndMeetsItself )
 	double const shift = ( 0.5*0.45*0.45 - innerLabel )/( outerLabel - innerLabel );
 	family.labels = { 0.1 + shift, 0.35 + shift, 0.6 + shift, 0.8 + shift };
 	family.nodes = 17;
-	meq::MirrorGeometry const geometry = meq::inverseBandFamily( loose, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+	meq::MirrorGeometry const geometry = meq::inverseBandFamily( band.problem(), loose, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 	                                                            endsOf( band ), family );
 	double worst = 0.0;
 	for ( meq::MirrorFieldLine const &line : geometry.lines )
@@ -269,14 +269,14 @@ BOOST_AUTO_TEST_CASE( theFamilysDefaultsAreTheBandsOwnNodes )
 {
 	CircleBand const band;
 	meq::InverseBandSolution const solution = solve( band, 13, 9 );
-	meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+	meq::MirrorGeometry const family = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 	                                                          endsOf( band ), meq::BandFamilyOptions() );
 	BOOST_TEST( family.lines.size() == 13u );
 	BOOST_TEST( family.s.size() == 17u );
 	// On the symmetric band each half's s nodes are the band's own sigma nodes.
 	for ( std::size_t j = 0; j < 9; ++j )
 		BOOST_TEST( std::abs( family.lines.front().radius[ j ] - solution.radius[ j ] ) <= 1.0e-13 );
-	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ),
+	BOOST_CHECK_THROW( meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ),
 	                                           meq::BandFamilyOptions{ { 0.0001 }, 0, 0, 1.0e-3 } ),
 	                   std::invalid_argument );
 }
@@ -300,7 +300,7 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 	meq::BandFamilyOptions options;
 	options.lines = 5;
 	options.nodes = 17;
-	meq::MirrorGeometry const mapped = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
+	meq::MirrorGeometry const mapped = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4,
 	                                                          0.0, endsOf( band ), options );
 	std::size_t calls = 0;
 	options.field = [ &band, &calls ]( std::vector<double> const &radius, std::vector<double> const &z,
@@ -315,7 +315,7 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 			bZ[ m ] = ( radius[ m ] - band.centre )/radius[ m ];
 		}
 	};
-	meq::MirrorGeometry const sampled = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
+	meq::MirrorGeometry const sampled = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4,
 	                                                           0.0, endsOf( band ), options );
 	// One call for the whole family, every line's points in it (M-609).
 	BOOST_TEST( calls == 1u );
@@ -352,7 +352,7 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 		bR.assign( radius.size() - 1, 0.0 );
 		bZ.assign( radius.size() - 1, 1.0 );
 	};
-	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ),
+	BOOST_CHECK_THROW( meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ),
 	                                           options ),
 	                   std::invalid_argument );
 }
@@ -384,7 +384,7 @@ BOOST_AUTO_TEST_CASE( dRdVFromAGivenFieldIsTheClosedForm )
 				bZ[ m ] = ( radius[ m ] - band.centre )/radius[ m ];
 			}
 		};
-		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+		meq::MirrorGeometry const family = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 		                                                          endsOf( band ), options );
 		double worstSlope = 0.0;
 		for ( meq::MirrorFieldLine const &line : family.lines )
@@ -428,7 +428,7 @@ BOOST_AUTO_TEST_CASE( onSplineEndsTheCapsAreTheSplines )
 		options.labels = { 0.5 - 2.0*delta, 0.5 - delta, 0.5, 0.5 + delta, 0.5 + 2.0*delta };
 		// V from no offset: the differences cancel it.
 		ends.smooth = smooth;
-		meq::MirrorGeometry const f = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+		meq::MirrorGeometry const f = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 		                                                     ends, options );
 		auto difference = [ & ]( std::size_t lower, std::size_t upper )
 		{
@@ -466,7 +466,7 @@ BOOST_AUTO_TEST_CASE( theFamilysEdgeLabelsAreAlphaExactly )
 	{
 		meq::BandFamilyOptions options;
 		options.lines = lines;
-		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
+		meq::MirrorGeometry const family = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4,
 		                                                          0.0, endsOf( band ), options );
 		BOOST_TEST( family.lines.front().normalisedFlux == bandEdge );
 		BOOST_TEST( family.lines.back().normalisedFlux == 1.0 - bandEdge );
@@ -476,10 +476,10 @@ BOOST_AUTO_TEST_CASE( theFamilysEdgeLabelsAreAlphaExactly )
 		BOOST_TEST( meq::bandLabelToPsiN( solution, family, meq::MirrorLabel::PsiN, bandEdge, endsOf( band ) )
 		            == bandEdge );
 	}
-	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.08, 0.4, 0.0, endsOf( band ),
+	BOOST_CHECK_THROW( meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, 0.08, 0.4, 0.0, endsOf( band ),
 	                                           meq::BandFamilyOptions() ),
 	                   std::invalid_argument );
-	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.0, 0.4, 0.0, endsOf( band ),
+	BOOST_CHECK_THROW( meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, 0.0, 0.4, 0.0, endsOf( band ),
 	                                           meq::BandFamilyOptions() ),
 	                   std::invalid_argument );
 }
@@ -490,7 +490,7 @@ BOOST_AUTO_TEST_CASE( aLabelOfAnyKindNamesItsLine )
 	{
 		meq::InverseBandSolution const solution = solve( band, 33, 17 );
 		meq::BandEnds const ends = endsOf( band );
-		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+		meq::MirrorGeometry const family = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 		                                                          ends, meq::BandFamilyOptions() );
 		double const r = 0.73, psi = 0.5*r*r, psiN = ( psi - innerLabel )/( outerLabel - innerLabel );
 		Exact const e = exactLine( band, r );
@@ -730,6 +730,8 @@ namespace
 			d.flux.push_back( directionPsi( s.radius[ node ], s.z[ node ] ) );
 		for ( std::size_t node : meq::inverseBandSourceNodes( s ) )
 			d.source.push_back( directionF( s.radius[ node ], s.z[ node ] ) );
+		for ( std::size_t node : meq::inverseBandUnsolvedNodes( s ) )
+			d.unsolvedSource.push_back( directionF( s.radius[ node ], s.z[ node ] ) );
 		d.psiInner = ( 1.0 - bandEdge )*directionInnerLabel + bandEdge*directionOuterLabel;
 		d.psiOuter = bandEdge*directionInnerLabel + ( 1.0 - bandEdge )*directionOuterLabel;
 		return d;
@@ -753,7 +755,7 @@ namespace
 	{
 		meq::BandFamilyOptions options = tangentFamilyOptions( band, e );
 		options.fieldDegree = degree;
-		return meq::inverseBandFamily( s, moved.inner, moved.outer, bandEdge, 0.4, 0.0, endsOf( band ), options );
+		return meq::inverseBandFamily( moved.problem, s, moved.inner, moved.outer, bandEdge, 0.4, 0.0, endsOf( band ), options );
 	}
 
 	/// The slots of a family's lines, in BandLineSlots' form.
@@ -837,7 +839,7 @@ BOOST_AUTO_TEST_CASE( theMidplaneSlopeIsTheClosedForm )
 		{
 			if ( !field )
 				options.field = nullptr;
-			meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
+			meq::MirrorGeometry const family = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4,
 			                                                          0.0, endsOf( band ), options );
 			for ( meq::MirrorFieldLine const &line : family.lines )
 			{
@@ -912,12 +914,8 @@ void checkTheTangentAgainstDifferences( Parity parity )
 		 * LU is the Jacobian one Newton step before the answer, the last step
 		 * 1.9e-12 and 1.6e-11 of the extent here, and V' amplifies that most.
 		 * So the bound is the step tolerance's, with no missing term down to
-		 * 2e-11 and 4e-11 of V'. dV'/dpsi reads X_psi-psi, which amplifies
-		 * the re-solved X's round-off further: at the step tolerance 1e-14 its
-		 * Richardson miss grows as 1/e, 2.1e-9, 9.8e-9 and 3.7e-8 at base e =
-		 * 4e-2, 1e-2 and 2.5e-3 (MEASUREMENTS.md M-606), the difference's
-		 * noise and no missing term; at the derived tolerance the kept LU's
-		 * lag, amplified the same way, takes it to 3.9e-8 and 6.5e-8. So each
+		 * 2e-11 and 4e-11 of V'. dV'/dpsi, off the equation, reads
+		 * X_psi too, and misses by 5e-10 (MEASUREMENTS.md M-606). So each
 		 * kind is bounded beside the re-solves' noise, measured -- the base
 		 * solved again from each moved answer, carried over the step -- and
 		 * the derivatives across lines at the accuracy target.
@@ -993,8 +991,8 @@ void checkTheTangentAgainstDifferences( Parity parity )
 			                                  << ", at e " << fine/scale << ", Richardson " << extrapolated/scale
 			                                  << ", the re-solves' noise over the step " << guard/scale );
 			BOOST_TEST( scale > 0.0 );
-			// The derivatives across lines (kinds 9 to 11) read X_psi-psi or
-			// X_psi-sigma, which amplify the kept LU's lag too: held to the
+			// The derivatives across lines (kinds 9 to 11) read X_psi-sigma,
+			// which amplifies the kept LU's lag too: held to the
 			// accuracy target, as every response slot is (ContentResponse).
 			double const tolerance = k < 9 ? 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget )
 			                               : meq::bandAccuracyTarget;
@@ -1078,15 +1076,19 @@ void checkTheTransposeIsTheAdjoint( Parity parity )
 		rhs += dataBar.flux[ k ]*d.flux[ k ];
 	for ( std::size_t k = 0; k < d.source.size(); ++k )
 		rhs += dataBar.source[ k ]*d.source[ k ];
+	for ( std::size_t k = 0; k < d.unsolvedSource.size(); ++k )
+		rhs += dataBar.unsolvedSource[ k ]*d.unsolvedSource[ k ];
 	for ( std::size_t p = 0; p < dBR.size(); ++p )
 		rhs += bRBar[ p ]*dBR[ p ] + bZBar[ p ]*dBZ[ p ];
 	// The round-off is the larger side's: the transposed side's terms carry
-	// the second psi-derivative weights, far larger than the slots.
+	// the psi-derivatives' weights, larger than the slots.
 	double transposedSize = std::abs( dataBar.psiInner*d.psiInner ) + std::abs( dataBar.psiOuter*d.psiOuter );
 	for ( std::size_t k = 0; k < d.flux.size(); ++k )
 		transposedSize += std::abs( dataBar.flux[ k ]*d.flux[ k ] );
 	for ( std::size_t k = 0; k < d.source.size(); ++k )
 		transposedSize += std::abs( dataBar.source[ k ]*d.source[ k ] );
+	for ( std::size_t k = 0; k < d.unsolvedSource.size(); ++k )
+		transposedSize += std::abs( dataBar.unsolvedSource[ k ]*d.unsolvedSource[ k ] );
 	for ( std::size_t p = 0; p < dBR.size(); ++p )
 		transposedSize += std::abs( bRBar[ p ]*dBR[ p ] ) + std::abs( bZBar[ p ]*dBZ[ p ] );
 	size = std::max( size, transposedSize );
@@ -1137,7 +1139,7 @@ namespace
 				bZ[ m ] = ( radius[ m ] - band.centre )/radius[ m ]*ripple;
 			}
 		};
-		return meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options );
+		return meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options );
 	}
 
 	int minimaOf( std::vector<double> const &b )
@@ -1232,7 +1234,7 @@ BOOST_AUTO_TEST_CASE( aCornerAtTheMidplaneIsFittedOnItsHalves )
 			options.labels = labels;
 			for ( double &label : options.labels )
 				label += shift;
-			return meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options );
+			return meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options );
 		};
 		auto const miss = [ & ]( meq::MirrorGeometry const &family )
 		{
@@ -1280,7 +1282,7 @@ BOOST_AUTO_TEST_CASE( aSymmetricBandsLinesAreTheirOwnImages )
 	{
 		meq::InverseBandSolution const solution = solve( band, 0, 0, Parity::Even );
 		meq::BandFamilyOptions options = tangentFamilyOptions( band, 0.0 );
-		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+		meq::MirrorGeometry const family = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 		                                                          endsOf( band ), options );
 		for ( meq::MirrorFieldLine const &line : family.lines )
 		{
@@ -1308,7 +1310,7 @@ BOOST_AUTO_TEST_CASE( aSymmetricBandsLinesAreTheirOwnImages )
 	std::vector<std::vector<double>> slots[ 2 ];
 	for ( Parity parity : { Parity::Free, Parity::Even } )
 		slots[ parity == Parity::Even ? 1 : 0 ] = kinds( slotsOf( meq::inverseBandFamily(
-			solve( band, 0, 0, parity ), innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options ) ) );
+			posed( band.problem(), parity ), solve( band, 0, 0, parity ), innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options ) ) );
 	for ( std::size_t k = 0; k < slots[ 0 ].size(); ++k )
 	{
 		double apart = 0.0, size = 0.0;
@@ -1367,7 +1369,7 @@ BOOST_AUTO_TEST_CASE( aSecondBulgeOfTheLineSetsItsBit )
 				bZ[ m ] = 1.0 + z[ m ]*z[ m ];
 		};
 		for ( meq::MirrorFieldLine const &line :
-		      meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options ).lines )
+		      meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options ).lines )
 		{
 			std::vector<double> inward;
 			for ( double r : line.radius )
@@ -1503,8 +1505,8 @@ namespace
  * tilted ones whose midplane is off sigma = 0. Each kind against its largest
  * value, to the accuracy target asked of every final quantity: the band's
  * counts hold X to a hundredth of it once differentiated
- * (everySlotIsTheClosedForm), and V'' and the map's B read X_psi-psi, which
- * amplifies the band's truncation further (MEASUREMENTS.md M-605).
+ * (everySlotIsTheClosedForm), and the map's B reads X_psi-psi, which amplifies
+ * the band's truncation further (MEASUREMENTS.md M-605).
  */
 BOOST_AUTO_TEST_CASE( theLinesDerivativesAcrossLinesAreTheClosedForm )
 {
@@ -1523,7 +1525,7 @@ BOOST_AUTO_TEST_CASE( theLinesDerivativesAcrossLinesAreTheClosedForm )
 				options.field = circleField( band, 0.0 );
 				options.gradient = circleGradient( band );
 			}
-			meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
+			meq::MirrorGeometry const family = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4,
 			                                                          0.0, endsOf( band ), options );
 			std::size_t const nodes = family.s.size();
 			KindMiss worst;
@@ -1560,12 +1562,58 @@ BOOST_AUTO_TEST_CASE( theLinesDerivativesAcrossLinesAreTheClosedForm )
 }
 
 /*
+ * dV'/dpsi ON THE TWO LABEL LINES, AT COUNTS TOO FEW FOR THE POLYNOMIAL'S SECOND
+ * DERIVATIVE: against the closed form, isotropic and under a law with a 1 -
+ * Delta of psi, R, z and B. The equation holds at the band's interior nodes and
+ * the label lines carry the flux and the arc length alone, so there X_psi-psi is
+ * whatever the interior's polynomial leaves; read from the equation instead,
+ * dV'/dpsi carries first psi-derivatives, as V' does. So its miss at a label is
+ * held to ten times dV'/dpsi's own at mid-band and V''s, whichever is the
+ * larger (MEASUREMENTS.md M-826).
+ */
+BOOST_AUTO_TEST_CASE( theLabelLinesCurvatureIsTheEquations )
+{
+	meq::test::CircleLaw const law;
+	for ( bool const lawful : { false, true } )
+		for ( CircleBand const band : { CircleBand(), tilted() } )
+		{
+			meq::InverseBandProblem const problem = lawful ? law.on( band ) : band.problem();
+			meq::InverseBandOptions counts;
+			counts.psiNodes = 7;
+			counts.sigmaNodes = 17;
+			counts.sigmaDomains = 2;
+			meq::InverseBandSolution const solution = meq::solveInverseBand( problem, counts, rays() );
+			meq::BandFamilyOptions options;
+			options.labels = { bandEdge, 0.5, 1.0 - bandEdge };
+			options.nodes = 17;
+			meq::MirrorGeometry const family = meq::inverseBandFamily( problem, solution, innerLabel, outerLabel, bandEdge,
+			                                                          0.4, 0.0, endsOf( band ), options );
+			std::vector<double> curvature, slope;
+			for ( meq::MirrorFieldLine const &line : family.lines )
+			{
+				double const exact = differenced( [ & ]( double psi ) { return closedForm( band, psi, family.s ); }, line.psi,
+				                                  1.0e-4 ).value.front();
+				double const vPrime = exactLine( band, std::sqrt( 2.0*line.psi ) ).vPrime;
+				curvature.push_back( std::abs( line.vPrimePrime - exact )/std::abs( exact ) );
+				slope.push_back( std::abs( line.vPrime - vPrime )/std::abs( vPrime ) );
+			}
+			double const allowed = 10.0*std::max( { curvature[ 1 ], slope[ 0 ], slope[ 1 ], slope[ 2 ] } );
+			BOOST_TEST_MESSAGE( ( lawful ? "a law, " : "isotropic, " ) << "dV'/dpsi's miss at the labels and mid-band "
+			                    << curvature[ 0 ] << ", " << curvature[ 2 ] << ", " << curvature[ 1 ] << "; V''s " << slope[ 0 ]
+			                    << ", " << slope[ 2 ] << ", " << slope[ 1 ] );
+			BOOST_TEST( std::max( curvature[ 0 ], curvature[ 2 ] ) <= allowed );
+		}
+}
+
+/*
  * THEY ARE THE DERIVATIVES OF THE VALUES SERVED: each against Richardson's
  * extrapolation of the family's own values, read at shifted labels, at the
- * same s. Every one is the band's polynomial in psi read exactly -- V',
+ * same s. All but dV'/dpsi are the band's polynomial in psi read exactly --
  * each half's length, and R and Z at fixed s, with B's through them from the
  * field's gradient or off the map -- so each is held to the ladder's spread
- * and its rounding.
+ * and its rounding. dV'/dpsi is the equation's (theLabelLinesCurvatureIsThe-
+ * Equations), apart from V''s polynomial's slope by the two's truncation: it is
+ * held to be nearer the closed form's than that slope is.
  */
 BOOST_AUTO_TEST_CASE( theLinesDerivativesAreTheServedValuesDifferenced )
 {
@@ -1586,14 +1634,14 @@ BOOST_AUTO_TEST_CASE( theLinesDerivativesAreTheServedValuesDifferenced )
 			{
 				meq::BandFamilyOptions o = options;
 				o.labels = labels;
-				return meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), o );
+				return meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), o );
 			};
 			double const shift = ( 0.5*0.45*0.45 - innerLabel )/( outerLabel - innerLabel );
 			std::vector<double> const labels{ 0.1 + shift, 0.35 + shift, 0.6 + shift, 0.8 + shift };
 			meq::MirrorGeometry const family = readAt( labels );
 			std::size_t const nodes = family.s.size();
 			double const span = outerLabel - innerLabel;
-			double worst[ 5 ] = {}, allowed[ 5 ] = {};
+			double worst[ 5 ] = {}, allowed[ 5 ] = {}, served = 0.0, differentiated = 0.0;
 			bool over = false;
 			for ( std::size_t l = 0; l < labels.size(); ++l )
 			{
@@ -1618,7 +1666,11 @@ BOOST_AUTO_TEST_CASE( theLinesDerivativesAreTheServedValuesDifferenced )
 					scale[ kindOf( k, nodes ) ] = std::max( scale[ kindOf( k, nodes ) ], std::abs( mine[ k ] ) );
 					size[ kindOf( k, nodes ) ] = std::max( size[ kindOf( k, nodes ) ], d.size[ k ] );
 				}
-				for ( std::size_t k = 0; k < mine.size(); ++k )
+				double const exact = differenced( [ & ]( double psi ) { return closedForm( band, psi, family.s ); }, line.psi,
+				                                  1.0e-4 ).value.front();
+				served = std::max( served, std::abs( mine.front() - exact ) );
+				differentiated = std::max( differentiated, std::abs( d.value.front() - exact ) );
+				for ( std::size_t k = 1; k < mine.size(); ++k )
 				{
 					std::size_t const kind = kindOf( k, nodes );
 					// The ladder's spread, and the finer rungs' rounding over the
@@ -1636,7 +1688,9 @@ BOOST_AUTO_TEST_CASE( theLinesDerivativesAreTheServedValuesDifferenced )
 					}
 				}
 			}
-			for ( std::size_t kind = 0; kind < 5; ++kind )
+			BOOST_TEST_MESSAGE( "dV'/dpsi against the closed form " << served << ", V' differenced " << differentiated );
+			BOOST_TEST( served <= differentiated );
+			for ( std::size_t kind = 1; kind < 5; ++kind )
 				BOOST_TEST_MESSAGE( ( field ? "from the field, " : "off the map, " ) << acrossName[ kind ]
 				                    << " against the family differenced, relative " << worst[ kind ] << " (bound "
 				                    << allowed[ kind ] << ")" );
@@ -1667,7 +1721,7 @@ BOOST_AUTO_TEST_CASE( theMidplaneIsTheMidplaneNode )
 				options.field = nullptr;
 				options.gradient = nullptr;
 			}
-			meq::MirrorGeometry const family = meq::inverseBandFamily( s, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+			meq::MirrorGeometry const family = meq::inverseBandFamily( band.problem(), s, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 			                                                          endsOf( band ), options );
 			std::size_t const mid = ( family.s.size() - 1 )/2;
 			BOOST_TEST_REQUIRE( family.s[ mid ] == 0.0 );
@@ -1678,7 +1732,7 @@ BOOST_AUTO_TEST_CASE( theMidplaneIsTheMidplaneNode )
 			}
 		}
 		meq::BandFamilyOptions const options = tangentFamilyOptions( band, 0.0 );
-		meq::MirrorGeometry const family = meq::inverseBandFamily( s, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+		meq::MirrorGeometry const family = meq::inverseBandFamily( band.problem(), s, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 		                                                          endsOf( band ), options );
 		std::size_t const mid = ( family.s.size() - 1 )/2;
 		meq::InverseBandFamilyTangent const tangent( problem, s, family, endsOf( band ), options,
@@ -1863,7 +1917,7 @@ BOOST_AUTO_TEST_CASE( printEdgeDerivativeConvergence, *boost::unit_test::disable
 			meq::InverseBandSolution const solution = meq::solveInverseBand( problem, options, rays() );
 			meq::BandFamilyOptions family;
 			family.labels = labels;
-			meq::MirrorGeometry const lines = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
+			meq::MirrorGeometry const lines = meq::inverseBandFamily( band.problem(), solution, innerLabel, outerLabel, bandEdge, 0.4,
 			                                                         0.0, endsOf( band ), family );
 			std::vector<double> now;
 			std::printf( "%-12s psi %3zu:", arm.name, np );

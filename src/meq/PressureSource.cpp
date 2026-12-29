@@ -92,6 +92,7 @@ namespace meq
 		out.tensionByRadius = -perField*slopes.fieldRadius;
 		out.tensionByZ = -perField*slopes.fieldZ;
 		out.tensionByField = -perField*( p.fieldField - p.byField/field );
+		out.tensionByPsi = -perField*p.psiField*perPsi;
 		out.source = scale*p.byPsi;
 		out.sourceByRadius = scale*( slopes.psiRadius + 2.0*p.byPsi/radius );
 		out.sourceByZ = scale*slopes.psiZ;
@@ -113,7 +114,7 @@ namespace meq
 		PressureAtField const above = atField( radius, z, axisValue + ( *near + clear )*span, field );
 		for ( double PressureAtField::*const one : { &PressureAtField::tension, &PressureAtField::tensionByRadius,
 		                                             &PressureAtField::tensionByZ, &PressureAtField::tensionByField,
-		                                             &PressureAtField::source, &PressureAtField::sourceByRadius,
+		                                             &PressureAtField::tensionByPsi, &PressureAtField::source, &PressureAtField::sourceByRadius,
 		                                             &PressureAtField::sourceByZ, &PressureAtField::sourceByField } )
 			out.*one = 0.5*( out.*one + above.*one );
 		return out;

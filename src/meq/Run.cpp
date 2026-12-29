@@ -11000,7 +11000,8 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 		out.data.flux = psi;
 	}
 
-	// F's direction at the source nodes, at each node's own psi: the labels'
+	// F's direction at every node of the band, at its own psi -- those whose
+	// rows hold the equation, then the rest, which dV'/dpsi reads: the labels'
 	// normalisation derivatives and the gauge's crossing derivatives
 	// ( dF/dW phi_k + dF/dW' phi_k' ) R_0k dR_0k, as the bordered Newton's
 	// columns read them (assembleGaugeColumns()); the tables', the unknowns'.
@@ -11016,7 +11017,7 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 		bool const tablesMove = std::any_of( inputs.tableDirection.begin(), inputs.tableDirection.end(),
 		                                     []( double d ) { return d != 0.0; } );
 		std::vector<meq::TableDerivative> local;
-		for ( std::size_t node : meq::inverseBandSourceNodes( solution ) )
+		auto const directionAt = [ & ]( std::size_t node )
 		{
 			double const radius = solution.radius[ node ], z = solution.z[ node ];
 			double const psi = solution.psiAxis.nodes[ node/ns ];
@@ -11056,8 +11057,12 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 				change += dOmega[ 0 ]*( *unknownDirection.rotation )( x )
 				          + dOmega[ 1 ]*unknownDirection.rotation->prime( x );
 			}
-			out.data.source.push_back( change );
-		}
+			return change;
+		};
+		for ( std::size_t node : meq::inverseBandSourceNodes( solution ) )
+			out.data.source.push_back( directionAt( node ) );
+		for ( std::size_t node : meq::inverseBandUnsolvedNodes( solution ) )
+			out.data.unsolvedSource.push_back( directionAt( node ) );
 	}
 
 	// The band's levels ride the labels.
@@ -11154,7 +11159,7 @@ meq::MirrorGeometry meq::Run::mirrorFamilyOfState( MirrorState const &state )
 		meq::solveInverseBand( problem, meq::fieldBandOptions( requested ), base.solution.radius, base.solution.z );
 	meq::BandFamilyOptions const options = m.familyOptions( m.mirrorDecisions.lines, m.mirrorDecisions.nodes,
 	                                                        poloidal );
-	return meq::inverseBandFamily( solution, state.psiInner, state.psiBoundary, base.bandEdge,
+	return meq::inverseBandFamily( problem, solution, state.psiInner, state.psiBoundary, base.bandEdge,
 	                               m.config->getSource().axialEdge, base.innerVolumeOffset, base.ends, options );
 }
 
@@ -11784,6 +11789,7 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 				values.tensionByRadius[ m ] = at.tensionByRadius;
 				values.tensionByZ[ m ] = at.tensionByZ;
 				values.tensionByField[ m ] = at.tensionByField;
+				values.tensionByPsi[ m ] = at.tensionByPsi;
 				values.source[ m ] = at.source;
 				values.sourceByRadius[ m ] = at.sourceByRadius;
 				values.sourceByZ[ m ] = at.sourceByZ;
@@ -11792,20 +11798,27 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 		};
 	else if ( solver->anisotropy() != nullptr )
 		// [source.anisotropy]'s 1 - Delta at the map's own B, beside the
-		// source's F, which reads none.
-		problem.law = [ source, solving = solver.get() ]( std::vector<double> const &psi, std::vector<double> const &,
+		// source's F, which reads none. ON A LABEL IT IS THE PLASMA'S LIMIT:
+		// Delta is zero off the open interval between the labels, where a
+		// table need not end at zero, so a node on one is read a round-off's
+		// clearance inside, as F is there the plasma's own.
+		problem.law = [ source, solving = solver.get(), psiInner, psiBoundary ]( std::vector<double> const &psi, std::vector<double> const &,
 		                                                  std::vector<double> const &radius, std::vector<double> const &z,
 		                                                  std::vector<double> const &field, meq::BandLawValues &values )
 		{
+			constexpr double clear = 1.0e-10;
+			double const span = psiBoundary - psiInner;
 			values.resize( psi.size() );
 			forEachIndex( psi.size(), [ & ]( std::size_t m )
 			{
+				double const label = std::clamp( ( psi[ m ] - psiInner )/span, clear, 1.0 - clear );
 				meq::AnisotropyAtField const at = meq::anisotropyAtField(
-					solving->anisotropyPoint( radius[ m ], z[ m ], psi[ m ], true ), field[ m ] );
+					solving->anisotropyPoint( radius[ m ], z[ m ], psiInner + label*span, true ), field[ m ] );
 				values.tension[ m ] = 1.0 - at.delta;
 				values.tensionByRadius[ m ] = -at.byRadius;
 				values.tensionByZ[ m ] = -at.byZ;
 				values.tensionByField[ m ] = -at.byField;
+				values.tensionByPsi[ m ] = -at.byPsi;
 				values.source[ m ] = source->scaledFInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
 				source->scaledFInsidePlasmaSlopes( radius[ m ], z[ m ], psi[ m ], values.sourceByRadius[ m ],
 				                                   values.sourceByZ[ m ] );
@@ -11957,10 +11970,10 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 		meq::BandEnds const ends = out.ends;
 		// B's fit at one degree on every rung, the session's or the first
 		// rung's: a rung's change is then the band's and not the fit's.
-		requested.delivered = [ family, psiInner, psiBoundary, bandEdge, axialEdge, ends ](
+		requested.delivered = [ problem, family, psiInner, psiBoundary, bandEdge, axialEdge, ends ](
 			meq::InverseBandSolution const &solution ) mutable
 		{
-			meq::MirrorGeometry const lines = meq::inverseBandFamily( solution, psiInner, psiBoundary, bandEdge,
+			meq::MirrorGeometry const lines = meq::inverseBandFamily( problem, solution, psiInner, psiBoundary, bandEdge,
 			                                                          axialEdge, 0.0, ends, family );
 			family.fieldDegree = lines.fieldDegree;
 			std::vector<std::vector<double>> groups;
@@ -12506,7 +12519,7 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 	ensurePostProcessed();
 	meq::BandFamilyOptions const options = familyOptions( labels, lineNodes,
 	                                                      continuousPoloidal( solver->continuousFlux() ) );
-	meq::MirrorGeometry family = meq::inverseBandFamily( band.solution, band.psiInner, band.psiBoundary,
+	meq::MirrorGeometry family = meq::inverseBandFamily( *band.problem, band.solution, band.psiInner, band.psiBoundary,
 	                                                     band.bandEdge, config->getSource().axialEdge,
 	                                                     band.innerVolumeOffset, band.ends, options );
 	meq::BandFlux const flux = bandFlux();

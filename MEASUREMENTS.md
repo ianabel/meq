@@ -27605,7 +27605,8 @@ against the files' 133 to 221 eV.
 ### M-605
 
 **THE LINE'S DERIVATIVES ACROSS LINES, WHAT MaNTA'S MIRROR CASE READS AS
-x-DERIVATIVES: EACH IS THE SERVED VALUE'S OWN, THE BAND'S MAP READ EXACTLY.**
+x-DERIVATIVES: EACH BUT dV'/dpsi IS THE SERVED VALUE'S OWN, THE BAND'S MAP READ
+EXACTLY; dV'/dpsi IS THE EQUATION'S (M-826).**
 Branch `manta/second-order`, double build, `MKL_NUM_THREADS = 1`.
 `MirrorFieldLine::vPrimePrime`, `lengthLowerPrime`, `lengthUpperPrime`, and
 at the nodes at fixed s `radiusPrime`, `zPrime` (X_psi + X_sigma
@@ -27621,16 +27622,18 @@ nodes' motion is the map's (the user's choice, 2026-12-02); dR/dV, the
 
 | | dV'/dpsi | dL_half/dpsi | dR_j | dZ_j | dB_j |
 |---|---|---|---|---|---|
-| off the map | 1.8e-8, 1.1e-7 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.9e-8, 4.2e-7 |
-| from the exact field and gradient | 1.8e-8, 1.1e-7 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.5e-10, 3.1e-9 |
+| off the map | 1.2e-9, 5.1e-9 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.9e-8, 4.2e-7 |
+| from the exact field and gradient | 1.2e-9, 5.1e-9 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.5e-10, 3.1e-9 |
 
-dV'/dpsi and the map's B read X_psi-psi; the rest read X once, at the
-ladder's tail tolerance. Each is asserted at the accuracy target.
+The map's B reads X_psi-psi; the rest read X once, at the ladder's tail
+tolerance. Each is asserted at the accuracy target.
 
 **2. The same against the family's own values at shifted labels**
 (`theLinesDerivativesAreTheServedValuesDifferenced`, Richardson at h/2 and h
-of 1e-4 of the band, spread from h and 2h): every kind on both routes 8e-12
-to 2.3e-10, inside spreads of 2.7e-10 to 1.6e-9.
+of 1e-4 of the band, spread from h and 2h): every kind but dV'/dpsi, on both
+routes, inside the ladder's spread and rounding. V' differenced misses the
+closed form's dV'/dpsi by 3.4e-7 and 2.0e-6 m^3 rad^2/Wb^2, the equation's by
+2.2e-8 and 9.6e-8.
 
 **3. The vacuum ladder against the traced coil field** (`MirrorGeometry`'s
 `theFamilyConvergesOnTheTracedCoilField`, B and its gradient from q_h; RMS
@@ -27639,15 +27642,15 @@ differenced across its own lines):
 
 | | dV'/dpsi | dL/dpsi | dR/dpsi | dZ/dpsi | dB/dpsi |
 |---|---|---|---|---|---|
-| k = 1, levels 0-3 | 7.5e-2, 2.0e-2, 1.5e-2, 3.8e-3 | 9.0e-3, 2.3e-3, 2.8e-4, 3.7e-5 | 2.6e-3, 7.8e-4, 4.6e-4, 2.1e-5 | 7.1e-3, 1.8e-3, 3.3e-4, 4.6e-5 | 1.2, 6.0e-1, 3.0e-1, 1.5e-1 |
-| k = 1 rate | 1.44 | 2.64 | 2.33 | 2.43 | 0.99 |
-| k = 2, levels 0-2 | 7.8e-3, 5.3e-5, 1.3e-5 | 6.5e-4, 3.2e-5, 2.9e-6 | 1.4e-4, 9.6e-6, 8.9e-7 | 4.1e-4, 1.8e-5, 2.0e-6 | 1.2e-2, 3.3e-3, 9.9e-4 |
-| k = 2 rate | 4.63 | 3.91 | 3.63 | 3.84 | 1.81 |
+| k = 1, levels 0-3 | 3.5e-3, 1.4e-3, 2.5e-4, 4.9e-5 | 9.0e-3, 2.3e-3, 2.8e-4, 3.7e-5 | 2.6e-3, 7.8e-4, 4.6e-4, 2.1e-5 | 7.1e-3, 1.8e-3, 3.3e-4, 4.6e-5 | 1.2, 6.0e-1, 3.0e-1, 1.5e-1 |
+| k = 1 rate | 2.06 | 2.64 | 2.33 | 2.43 | 0.99 |
+| k = 2, levels 0-2 | 8.2e-4, 4.1e-5, 4.6e-6 | 6.5e-4, 3.2e-5, 2.9e-6 | 1.4e-4, 9.6e-6, 8.9e-7 | 4.1e-4, 1.8e-5, 2.0e-6 | 1.2e-2, 3.3e-3, 9.9e-4 |
+| k = 2 rate | 3.74 | 3.91 | 3.63 | 3.84 | 1.81 |
 | k = 3, levels 0-1 | 1.9e-4, 7.5e-6 | 1.4e-4, 5.0e-6 | 3.3e-5, 1.4e-6 | 9.1e-5, 3.3e-6 | 4.5e-4, 5.0e-5 |
-| k = 3 rate | 4.70 | 4.77 | 4.54 | 4.79 | 3.17 |
+| k = 3 rate | 4.69 | 4.77 | 4.54 | 4.79 | 3.17 |
 
 Asserted at k + 1 - 0.3 for dL/dpsi, dR/dpsi and dZ/dpsi, and k - 0.3 for
-dV'/dpsi, which reads X_psi-psi, and dB/dpsi, which reads q_h's gradient.
+dV'/dpsi and dB/dpsi, which reads q_h's gradient.
 dB/dpsi's k = 2 rate, 1.81, clears 1.7 by 0.11.
 
 **4. GF1 at k = 3, the adapter's session** (`PythonMantaAdapter`, three
@@ -27673,8 +27676,7 @@ through q~'s motion (fieldDRdV(), dR/dV's), dR_j_dx sits 6.0e-5 and dZ_j
 ### M-606
 
 **E'' OF THE LINE'S DERIVATIVES ACROSS LINES: dV'/dpsi's AND THE LENGTHS'
-TANGENTS AGAINST THE FROZEN BAND RE-SOLVED; dV'/dpsi's MISS IS THE
-DIFFERENCE'S NOISE, NO MISSING TERM DOWN TO 2e-9.** Branch
+TANGENTS AGAINST THE FROZEN BAND RE-SOLVED, NO MISSING TERM DOWN TO 5e-10.** Branch
 `manta/second-order`, double, `InverseBandFamilyTests`'
 `theFamilysTangentIsTheCentralDifference` (the circle band, symmetric and
 tilted ends, the flux, F, both labels and q_h moved at once), each kind
@@ -27683,21 +27685,15 @@ differences at e and 2e.
 
 | step tolerance, base e | dV'/dpsi (symmetric, tilted) | dL_lower/dpsi | dL_upper/dpsi |
 |---|---|---|---|
-| derived, 1e-2 | 3.9e-8, 6.5e-8 | 9.1e-11, 2.0e-10 | 8.9e-11, 1.3e-9 |
-| 1e-14, 4e-2 | 2.1e-9, 9.7e-9 | | |
-| 1e-14, 1e-2 | 9.8e-9, 1.3e-8 | 2.1e-10, 8.0e-11 | 2.8e-10, 4.1e-10 |
-| 1e-14, 2.5e-3 | 3.7e-8, 7.7e-8 | | |
+| derived, 1e-2 | 5.2e-10, 4.5e-10 | 9.1e-11, 2.0e-10 | 8.9e-11, 1.3e-9 |
+| 1e-14, 1e-2 | | 2.1e-10, 8.0e-11 | 2.8e-10, 4.1e-10 |
 
-- At the tight tolerance dV'/dpsi's miss grows as 1/e: the re-solved X's
-  round-off through X_psi-psi, the difference's noise. No missing term
-  down to 2.1e-9 (symmetric) and 9.7e-9 (tilted) of it.
-- At the derived tolerance the kept LU's lag (M-592) adds to it the same
-  way: 3.9e-8 and 6.5e-8, against a re-solve noise over the step of
-  6.0e-8 and 3.0e-8. The test holds the derivatives across lines to the
-  accuracy target beside that noise, measured.
-- The adjoint pair agrees to 6e-12 relative, the round-off of the
-  transposed side's sum, whose terms carry the second psi-derivative
-  weights (11979 against 3.86 for the sums).
+- dV'/dpsi is the equation's (M-826), its tangent with it; the re-solves'
+  noise over the step is 3.1e-10 and 3.2e-10 of it. The test holds the
+  derivatives across lines to the accuracy target beside that noise.
+- The adjoint pair agrees to 2e-14 relative on the whole band and 7e-14 on
+  the upper half, the transposed side's terms summing to 6.4e3 against 3.9
+  and 2.9.
 
 ### M-607
 
@@ -32445,7 +32441,8 @@ and slopes); the device route.
 **THE EDGE LINES' `dV'/dpsi` AFTER THE PLANE ENDS AND THE C^1 EDGE NODE: ON
 GF1-JUMP THE DENSITY TABLES' TAPER KNEES CARRY MOST OF WHAT IS LEFT; ON THE
 CIRCLE THE BAND CONVERGES SPECTRALLY ON SMOOTH DATA AND DOES NOT CONVERGE ON
-KINKED FLUX DATA.** Worktree `wt-points` at fe3a8d2, double.
+KINKED FLUX DATA.** Worktree `wt-points` at fe3a8d2, double. `dV'/dpsi` here is
+the map's own, off `X_psi-psi`, and not the equation's (M-826).
 
 **gf1-jump, a14, plane ends** (M-691's case at `Target = 1e-3`): psi 33 to
 65 moves line 0's `dV'/dpsi` by 6.38e-3 of itself; with the density tables'
@@ -34028,22 +34025,7 @@ double, one thread, five factorisations, on a machine with other work:
 **The tangent.** `E'` on the upper half is the frozen state's central difference
 on `mirror-rotating` to 4.7e-8 of each kind's scale at steps 0.5 and 1, the
 difference's round-off, with `B` at the nodes to 3.1e-10 (`MirrorFamilyTangent`,
-the session band, 25 × 25). The adjoint pair, over 1, 2, 3, 4 and 6 threads:
-
-| band | | `κ` | misses by | `M-675`'s bound | without `V''` |
-|---|---|---|---|---|---|
-| 25 × 25 | whole | 8.9e3 | 1.0e-14 to 7.7e-14 | 8.5e-14 | |
-| | upper half | 1.1e3 | 7.3e-15 to 5.4e-14 | 9.4e-13, `V''` at its terms | 1.4e-17 at most, against 2.9e-15 |
-| derived, 65 × 65 (2, 4 and 6 threads) | whole | 8.3e4 | 5.5e-13 to 1.9e-12 | | |
-| | upper half | 9.2e3 | 1.6e-13 to 1.2e-12 | | |
-
-All of either band's miss is `V''`'s, 1e5 `ε` of its slots' size at 65 × 65 where
-no other kind passes 250: it is differentiated along `ψ` twice, by weights that
-cancel. `M-675`'s bound carries the LU's condition number and not that. The whole
-band's `κ` covers it at 65 × 65 and only just at 25 × 25, where `B` read point by
-point misses by 6.8e-14 to 9.9e-14 against 8.9e-14, over it at 6 threads; the
-half's covers it at neither, so there the pair is held to that bound without
-`V''`, and with it at the size of the terms `V''` is the sum of.
+the session band, 25 × 25). The adjoint pair is at round-off (M-827).
 
 ### M-789
 
@@ -35380,8 +35362,8 @@ first, 85e9 after all but the last.
 
 ### M-825
 
-**THE RACE TO THE FIELD LINES AND THEIR DERIVATIVES: geq IS FIRST TO EVERY ACROSS-LINE
-DERIVATIVE.** `tools/geq-benchmark/race_lines.py`, nine lines of 129 points on
+**THE RACE TO THE FIELD LINES AND THEIR DERIVATIVES: geq IS FIRST TO THE ACROSS-LINE
+DERIVATIVES, BUT FOR `dV′/dψ` TO 3e-4 ON AN ISOTROPIC PLASMA.** `tools/geq-benchmark/race_lines.py`, nine lines of 129 points on
 `ψ_n` in `[ 0, 1 ]`: the whole process, median of three, on an idle EC2 node. geq runs on
 one thread, not threading. `band25` is a session's lines as MaNTA reads them, 25 by 25;
 `field` the extraction geq is given (`field_lines.py`), on MEQ's field. Errors against
@@ -35393,9 +35375,9 @@ their largest over the family.
 | geq 65² | 0.65 | | | 8e-5 | 2e-6 | 5e-4 | 5e-6 | 9e-3 |
 | geq 129² | 0.87 | | | 3e-5 | 3e-7 | 5e-5 | 2e-6 | 4e-3 |
 | geq 257² | 2.01 | | | 6e-6 | 7e-8 | 1e-5 | 6e-7 | 2e-3 |
-| MEQ L0, `k = 2`, `band25` | 1.52 | 0.57 | 0.40 | 5e-4 | 3e-6 | 3e-3 | 5e-4 | 5e-2 |
-| MEQ L0, `k = 4`, `band25` | 2.98 | 1.17 | 1.17 | 3e-5 | 2e-7 | 3e-3 | 4e-4 | 1e-2 |
-| MEQ L1, `k = 4`, `band25` | 7.42 | 2.67 | 2.12 | 5e-6 | 2e-7 | 3e-3 | 4e-4 | 1e-3 |
+| MEQ L0, `k = 2`, `band25` | 1.52 | 0.57 | 0.40 | 5e-4 | 3e-6 | 3e-4 | 5e-4 | 5e-2 |
+| MEQ L0, `k = 4`, `band25` | 2.98 | 1.17 | 1.17 | 3e-5 | 2e-7 | 1e-4 | 4e-4 | 1e-2 |
+| MEQ L1, `k = 4`, `band25` | 7.42 | 2.67 | 2.12 | 5e-6 | 2e-7 | 1e-4 | 4e-4 | 1e-3 |
 | MEQ L0, `k = 4`, `field` | 2.09 | 0.85 | 0.63 | 1e-4 | 1e-5 | 9e-3 | 2e-4 | 2e-1 |
 | MEQ L1, `k = 4`, `field` | 5.72 | 2.11 | 1.42 | 1e-5 | 3e-7 | 2e-4 | 2e-6 | 2e-2 |
 
@@ -35404,75 +35386,72 @@ their largest over the family.
 | geq 65² | 0.74 | | | 7e-3 | 1e-3 | 2e-2 | 3e-3 | 3e-2 |
 | geq 129² | 1.09 | | | 2e-3 | 4e-4 | 1e-2 | 1e-3 | 1e-2 |
 | geq 257² | 2.88 | | | 5e-4 | 1e-4 | 1e-2 | 2e-4 | 2e-2 |
-| MEQ L0, `k = 2`, `band25` | 2.88 | 0.99 | 0.67 | 2e-2 | 6e-4 | 3e-2 | 2e-3 | 9e-2 |
-| MEQ L0, `k = 4`, `band25` | 4.89 | 1.74 | 1.54 | 2e-3 | 2e-4 | 2e-2 | 6e-4 | 6e-2 |
-| MEQ L1, `k = 3`, `band25` | 8.07 | 2.73 | 1.74 | 4e-4 | 7e-5 | 2e-2 | 3e-4 | 2e-2 |
+| MEQ L0, `k = 2`, `band25` | 2.88 | 0.99 | 0.67 | 2e-2 | 6e-4 | 2e-2 | 2e-3 | 9e-2 |
+| MEQ L0, `k = 4`, `band25` | 4.89 | 1.74 | 1.54 | 2e-3 | 2e-4 | 9e-3 | 6e-4 | 6e-2 |
+| MEQ L1, `k = 3`, `band25` | 8.07 | 2.73 | 1.74 | 4e-4 | 7e-5 | 9e-3 | 3e-4 | 2e-2 |
 | MEQ L0, `k = 4`, `field` | 3.91 | 1.39 | 0.97 | 8e-3 | 1e-4 | 1e-2 | 4e-3 | 3e-1 |
 | MEQ L1, `k = 3`, `field` | 6.90 | 2.49 | 1.67 | 3e-3 | 3e-5 | 7e-3 | 1e-3 | 1e-1 |
 
 * **What is resolved**: geq's 513² and the reference differ by 9e-6 (`dV′/dψ`) and 6e-4
   (`dB/dψ`) on `skew`, by 1.3e-2 and 2.0e-2 on the closure, so there no arm's error
   in those two is resolved below that.
-* **`band25`'s derivative errors do not fall with the mesh** (M-826), and `field`'s are
-  the solved field's roughness across element faces, `dB/dψ` above all.
+* **`band25`'s `dR/dψ` and, on `skew`, `dV′/dψ` stop at 4e-4 and 1e-4 whatever the
+  mesh**: the band's 25 nodes. On the closure its `dV′/dψ` is at the references' own
+  difference. `field`'s are the solved field's roughness across element faces, `dB/dψ`
+  above all.
+* `dV′/dψ` was read under other load, which moves no error, and the seconds before it was
+  the equation's (M-826), which adds one evaluation of `F` at the band's nodes.
 * **The lines cost MEQ as much as the solve** under `band25`, 0.29 s of 0.67 on the
   closure at eight threads and L0, `k = 2`; geq's cost 0.06 s.
 * The closure's outer lines have two wells of `B` in the answer, 2% deep, in both codes.
 
 ### M-826
 
-**THE INVERSE BAND'S `dV′/dψ` IS WRONG AT ITS TWO LABEL LINES, AND MORE NODES DO NOT
-MEND IT ON A CLOSURE.** `dV′/dψ` in m³ rad²/Wb², M-825's cases:
+**THE INVERSE BAND'S `dV′/dψ` ON ITS TWO LABEL LINES IS READ FROM ITS EQUATION: THE
+BAND'S POLYNOMIAL DOES NOT DETERMINE IT THERE, AND A `1 − Δ` READ AS ONE ON THE LABEL
+MAKES IT WORSE WITH THE COUNT.** `dV′/dψ` in m³ rad²/Wb², M-825's cases, L1, `k = 3`:
 
 | | inner label | mid-band | outer label |
 |---|---|---|---|
 | `skew`: geq 129² to 513² | 7.084 | 3.996 | 8.771 |
-| MEQ L1, `k = 4`, `field` | 7.084 | 3.995 | 8.771 |
-| band 25 by 25, L0 and L1, `k = 3` | 7.112 | 3.995 | 8.745 |
-| band 41 by 41, L1, `k = 3` | 7.084 | 3.995 | 8.770 |
+| MEQ, `field` | 7.084 | 3.995 | 8.771 |
+| polynomial, 13, 25, 41 `ψ` nodes | 18.68, 7.109, 7.084 | 4.028, 3.995, 3.995 | −3.96, 8.744, 8.770 |
+| equation, 13, 25, 41 | 7.081, 7.084, 7.084 | 3.994, 3.995, 3.995 | 8.767, 8.771, 8.771 |
 | the closure: geq 129², 257², 513² | 9.84, 9.96, 9.96 | −53.2, −53.5, −53.6 | 8.31, 8.21, 8.02 |
-| MEQ L1, `k = 3` and 4, `field` | 9.13, 9.52 | −54.2, −53.6 | 8.50, 8.56 |
-| band 25 by 25, L0 and L1, `k = 3` | 9.42, 10.34 | −51.2, −52.2 | 8.04, 8.12 |
-| band 41 by 41, L1, `k = 3` | **13.2** | −53.5 | **4.84** |
+| MEQ, `field`, `k = 3` and 4 | 9.13, 9.52 | −54.2, −53.6 | 8.50, 8.56 |
+| polynomial, 13, 25, 41 | 44.3, 9.455, 10.51 | −41.2, −52.15, −53.53 | −5.83, 8.949, 7.187 |
+| equation, 13, 25, 41 | 9.245, 9.290, 9.290 | −52.48, −53.57, −53.61 | 8.117, 8.148, 8.146 |
 
-On the closure the derived ladder runs to its cap, 65 by 65, 96 to 123 s on a loaded
-machine, with `dV′/dψ` at the inner label still moving by 7.7e-2 of its largest. The
-cause is not established.
+* **The equation is imposed at the interior nodes.** A label's rows hold its flux and arc
+  length, so `X_ψψ` there is what the interior's polynomial leaves: at 13 nodes the
+  equation's residual on a label is 3 where `F` is 5e-2. The equation gives `( R D )_ψ`,
+  whose integral `V″` is, in `X`'s first `ψ`-derivatives (`LineCurvature`,
+  `InverseBandFamily.cpp`).
+* **`Δ` is zero off the open interval between the labels, and the closure's tables do not
+  end at zero**: on a label node `1 − Δ` was one, and 8.5e-5 off that just inside, a jump
+  the `ψ`-derivatives amplify. It is read as the plasma's limit
+  (`ClosureMirror`'s `theLabelsDeltaIsThePlasmasLimit`). Both rows above have it.
+* **On the closure's labels geq's and `field`'s are one-sided differences** over 0.008 of
+  `ψ_N`, across which `V″` moves from 9.29 to 8.98: they resolve no more than that.
+* `V″` is then not the slope of the `V′` served but nearer the truth than it: on the circle
+  band 2.2e-8 and 9.6e-8 against 3.4e-7 and 2.0e-6; on the adapter's session, 25 by 25,
+  it is the nearer at each of three lines to a 49 by 49 band's, the two 7e-4 apart.
+* On the vacuum ladder of M-605 its error is 4.9e-5 at `k = 1`, level 3, and it converges
+  at 2.06, 3.74 and 4.69 for `k = 1, 2, 3`.
+* The closure's derived ladder still ends at its cap, 65 by 65, there on `dB/dψ` at the
+  outer label, moving by 8.5e-3 of its largest.
 
 ### M-827
 
-**`MirrorFamilyTangent`'s ADJOINT PAIR MISSES BY `V''` ALONE, WHOSE WEIGHTS ACROSS
-LINES MULTIPLY THE BAND SOLVES' ROUND-OFF; THE SOLVER OF M-823 AND M-824 DOES NOT
-MAKE IT WORSE.** Session band 25 by 25, `|left − right|` against
-`3 κ_est ε × size`, `κ_est` 8.9e3; "exact count" is the solver before M-823 and
-M-824. One state per OpenMP thread count, 1 to 8.
+**`MirrorFamilyTangent`'s ADJOINT PAIR, `V″` WITH THE OTHER SLOTS, IS AT ROUND-OFF.**
+Session band 25 by 25, one cotangent `cos( 0.37 n )`, over 1, 2, 4, 6 and 8 OpenMP
+threads, against `3 κ_est ε × size`:
 
-| cotangent | | M-823 and M-824's solver | exact count |
+| band | `κ_est` | gap | bound |
 |---|---|---|---|
-| one, `cos( 0.37 n )`, against 8.53e-14 | gap | 5.9e-14 to 1.22e-13 | 1.0e-14 to 7.7e-14 |
-| 100 random ones a state | rms gap | 2.3e-14 to 2.7e-14 | 2.5e-14 to 2.9e-14 |
-| | worst gap over its bound | 1.27 to 1.71 | 1.06 to 1.61 |
+| whole | 8.9e3 | 2.3e-18 to 1.9e-17 | 4.4e-14 |
+| upper half | 1.1e3 | 3.0e-18 to 3.2e-17 | 4.9e-15 |
 
-So the one cotangent was a draw, and `size`, the slots' own, is not what `V''`'s
-round-off is relative to: over random cotangents either solver passes the bound at
-every count. By slot, at 2 threads, rms over 100 cotangents, with steps of iterative
-refinement on one `J` in both band solves, the residual in `long double`:
-
-| | none | 1 step | 3 steps |
-|---|---|---|---|
-| every slot | 2.3e-14 | 2.9e-15 | 2.7e-15 |
-| `V''` alone | 2.9e-14 | 3.2e-15 | 3.0e-15 |
-| every slot but `V''` | 1.9e-17 | 4.1e-19 | 4.0e-19 |
-| the one cotangent | 1.2e-13 | 1.3e-15 | 9.4e-16 |
-
-The refinement keeps a second dense matrix and is a probe, not in the code. The case
-holds every slot but `V''` to the bound as it stands, and `V''` with them at the size
-of the terms it is the sum of, as its twin on the upper half does (M-788):
-
-| 1 to 8 threads | gap | bound |
-|---|---|---|
-| whole band, without `V''` | 1.5e-18 to 1.9e-17 | 2.95e-14 |
-| with `V''`, at its terms | 5.9e-14 to 1.22e-13 | 7.75e-12 |
-
-A transpose whose `V''` weights on `R` are wrong by 1e-6 misses the second by 5.1e-9,
-and by 1e-8, 5.1e-11: both red.
+`V″` is the equation's (M-826), in one `ψ`-derivative of the band's motion. Two of them
+have weights that cancel, and through them the band solves' round-off is 1e3 times the
+other slots' together, past this bound for some cotangents.

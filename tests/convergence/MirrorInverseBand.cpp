@@ -1002,7 +1002,7 @@ namespace
 			options.labels.push_back( line.normalisedFlux );
 		options.nodes = traced.s.size();
 		options.statusTolerance = traced.statusThreshold;
-		meq::MirrorGeometry const family = meq::inverseBandFamily( b.solution, b.psiInner, b.psiBoundary, b.bandEdge,
+		meq::MirrorGeometry const family = meq::inverseBandFamily( *b.problem, b.solution, b.psiInner, b.psiBoundary, b.bandEdge,
 		                                                          traced.axialEdge, b.innerVolumeOffset, b.ends,
 		                                                          options );
 		double const bandSeconds

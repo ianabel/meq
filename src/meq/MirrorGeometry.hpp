@@ -173,14 +173,16 @@ namespace meq
 
 		/*
 		 * THE LINE'S DERIVATIVES ACROSS LINES, which MaNTA's mirror case reads
-		 * as x-derivatives (each times dpsi/dx), every one per unit psi and
-		 * the psi-derivative of the value served: the band's map read exactly
-		 * (the user's choice, MEASUREMENTS.md M-605). The band's family fills
+		 * as x-derivatives (each times dpsi/dx), every one per unit psi. All
+		 * but dV'/dpsi are the psi-derivative of the value served, the band's
+		 * map read exactly (the user's choice, MEASUREMENTS.md M-605);
+		 * dV'/dpsi is the equation's, which is V''s slope to the band's own
+		 * truncation and holds on the label lines (M-826). The band's family fills
 		 * them (meq::inverseBandFamily()); the traced extraction leaves the
 		 * scalars zero and the arrays empty. dRdV above is q~'s, the file's
 		 * column (M-591), and not these.
 		 */
-		/// dV'/dpsi, m^3 rad^2/Wb^2: V''s own integrand differentiated in psi.
+		/// dV'/dpsi, m^3 rad^2/Wb^2.
 		double vPrimePrime = 0.0;
 		/// dL_lower/dpsi and dL_upper/dpsi, m rad/Wb.
 		double lengthLowerPrime = 0.0;

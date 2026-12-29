@@ -84,6 +84,7 @@ namespace meq
 		double tensionByRadius = 0.0;
 		double tensionByZ = 0.0;
 		double tensionByField = 0.0;
+		double tensionByPsi = 0.0;
 		/// F.
 		double source = 0.0;
 		double sourceByRadius = 0.0;

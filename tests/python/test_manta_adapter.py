@@ -1021,7 +1021,7 @@ LINES_DEGREE = 3
 
 #: The line's x-derivatives the band's polynomial in psi gives exactly, and
 #: the values they are of, by slot.
-X_DERIVATIVES = {"dVprime_dx": "Vprime", "dL_par_lower_dx": "L_par_lower", "dL_par_upper_dx": "L_par_upper"}
+X_DERIVATIVES = {"dL_par_lower_dx": "L_par_lower", "dL_par_upper_dx": "L_par_upper"}
 
 
 #: The lines' centres and the steps about them that _lines_differenced reads.
@@ -1109,12 +1109,37 @@ def _lines_differenced(lined, pairs, exact_slots, steps=LINES_STEPS, clear_of_ki
     return over
 
 
-def test_v_primes_and_the_lengths_x_derivatives_are_the_lines_differenced(lined):
-    """dVprime_dx and dL_par_*_dx are the band's own psi-derivatives under V''s
-    and L's rule: the served values' derivatives, to the ladder's spread and
-    rounding, the central differences falling at their order as h halves."""
+def test_the_lengths_x_derivatives_are_the_lines_differenced(lined):
+    """dL_par_*_dx are the band's own psi-derivatives under L's rule: the
+    served values' derivatives, to the ladder's spread and rounding, the
+    central differences falling at their order as h halves."""
     over = _lines_differenced(lined, X_DERIVATIVES, tuple(X_DERIVATIVES))
     assert not over, "an x-derivative is not its served values differenced: " + "; ".join(over)
+
+
+def test_v_primes_x_derivative_is_nearer_a_finer_bands_than_its_difference(lined, coupled):
+    """dVprime_dx is the band's equation's (MEASUREMENTS.md M-826), not V''s
+    own slope, from which it differs by the band's truncation: against the
+    slope of a band of 49 nodes' V', it is the nearer of the two at every
+    line."""
+    _, states, points, weights, _, _ = coupled
+    centres, h = LINES_CENTRES, LINES_H
+    around = numpy.concatenate([centres + h * step for step in (-1.0, -0.5, 0.5, 1.0)])
+    fine = adapter.MirrorCoupling({**CONFIG, "PolynomialDegree": LINES_DEGREE, "MirrorBandPsiNodes": 49,
+                                   "MirrorBandSigmaNodes": 49}, faces(), mesh_ready=True, output_points=OUTPUT_POINTS)
+    fine.open(numpy.concatenate([points, centres, around]))
+
+    def slope(session, at):
+        value = [at.geometry(centres + h * step)[list(session.slot_names()).index("Vprime")]
+                 for step in (-1.0, -0.5, 0.5, 1.0)]
+        return (4.0 * (value[2] - value[1]) / h - (value[3] - value[0]) / (2.0 * h)) / 3.0
+
+    session, at = lined
+    exact = slope(fine, fine.solve(states, points, weights))
+    served = numpy.abs(at.geometry(centres)[list(session.slot_names()).index("dVprime_dx")] - exact)
+    differenced = numpy.abs(slope(session, at) - exact)
+    print(f"  dVprime_dx {exact}: the served misses by {served}, V' differenced by {differenced}")
+    assert numpy.all(served < differenced)
 
 
 def test_the_nodes_x_derivatives_are_the_lines_differenced(lined):

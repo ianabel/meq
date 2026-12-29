@@ -421,7 +421,7 @@ namespace
 	 * THE ORDERS EACH IS HELD TO, k + 1 less what it differentiates beyond
 	 * the family's own slots: dL/dpsi and the nodes' dR/dpsi and dZ/dpsi at
 	 * fixed s read X_psi and X_psi-sigma, one psi-derivative of the band as
-	 * V' does, at k + 1; dV'/dpsi reads X_psi-psi, a second, at k; and
+	 * V' does, at k + 1; dV'/dpsi is held at k (M-605); and
 	 * dB/dpsi reads q_h's gradient, at k (MEASUREMENTS.md M-605).
 	 */
 	enum AcrossQuantity
@@ -634,7 +634,7 @@ namespace
 		double const offset = meq::bandLineVolume( band.sigmaAxis, radius, z, ends );
 		std::printf( "      the band at %zu x %zu x %zu\n", band.psiAxis.size(), band.sigmaAxis.interfaces.size() + 1,
 		             band.sigmaAxis.size()/( band.sigmaAxis.interfaces.size() + 1 ) );
-		return meq::inverseBandFamily( band, psi[ 0 ], psi[ 1 ], alpha, vacuumThroat, offset, ends, options );
+		return meq::inverseBandFamily( problem, band, psi[ 0 ], psi[ 1 ], alpha, vacuumThroat, offset, ends, options );
 	}
 
 	/// Five lines at seventeen nodes on the band M-444 to M-447 measured.
