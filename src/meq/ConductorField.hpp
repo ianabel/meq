@@ -175,6 +175,17 @@ namespace meq
 			void psiAndGradPsi( double radius, double z, double &psi,
 			                    double &dPsiDr, double &dPsiDz ) const;
 
+			/// psi() for a loop over many points, the filaments by the same
+			/// Gauss mean: several times cheaper, and equal to round-off, not
+			/// to the bit. Even in R, as psi() is.
+			/// @throws std::invalid_argument as psi() does.
+			double psiByMean( double radius, double z ) const;
+
+			/// psiByMean() and poloidalField() at one point together.
+			/// @throws std::invalid_argument as poloidalField() does.
+			void psiAndPoloidalField( double radius, double z, double &psi,
+			                          double &bR, double &bZ ) const;
+
 			/// q_c = ( 1/R ) grad_bar( psi_c ). NaN on the axis, as
 			/// meq::filamentFlux() is.
 			/// @throws std::invalid_argument as psi() does.

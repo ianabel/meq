@@ -241,6 +241,30 @@ namespace meq
 		dPsiDz += coilZ;
 	}
 
+	double ConductorField::psiByMean( double radius, double z ) const
+	{
+		double const rho = std::abs( radius );
+		double psi = 0.0, slopeR = 0.0, slopeZ = 0.0;
+		filamentsPsiAndGradPsi( filamentList, rho, z, psi, slopeR, slopeZ, mu0Value );
+		return psi + coilList.psi( rho, z );
+	}
+
+	void ConductorField::psiAndPoloidalField( double radius, double z, double &psi,
+	                                          double &bR, double &bZ ) const
+	{
+		if ( !( radius > 0.0 ) )
+		{
+			// The axis's closed form, or poloidalField()'s refusal.
+			poloidalField( radius, z, bR, bZ );
+			psi = this->psi( radius, z );
+			return;
+		}
+		double slopeR = 0.0, slopeZ = 0.0;
+		psiAndGradPsi( radius, z, psi, slopeR, slopeZ );
+		bR = -slopeZ/radius;
+		bZ = slopeR/radius;
+	}
+
 	void ConductorField::flux( double radius, double z,
 	                           double &qR, double &qZ ) const
 	{

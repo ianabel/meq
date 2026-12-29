@@ -1428,7 +1428,7 @@ namespace
 				mfem::IntegrationPoint const &ip = auxNodes.IntPoint( i );
 				transformation.SetIntPoint( &ip );
 				transformation.Transform( ip, point );
-				nodal( i ) = static_cast< mfem::real_t >( conductorFieldShift->psi( point( 0 ), point( 1 ) ) );
+				nodal( i ) = static_cast< mfem::real_t >( conductorFieldShift->psiByMean( point( 0 ), point( 1 ) ) );
 			}
 			mfem::IntegrationRule const &nodes = el.GetNodes();
 			mfem::Vector shape( aux.GetDof() );
@@ -4614,7 +4614,7 @@ namespace
 				transformation.SetIntPoint( &ip );
 				transformation.Transform( ip, point );
 				conductorCache[ base + static_cast< std::size_t >( i ) ]
-					= conductorFieldShift->psi( point( 0 ), point( 1 ) );
+					= conductorFieldShift->psiByMean( point( 0 ), point( 1 ) );
 			}
 		}
 	}
@@ -6648,7 +6648,7 @@ namespace
 								mfem::IntegrationPoint const &eip = side.second ? faceTr.GetElement2IntPoint()
 								                                                : faceTr.GetElement1IntPoint();
 								tr.Transform( eip, point );
-								side.points.push_back( { eip.x, eip.y, conductors->psi( point( 0 ), point( 1 ) ), 0.0 } );
+								side.points.push_back( { eip.x, eip.y, conductors->psiByMean( point( 0 ), point( 1 ) ), 0.0 } );
 							}
 						}
 						catch ( ... )
@@ -6752,7 +6752,7 @@ namespace
 					mfem::real_t coordinates[ 3 ];
 					mfem::Vector x( coordinates, tr.GetSpaceDim() );
 					tr.Transform( ip, x );
-					return shiftField->psi( x( 0 ), x( 1 ) );
+					return shiftField->psiByMean( x( 0 ), x( 1 ) );
 				}
 
 				/// FROZEN AT THE SOLVED psi_h for the reconstruction, which
@@ -16548,7 +16548,7 @@ namespace
 
 				int const dof = dofs[ i ] >= 0 ? dofs[ i ] : -1 - dofs[ i ];
 				conductorNodalPsi[ static_cast< std::size_t >( dof ) ]
-					= conductorFieldSet->psi( position( 0 ), position( 1 ) );
+					= conductorFieldSet->psiByMean( position( 0 ), position( 1 ) );
 			}
 		}
 	}

@@ -189,6 +189,29 @@ BOOST_AUTO_TEST_CASE( the_joint_flux_and_gradient_carry_the_rectangles )
 
 // And it refuses what gradPsi() refuses: a point on a filament, wherever in
 // the block that filament stands, a negative radius and a non-finite point.
+BOOST_AUTO_TEST_CASE( the_mean_carries_psi_past_the_axis_and_b_onto_it )
+{
+	meq::ConductorField field;
+	field.add( meq::CurrentFilament( 1.1, 0.4, 2.0e5 ) );
+	field.add( meq::CurrentFilament( 0.7, -0.9, -5.0e4 ) );
+	field.add( meq::Coil( 2.0, 0.5, 0.1, 0.2, 1.0e5 ) );
+
+	BOOST_TEST( std::abs( field.psiByMean( 1.3, 0.2 )/field.psi( 1.3, 0.2 ) - 1.0 ) < 1.0e-12 );
+	BOOST_TEST( field.psiByMean( -0.3, 0.2 ) == field.psiByMean( 0.3, 0.2 ) );
+	BOOST_TEST( field.psiByMean( 0.0, 0.2 ) == 0.0 );
+
+	double psi = 0.0, bR = 0.0, bZ = 0.0, wantR = 0.0, wantZ = 0.0;
+	for ( double const radius : { 0.0, 0.05, 1.3 } )
+	{
+		field.psiAndPoloidalField( radius, 0.2, psi, bR, bZ );
+		field.poloidalField( radius, 0.2, wantR, wantZ );
+		double const size = std::hypot( wantR, wantZ );
+		BOOST_TEST( std::abs( psi - field.psi( radius, 0.2 ) ) <= 1.0e-11*std::abs( field.psi( radius, 0.2 ) ) );
+		BOOST_TEST( std::hypot( bR - wantR, bZ - wantZ ) < 1.0e-10*size );
+	}
+	BOOST_CHECK_THROW( field.psiAndPoloidalField( -0.1, 0.0, psi, bR, bZ ), std::invalid_argument );
+}
+
 BOOST_AUTO_TEST_CASE( the_joint_flux_and_gradient_refuse_what_the_gradient_refuses )
 {
 	meq::ConductorField field = threeFilaments();
