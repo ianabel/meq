@@ -2497,7 +2497,9 @@ Raised 2026-08-25.
       count, near the fold the test is about (M-823).
     - THE BAND'S DERIVED COUNTS END AT THEIR CAP ON THE RACE'S CASES (M-826):
       the share asked, 5e-8, is under what the inputs let the band reach, the
-      closure's tables' structure in Psi (1e-3 in dV'/dpsi) and, on both
+      kinks the closure's maps in Psi were fitted with (1e-3 in dV'/dpsi;
+      export_closure.py's linear B_mid and geq's 15-knot n_D T; new tables mean
+      geq's reference solved again) and, on both
       cases, a floor of 1e-6 to 1e-4 that is sigma's and not traced. A stop
       where a doubling no longer reduces the change would save the last
       rungs. geq is first to dR/dpsi and dB/dpsi (M-825).

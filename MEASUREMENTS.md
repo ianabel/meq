@@ -35446,8 +35446,8 @@ MAKES IT WORSE WITH THE COUNT.** `dV′/dψ` in m³ rad²/Wb², M-825's cases, L
   (`theLabelLinesFieldIsThePlasmasLimit`), and the outer label's `dB/dψ` moves by 9.3e-6 from
   41 by 41 nodes to 65 by 65, not 8.5e-3.
 * **The closure's derived counts still end at the cap, 65 by 65, on its tables' own structure
-  in `Ψ`.** Its `n_e′( Ψ )` holds 1e-3 of its size in modes 64 to 96 of a Chebyshev series,
-  the bracket's slope 2e-3; `T` and `ω` hold round-off past 32. Change of each from 57 to 65
+  in `Ψ`.** The bracket's slope holds 2e-3 of its size in modes 64 to 96 of a Chebyshev
+  series; `T` and `ω` hold round-off past 32. Change of each from 57 to 65
   nodes, of its largest, with the tables as shipped and with their `Ψ`-dependence cut at 16
   modes (`n_e` moved by 3e-3):
 
@@ -35455,6 +35455,22 @@ MAKES IT WORSE WITH THE COUNT.** `dV′/dψ` in m³ rad²/Wb², M-825's cases, L
 |---|---|---|---|---|---|
 | shipped | 1.1e-5 | 9.5e-6 | 1.2e-3 | 2.6e-4 | 2.7e-4 |
 | cut at 16 modes | 2.0e-6 | 5.5e-7 | 2.9e-5 | 1.6e-5 | 1.4e-4 |
+
+  It is how the closure's maps in `Ψ` were fitted, not the plasma. `V″`'s change from 57 to
+  65 `ψ` nodes at 33 `σ` nodes, of its largest, at 21 lines on `ψ_n` in [ 0.19, 0.81 ]:
+
+| tables | change | mid-plasma `V″` from the shipped tables' |
+|---|---|---|
+| shipped | 1.4e-3 | |
+| `n_e`, `n_C` cut at 16 modes | 1.4e-3 | |
+| the pressure cut at 16 modes | 7e-4 | |
+| `B_mid( ψ_n )` by a quintic spline | 9.6e-4 | 3.7e-4 |
+| that, and `n_D T` and the potential's gauge by quintic splines | 1.8e-4 | 1.2e-3 |
+
+  `export_closure.py`'s `held()` interpolates `B_mid` linearly between geq's rows at `z = 0`, and
+  the bracket reads its logarithm's slope; geq's `KineticClosure` fits `n_D T` by a cubic spline
+  on 15 knots, whose slope, in `Δ_ψ`, kinks at each. Both codes read the same tables, so
+  neither is in their comparison.
 
   What is left with the tables cut is `σ`'s: 33 by 57 to 33 by 65 on the shipped tables moves
   the same amounts. `skew`, whose profiles are smooth, ends at the cap as well, on `dV′/dψ` moving
