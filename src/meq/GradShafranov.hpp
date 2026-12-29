@@ -10548,6 +10548,22 @@ namespace meq
 			 * Dropped with the runs, and by midplaneField().
 			 */
 			mutable std::vector<std::vector<MidplanePoints>> midplanePointTable;
+			/// psi_c, dpsi_c/dR and dpsi_c/dz along one run as Chebyshev series
+			/// in R: psi_c has no pole nearer than a conductor, so sixteen terms
+			/// reach round-off on a run short beside that distance. A run where
+			/// they do not has no series, and is read from the conductors.
+			struct MidplaneConductorLine
+			{
+				static constexpr std::size_t terms = 16;
+				bool given = false;
+				double centre = 0.0, inverseHalf = 0.0;
+				std::array<std::array<double, 3>, terms> series{};
+			};
+			/// Made by midplaneFieldOf() where the conductors or the runs have
+			/// moved; shared with the fields it hands out.
+			mutable std::shared_ptr<std::vector<MidplaneConductorLine> const> midplaneConductorLines;
+			mutable std::uint64_t midplaneConductorLinesDigest = 0;
+			void buildMidplaneConductorLines() const;
 			/// The conductors' digest it was filled for: refilled where they moved.
 			mutable std::uint64_t midplanePointConductors = 0;
 			/// The slot of run @a run on @a count pieces, null where unfilled.

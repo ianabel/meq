@@ -19,6 +19,7 @@
 
 #include <mfem.hpp>
 
+#include "meq/AffineMap.hpp"
 #include "meq/TriangleBasis.hpp"
 
 namespace
@@ -180,4 +181,71 @@ BOOST_AUTO_TEST_CASE( aCloneKeepsTheTypeAndOtherShapesAreMfems )
 	BOOST_TEST( dynamic_cast<meq::ExplicitL2Triangle const *>( high.FiniteElementForGeometry( mfem::Geometry::TRIANGLE ) )
 	            == nullptr );
 	BOOST_TEST( high.FiniteElementForGeometry( mfem::Geometry::TRIANGLE ) != nullptr );
+}
+
+// meq::mapWeight() and meq::mapPoint() are MFEM's element map to the bit on a
+// straight triangle, whatever its orientation, and MFEM's own call on a
+// curved one and on a quadrilateral (AffineMap.hpp).
+namespace
+{
+	/// Every rule point of every element, bit for bit.
+	void isMfems( mfem::Mesh &mesh, bool expectStraight )
+	{
+		int apart = 0, weights = 0;
+		double worst = 0.0;
+		mfem::Vector own, theirs;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mfem::IsoparametricTransformation map;
+			mesh.GetElementTransformation( e, &map );
+			BOOST_TEST( ( meq::straightTriangle( map ) != nullptr ) == expectStraight );
+			mfem::IntegrationRule const &rule = mfem::IntRules.Get( mesh.GetElementBaseGeometry( e ), 9 );
+			for ( int i = 0; i < rule.GetNPoints(); ++i )
+			{
+				mfem::IntegrationPoint const &ip = rule.IntPoint( i );
+				map.SetIntPoint( &ip );
+				map.Transform( ip, theirs );
+				meq::mapPoint( map, ip, own );
+				if ( own( 0 ) != theirs( 0 ) || own( 1 ) != theirs( 1 ) )
+					++apart;
+				if ( meq::mapWeight( map ) != map.Weight() )
+				{
+					++weights;
+					worst = std::max( worst, std::abs( meq::mapWeight( map )/map.Weight() - 1.0 ) );
+				}
+			}
+		}
+		BOOST_TEST( apart == 0 );
+		BOOST_TEST( weights == 0, weights << " weights apart, by up to " << worst );
+	}
+
+	mfem::Mesh distorted( mfem::Element::Type type )
+	{
+		mfem::Mesh mesh = mfem::Mesh::MakeCartesian2D( 7, 9, type, false, 1.7, 2.3 );
+		for ( int v = 0; v < mesh.GetNV(); ++v )
+		{
+			double *const x = mesh.GetVertex( v );
+			x[ 0 ] += 0.03*std::sin( 7.0*x[ 1 ] + 1.3*v );
+			x[ 1 ] += 0.04*std::cos( 5.0*x[ 0 ] ) - 1.1;
+		}
+		return mesh;
+	}
+}
+
+BOOST_AUTO_TEST_CASE( aStraightTrianglesMapIsMfemsToTheBit )
+{
+	mfem::Mesh mesh = distorted( mfem::Element::TRIANGLE );
+	isMfems( mesh, true );
+	// Straight and carrying nodes: another basis, so MFEM's own.
+	mesh.SetCurvature( 1 );
+	isMfems( mesh, false );
+}
+
+BOOST_AUTO_TEST_CASE( everyOtherMapIsMfemsOwn )
+{
+	mfem::Mesh curved = distorted( mfem::Element::TRIANGLE );
+	curved.SetCurvature( 3 );
+	isMfems( curved, false );
+	mfem::Mesh quadrilaterals = distorted( mfem::Element::QUADRILATERAL );
+	isMfems( quadrilaterals, false );
 }
