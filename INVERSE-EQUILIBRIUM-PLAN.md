@@ -160,7 +160,7 @@ a slot.
   every thread count (→ **[M-667](MEASUREMENTS.md#m-667)**,
   **[M-668](MEASUREMENTS.md#m-668)**).
 
-### Elements in ψ: the prototype (the user, 2026-12-16)
+### Elements in ψ (the user, 2026-12-16)
 The user's choice: hp elements in ψ inside the band, σ kept Chebyshev, built
 beside the Chebyshev ψ axis and selectable (`InverseBandOptions::psiBasis`,
 `[output] MirrorBandPsiBasis`), Chebyshev the default until the measurements
@@ -191,6 +191,12 @@ grows as (N_ψ N_σ)³.
   the taper (relative jumps 1e-3 to 0.13; the rest are below 1e-4); the
   shipped mirrors' tables give none (below 1e-5), so their band starts as one
   element; a MaNTA session's face-knot table gives every face.
+- **The edges, given** (`InverseBandOptions::psiEdges`, `[output]
+  MirrorBandPsiEdges`, a session's `band_psi_edges`): fractions of the band,
+  then all of the edges, and the ladder refines p alone. A MaNTA session's
+  are MaNTA's faces, which `meq.manta` hands over under `MirrorBandPsiBasis =
+  "elements"`. A session's decisions hold the edges with the counts: every
+  state, tangent, adapted generation and restart from its `.nc` is on them.
 - **The interface rows.** X is C¹ in ψ across a kink of F: ψ is C¹ in (R, Z)
   and the jump is in ψ_nn alone, so the lines' curvature, and with it the
   tangential slip of X_ψ, are continuous; X_ψψ is what jumps. So, as at σ's
@@ -238,7 +244,10 @@ grows as (N_ψ N_σ)³.
   `maxNodes − 1`). Each rung's delivered change is charged to the direction
   that rung refined, and the unresolved direction with the larger change is
   refined next, as the two directions are today. The tails' stop (no
-  delivered) refines p alone, on the largest element's tail.
+  delivered) refines p alone, on the largest element's tail. An element
+  starts at 5 nodes, and no rung is taken whose elements' LUs are over twice
+  one domain's at the cap in both directions, about 11 GB at 65: a direction
+  that would is held there, and the stop says it is unmet.
 - **The tangent holds the edges as fractions of the band.** A kink is a
   profile's knot in the profiles' argument Ψ, so it moves with the levels:
   the tangent to a change of the levels keeps each edge's place in the band,
@@ -247,23 +256,21 @@ grows as (N_ψ N_σ)³.
   resolve what Chebyshev cannot (gf1-jump's edge lines' dV′/dψ: elements
   agree to 1e-5, Chebyshev at its cap 1e-3 away); on smooth data Chebyshev is
   cheaper for the same error, and equal elements leave the band's edge layer
-  to the edge splits. The ladder as built is memory-bound: its p direction
-  refines every element's nodes together (33 nodes an element on the shipped
-  mirrors, 4.7 GB), and on gf1-jump's ~50 kink edges it stops at 17 nodes and
-  σ17. At 1e-4 neither basis closes the delivered stop at the data's own
+  to the edge splits. At 1e-4 neither basis closes the delivered stop at the data's own
   error: σ, which both share, converges algebraically in dL/dψ and dz/dψ
   (σ33's error ~9e-5 and 1.5e-4 on the shipped mirrors), and its 17-to-33
-  change understates it 2 to 3 times. Open: p per element, σ before p on the
-  ladder's first tie, the equation on the interface's left line, and the
+  change understates it 2 to 3 times.
+- **At a session's fixed counts, edges at the faces (M-829):** 7 nodes an
+  element on 8 cells hold every line slot to 1e-4, dV′/dψ included, for about
+  the time of 25 in one domain, which is 2e-2 away in dV′/dψ and at 65 still
+  8e-3. From 16 cells 5 nodes are within 4e-4.
+- **Open:** σ's algebraic rate in dL/dψ and dz/dψ, which caps both bases at
+  tight targets; whether elements are a MaNTA session's default (Chebyshev at
+  25 is); p per element, which edges at the breaks leave little to gain from,
+  every element then converging alike; the equation on the interface's left line, and the
   penalty for a line on an interface on gf1-jump (1e-4 at 9 nodes, not
-  explained).
-  **Next (the user, 2026-12-16): σ's algebraic rate first.** It caps both
-  bases, so measure why σ converges algebraically in dL/dψ and dz/dψ (the
-  throat or the ends, presumably) and fix that; elements in ψ stay on this
-  branch, selectable, Chebyshev the default, until it is done.
-- **Not in the prototype:** a session freezing an element axis (the frozen
-  counts are Chebyshev's; a session refuses elements by name); single
-  precision (deferred by the user); p per element.
+  explained); edges at the breaks of a closure's own tables, which are given
+  by hand; single precision (deferred by the user).
 
 **The measurements that decide** (MEASUREMENTS, before any default changes):
 on gf1-jump a14 (MB-1's `k3-h0.1-a14`, `--mesh-ready`), both shipped mirrors

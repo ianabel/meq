@@ -2971,6 +2971,9 @@ namespace meq
 	{
 		std::size_t const start = options.startNodes > 0 ? options.startNodes : inverseBandStartNodes;
 		std::size_t const cap = options.maxNodes > 0 ? options.maxNodes : inverseBandMaxNodes;
+		// psi's own first count, an element's where it is elements.
+		bool const elements = options.psiBasis == BandPsiBasis::Elements;
+		std::size_t const psiStart = elements && options.startNodes == 0 ? inverseBandElementStartNodes : start;
 		double const tolerance = options.tailTolerance > 0.0 ? options.tailTolerance
 		                                                  : 1.0e-2*( options.accuracyTarget > 0.0 ? options.accuracyTarget
 		                                                                                           : bandAccuracyTarget );
@@ -3000,8 +3003,33 @@ namespace meq
 		std::size_t const maxSplits = options.maxEdgeSplits > 0
 			? options.maxEdgeSplits
 			: static_cast<std::size_t>( std::floor( std::log2( static_cast<double>( cap - 1 ) ) ) );
+		// Whether a rung may be taken: its counts within the caps and, with
+		// elements, their LUs within twice one domain's at the cap in both
+		// directions. An element's grows as the square of its nodes, so many of
+		// them at the caps are not one machine's (40 at 33 by 65, 60 GB).
+		auto allowed = [ & ]( InverseBandOptions const &counts )
+		{
+			if ( ( freePsi && counts.psiNodes > cap ) || ( freeSigma && counts.sigmaNodes > cap ) )
+				return false;
+			if ( !elements )
+				return true;
+			double const count = static_cast<double>( inverseBandPsiEdges( problem, counts ).size() - 1 );
+			double const side = static_cast<double>( counts.psiNodes )*static_cast<double>( counts.sigmaNodes );
+			double const whole = static_cast<double>( cap )*static_cast<double>( cap );
+			return count*side*side <= 2.0*whole*whole;
+		};
+		auto refined = []( InverseBandOptions counts, bool inPsi, bool inSigma, bool inSplits )
+		{
+			if ( inPsi )
+				counts.psiNodes = 2*counts.psiNodes - 1;
+			if ( inSigma )
+				counts.sigmaNodes = 2*counts.sigmaNodes - 1;
+			if ( inSplits )
+				++counts.psiEdgeSplits;
+			return counts;
+		};
 		InverseBandOptions rung = options;
-		rung.psiNodes = freePsi ? start : options.psiNodes;
+		rung.psiNodes = freePsi ? psiStart : options.psiNodes;
 		rung.sigmaNodes = freeSigma ? start : options.sigmaNodes;
 		if ( freeSplits )
 			rung.psiEdgeSplits = 0;
@@ -3019,14 +3047,14 @@ namespace meq
 		auto grow = [ & ]( InverseBandOptions &counts )
 		{
 			bool grown = false;
-			if ( freePsi && 2*counts.psiNodes - 1 <= cap )
+			if ( freePsi && allowed( refined( counts, true, false, false ) ) )
 			{
-				counts.psiNodes = 2*counts.psiNodes - 1;
+				counts = refined( counts, true, false, false );
 				grown = true;
 			}
-			if ( freeSigma && 2*counts.sigmaNodes - 1 <= cap )
+			if ( freeSigma && allowed( refined( counts, false, true, false ) ) )
 			{
-				counts.sigmaNodes = 2*counts.sigmaNodes - 1;
+				counts = refined( counts, false, true, false );
 				grown = true;
 			}
 			return grown;
@@ -3193,12 +3221,17 @@ namespace meq
 			// A tail is read only from a direction's second rung on: at the
 			// first its last coefficients are too few to say the decay has set
 			// in, and a slot reads many times them.
-			std::size_t const second = std::min( 2*start - 1, cap );
-			bool refinePsi = freePsi && rung.psiNodes < second;
-			bool refineSigma = freeSigma && rung.sigmaNodes < second;
+			std::size_t const second = std::min( 2*start - 1, cap ), psiSecond = std::min( 2*psiStart - 1, cap );
+			bool const psiMay = freePsi && allowed( refined( rung, true, false, false ) );
+			bool const sigmaMay = freeSigma && allowed( refined( rung, false, true, false ) );
+			bool refinePsi = psiMay && rung.psiNodes < psiSecond;
+			bool refineSigma = sigmaMay && rung.sigmaNodes < second;
+			// Both at once where both fit; else the one that is left waits.
+			if ( refinePsi && refineSigma && !allowed( refined( rung, true, true, false ) ) )
+				refineSigma = false;
 			bool const early = refinePsi || refineSigma;
 			bool refineSplits = !early && freeSplits && splitChange > deliveredTolerance
-			                    && rung.psiEdgeSplits < maxSplits;
+			                    && rung.psiEdgeSplits < maxSplits && allowed( refined( rung, false, false, true ) );
 			if ( delivering )
 			{
 				// Every free direction reaches its second rung, as above; then
@@ -3208,25 +3241,25 @@ namespace meq
 				bool const psiAsks = freePsi && psiChange > deliveredTolerance;
 				bool const sigmaAsks = freeSigma && sigmaChange > deliveredTolerance;
 				// (psi has a direction left while its edge elements split.)
-				bool const psiHeld = psiAsks && 2*rung.psiNodes - 1 > cap && !freeSplits;
-				bool const sigmaHeld = sigmaAsks && 2*rung.sigmaNodes - 1 > cap;
-				refinePsi = refinePsi || ( psiAsks && !psiHeld
+				bool const psiHeld = psiAsks && !psiMay && !freeSplits;
+				bool const sigmaHeld = sigmaAsks && !sigmaMay;
+				refinePsi = refinePsi || ( psiAsks && psiMay
 				                           && !( sigmaHeld && foreseenUnder( psiChange, psiBefore, sigmaChange ) ) );
-				refineSigma = refineSigma || ( sigmaAsks && !sigmaHeld
+				refineSigma = refineSigma || ( sigmaAsks && sigmaMay
 				                               && !( psiHeld && foreseenUnder( sigmaChange, sigmaBefore, psiChange ) ) );
 			}
 			else
 			{
 				refinePsi = refinePsi
-				            || ( !psiResolved && !stalledPsi && here.psiTail > tolerance && 2*rung.psiNodes - 1 <= cap );
+				            || ( !psiResolved && !stalledPsi && here.psiTail > tolerance && psiMay );
 				refineSigma = refineSigma
 				              || ( !sigmaResolved && !stalledSigma && here.sigmaTail > tolerance
-				                   && 2*rung.sigmaNodes - 1 <= cap );
+				                   && sigmaMay );
 			}
 			// ONE DIRECTION A RUNG, THE FARTHER: doubling both multiplies the
 			// LU by 64, and the other's tail (or delivered change) is read
 			// again on the next rung.
-			if ( refinePsi && refineSigma && rung.psiNodes >= second && rung.sigmaNodes >= second )
+			if ( refinePsi && refineSigma && ( !early || !allowed( refined( rung, true, true, false ) ) ) )
 			{
 				bool const psiFarther = delivering ? psiChange >= sigmaChange : here.psiTail >= here.sigmaTail;
 				if ( psiFarther )
@@ -3246,13 +3279,7 @@ namespace meq
 			}
 			if ( !refinePsi && !refineSigma && !refineSplits )
 				break;
-			InverseBandOptions next = rung;
-			if ( refinePsi )
-				next.psiNodes = 2*rung.psiNodes - 1;
-			if ( refineSigma )
-				next.sigmaNodes = 2*rung.sigmaNodes - 1;
-			if ( refineSplits )
-				++next.psiEdgeSplits;
+			InverseBandOptions const next = refined( rung, refinePsi, refineSigma, refineSplits );
 			BandAxis const psiAxis = inverseBandPsiAxis( problem, next );
 			BandAxis const sigmaAxis = inverseBandSigmaAxis( next );
 			radius.assign( psiAxis.size()*sigmaAxis.size(), 0.0 );
@@ -3270,9 +3297,9 @@ namespace meq
 				}
 			try
 			{
-				InverseBandSolution refined = solveInverseBand( problem, next, radius, z );
-				spent.add( refined.timings );
-				solution = std::move( refined );
+				InverseBandSolution finer = solveInverseBand( problem, next, radius, z );
+				spent.add( finer.timings );
+				solution = std::move( finer );
 			}
 			catch ( std::runtime_error const & )
 			{
@@ -3298,8 +3325,10 @@ namespace meq
 			solution.deliveredTolerance = deliveredTolerance;
 			// The direction held at the cap, where the other stopped short of
 			// it for being lost under that one's change; else the larger.
-			bool const psiHeld = freePsi && psiChange > deliveredTolerance && 2*rung.psiNodes - 1 > cap && !freeSplits;
-			bool const sigmaHeld = freeSigma && sigmaChange > deliveredTolerance && 2*rung.sigmaNodes - 1 > cap;
+			bool const psiHeld = freePsi && psiChange > deliveredTolerance && !freeSplits
+			                     && !allowed( refined( rung, true, false, false ) );
+			bool const sigmaHeld = freeSigma && sigmaChange > deliveredTolerance
+			                       && !allowed( refined( rung, false, true, false ) );
 			bool const psiReported = psiHeld != sigmaHeld ? psiHeld : psiChange >= ( freeSigma ? sigmaChange : 0.0 );
 			if ( freeSplits && splitChange > deliveredTolerance && splitChange >= ( freeSigma ? sigmaChange : 0.0 )
 			     && splitChange >= psiChange )

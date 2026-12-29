@@ -35677,3 +35677,59 @@ from one to the next. L1, the change of each from 33 to 65 `ψ` nodes, and from 
 
 On data that are smooth, the circle's closed form, the same band reaches 1e-9 (M-605). So a
 share of 5e-8 asks the counts for what the mesh has not resolved.
+
+### M-829
+
+**ELEMENTS IN `ψ` AT THE FACES WHERE THE PROFILES BREAK: 25 TO 200 TIMES NEARER IN `dV′/dψ`
+THAN ONE CHEBYSHEV DOMAIN AT 25, FOR ABOUT ITS TIME.** EC2 node beside other load, half band.
+
+**A MaNTA session** (`meq.manta`, the shipped rotating mirror at `k = 2`, contents on equal
+cells at transport degree 2, whose profiles' second derivatives jump at every face), four
+threads: the first solve, a warm one 1% to 3% of the contents away, and the lines' largest
+difference from 9 nodes an element by `σ` 49, relative to each slot's largest. `n` is `ψ`
+nodes, an element's where there are any; `σ` 25:
+
+| cells | band | first, s | warm, s | `V′` | `dV′/dψ` | `dR/dψ` | `dB/dψ` |
+|---|---|---|---|---|---|---|---|
+| 8 | one domain, 25 | 2.4 | 0.85 | 7e-5 | 2e-2 | 8e-5 | 1e-4 |
+| 8 | one domain, 65 | | | 8e-6 | 8e-3 | 5e-5 | 3e-5 |
+| 8 | elements, 5 | 2.2 | 0.78 | 1e-3 | 3e-3 | 1e-3 | 3e-3 |
+| 8 | elements, 7 | 2.7 | 0.9 to 1.05 | 7e-5 | 1e-4 | 9e-5 | 5e-5 |
+| 8 | elements, 9 | 3.3 | 1.05 | 2e-7 | 2e-5 | 4e-5 | 8e-6 |
+| 16 | one domain, 25 | 3.0 | 1.5 | 5e-5 | 1e-2 | 5e-5 | 1e-4 |
+| 16 | elements, 5 | 5.0 | 1.7 | 2e-4 | 4e-4 | 2e-4 | 1e-4 |
+| 16 | elements, 7 | 6.0 | 2.1 | 4e-6 | 2e-5 | 4e-5 | 8e-6 |
+
+The times are one take at 16 cells, two at 8.
+
+**M-825's cases at fixed counts**, 2 threads, the band's own dense solve, nine lines, against
+16 elements of 9 by `σ` 33. The closure's edges are at `k/16`, `n_D T`'s knots; its `B_mid`, linear
+between the rows of a finer table, keeps its kinks inside the elements:
+
+| band | `σ` | `skew`, s | `dV′/dψ` | `dR/dψ` | closure, s | `dV′/dψ` | `dR/dψ` |
+|---|---|---|---|---|---|---|---|
+| one domain, 25 | 25 | 0.33 | 4e-6 | 9e-7 | 0.33 | 6e-3 | 3e-4 |
+| one domain, 65 | 33 | 12.0 | 3e-7 | 3e-8 | 10.7 | 3e-4 | 2e-5 |
+| 8 elements of 7 | 25 | 0.11 | 4e-5 | 4e-5 | 0.11 | 8e-4 | 3e-4 |
+| 8 elements of 9 | 33 | 0.59 | 2e-6 | 2e-6 | 0.41 | 3e-5 | 1e-5 |
+| 16 elements of 7 | 33 | 0.73 | 6e-7 | 2e-6 | 0.48 | 3e-5 | 1e-5 |
+
+With `B_mid` a quintic spline, 7 and 9 nodes agree to 1e-6 in `dV′/dψ`, where one domain's 57
+and 65 are 9e-4 apart. On smooth profiles one domain is the nearer for its size.
+
+**The derived counts**, `[accuracy] Target` 1e-4, 3 threads: an element's ladder starts at 5.
+
+| case | band | ends at | s | peak, GB | last change |
+|---|---|---|---|---|---|
+| `skew` | one domain | 65 by 33 | 3.5 | | met |
+| `skew` | 8 elements | 17 by 33 | 0.9 | 1.2 | met |
+| closure | one domain | 65 by 33 | 6.6 | | 3.5e-3, `dV′/dψ` in `ψ` |
+| closure | 16 elements | 17 by 65 | 18 | 7.1 | 5.1e-4, `dz/dψ` in `σ` |
+| closure | 102 from the kinks | 17 by 33 | 34 | 11.8 | 7.0e-3, `dz/dψ` in `σ` |
+
+With the edges given `ψ` closes (9 to 17 moves the closure 3.8e-5, then nothing is left above
+`σ`), and what is left is `σ`'s: 17 to 33 moves `dz/dψ` 7.0e-3, 33 to 65 5.1e-4.
+
+**The storage.** 16 elements of 17 by `σ` 65 peak at 6.4 GB, of 33 by 65 at 25 GB; one domain of
+65 by 65 at 2.6 GB. So with elements no rung is taken whose LUs are over twice one domain's
+at the cap in both directions.

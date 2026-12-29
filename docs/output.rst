@@ -1114,7 +1114,10 @@ never interpolated between. The band's own counts are derived from its expansion
 coefficients, finer until the last ones are negligible or until the band is
 resolved past the error of the solved flux it is bounded by; the group's
 attributes ``band_psi_nodes``, ``band_sigma_nodes`` (a half) and
-``band_sigma_domains`` say what it settled at, ``field_degree`` the degree of
+``band_sigma_domains`` say what it settled at, ``band_psi_edges``, where the
+band is elements in :math:`\psi` (``[output] MirrorBandPsiBasis``), their
+interior edges in :math:`\psi_N`, each element of ``band_psi_nodes``;
+``field_degree`` the degree of
 :math:`B`'s fit along each line, and ``geometry`` is ``"inverse
 band"``. Where the band cannot be solved — a fold of the map, a level no ray
 reaches — the run says why and the file is not written, as for a closed

@@ -416,6 +416,9 @@ namespace meq
 	/// them zero (InverseBandOptions::startNodes, maxNodes).
 	inline constexpr std::size_t inverseBandStartNodes = 9;
 	inline constexpr std::size_t inverseBandMaxNodes = 65;
+	/// The first count in psi where it is an element's, which holds a part of
+	/// the band with no break in it (MEASUREMENTS.md M-829).
+	inline constexpr std::size_t inverseBandElementStartNodes = 5;
 
 	struct InverseBandSolution;
 
@@ -492,9 +495,10 @@ namespace meq
 		/// not refined further. Derived: a tenth, and a quarter.
 		double gapFraction = 0.0;
 		double gapHold = 0.0;
-		/// The ladder's first count. Derived: 9.
+		/// The ladder's first count. Derived: 9, an element's in psi 5.
 		std::size_t startNodes = 0;
-		/// Its largest. Derived: 65, four rungs from 9.
+		/// Its largest. Derived: 65, four rungs from 9. With elements neither direction is refined past twice the
+		/// storage of one domain at this count in both, about 11 GB at 65.
 		std::size_t maxNodes = 0;
 
 		/// Domains in sigma, each of sigmaNodes nodes, patched C^1 at equal

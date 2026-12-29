@@ -34,16 +34,7 @@ namespace meq
 			double const width = axis.nodes.back() - axis.nodes.front();
 			for ( std::size_t left : axis.interfaces )
 				if ( std::abs( psi - axis.nodes[ left ] ) <= 64.0*std::numeric_limits<double>::epsilon()*std::abs( width ) )
-				{
-					if ( char const *side = std::getenv( "MEQ_PROBE_ACROSS" ) ) // PROBE: left, right or mean
-					{
-						if ( side[ 0 ] == 'l' )
-							return values[ left ];
-						if ( side[ 0 ] == 'm' )
-							return 0.5*( values[ left ] + values[ left + 1 ] );
-					}
 					return values[ left + 1 ];
-				}
 			return chebyshevInterpolate( axis, values, psi );
 		}
 

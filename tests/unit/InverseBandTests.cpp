@@ -2014,6 +2014,50 @@ BOOST_AUTO_TEST_CASE( theElementsLadderStopsWhereTheDeliveredQuantitiesMeetTheTa
 	}
 }
 
+/// ELEMENTS' OWN COUNTS AND THE LADDER'S SIZE: unsaid, an element starts at
+/// inverseBandElementStartNodes, and no rung's elements take more than twice the storage one domain's takes at the
+/// cap in both directions; the direction that would is held there, unmet.
+BOOST_AUTO_TEST_CASE( theElementsLadderIsBoundedInStorage )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = band.problem();
+	// A delivered quantity neither direction settles.
+	auto const never = []( meq::InverseBandSolution const &solution )
+	{
+		return std::vector<std::vector<double>>{
+			{ 1.0 + 1.0/static_cast<double>( solution.psiAxis.size() ) + 1.0/static_cast<double>( solution.sigmaAxis.size() ) } };
+	};
+	auto const equalEdges = []( std::size_t elements )
+	{
+		std::vector<double> edges;
+		for ( std::size_t e = 1; e < elements; ++e )
+			edges.push_back( static_cast<double>( e )/static_cast<double>( elements ) );
+		return edges;
+	};
+	meq::InverseBandOptions options;
+	options.psiBasis = meq::BandPsiBasis::Elements;
+	options.sigmaDomains = 1;
+	options.accuracyTarget = 1.0e-9;
+	options.delivered = never;
+	options.psiEdges = equalEdges( 2 );
+	options.sigmaNodes = 9;
+	meq::InverseBandSolution const few = meq::solveInverseBand( problem, options, rays() );
+	BOOST_TEST( few.rungs.front().psiNodes == meq::inverseBandElementStartNodes );
+	BOOST_TEST( few.rungs.back().psiNodes == meq::inverseBandMaxNodes );
+
+	options.psiEdges = equalEdges( 20 );
+	options.sigmaNodes = 0;
+	options.maxNodes = 17;
+	meq::InverseBandSolution const many = meq::solveInverseBand( problem, options, rays() );
+	BOOST_TEST( many.rungs.size() > 1u );
+	for ( meq::InverseBandRung const &rung : many.rungs )
+	{
+		double const side = static_cast<double>( rung.psiNodes*rung.sigmaNodes ), whole = 17.0*17.0;
+		BOOST_TEST( 20.0*side*side <= 2.0*whole*whole );
+	}
+	BOOST_TEST( many.unmetDeliveredChange > many.deliveredTolerance );
+}
+
 BOOST_AUTO_TEST_CASE( printConvergence, *boost::unit_test::disabled() )
 {
 	CircleBand const band;
