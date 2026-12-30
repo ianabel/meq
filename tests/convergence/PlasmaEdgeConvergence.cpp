@@ -138,10 +138,10 @@ namespace
 	 *   PE-0's subdomain            psi_h 1000 (831; 9.2e5), q_h 2500 (1906; 8.5e5),
 	 *                               psi* 600 (499; 2612)
 	 *
-	 * The fitted rectangle's psi* is the one with little room: its double
-	 * column reaches its own floor at n = 32 (the pair rate 4.90 beside the
-	 * column's 4.99), and every one of its single errors is already at the
-	 * floor, so in single that case asserts nothing.
+	 * The fitted rectangle's psi* is the one with little room: in double it is
+	 * at its own floor at n = 32 and k = 3, so that column stops at n = 24, and
+	 * every one of its single errors is already at the floor, so in single that
+	 * case asserts nothing.
 	 */
 	struct FloorMultiples
 	{
@@ -3642,11 +3642,12 @@ namespace
  */
 BOOST_AUTO_TEST_CASE( theSamePlasmaOnAFittedDomainIsCleanAtEveryVanishingOrder )
 {
-	std::vector<int> const meshes = { 8, 16, 32 };
-
 	for ( int k : { 2, 3 } )
 		for ( int j = 0; j <= 2; ++j )
 		{
+			// At k = 3 the ladder stops at n = 24: at n = 32 psi*'s error is
+			// 2e-14 to 4e-14, half of it the solve's round-off.
+			std::vector<int> const meshes = k == 2 ? std::vector<int>{ 8, 16, 32 } : std::vector<int>{ 6, 12, 24 };
 			PlasmaEdge const eq( j );
 			std::printf( "\n  a FITTED rectangle inside the plasma, j = %d, k = %d\n"
 			             "    %3s %5s %9s %13s %13s %13s   %6s %6s %6s\n",

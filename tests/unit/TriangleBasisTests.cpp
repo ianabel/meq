@@ -5,7 +5,7 @@
 // k = 6, and MFEM's own LU solve loses that much too, so the two are held
 // together to round-off up to k = 5, RT_3 for the vector element, and, at every
 // order, each to the polynomials it must reproduce: the explicit form no worse
-// than four times MFEM's.
+// than MFEM's.
 
 #define BOOST_TEST_MODULE TriangleBasisTests
 #include <boost/test/unit_test.hpp>
@@ -96,7 +96,7 @@ BOOST_AUTO_TEST_CASE( theL2TriangleIsMfems )
 			at( outside );
 			std::printf( "  L2 k = %d, basis %d: values %.1e, slopes %.1e; a polynomial missed by %.1e, MFEM's by "
 			             "%.1e\n", k, type, value, slope, ownMiss, theirMiss );
-			BOOST_TEST( ownMiss <= 4.0*theirMiss + 20.0*eps );
+			BOOST_TEST( ownMiss <= theirMiss + 4.0*eps );
 			if ( k > 5 )
 				continue;
 			BOOST_TEST( value <= 100.0*eps );
@@ -148,7 +148,7 @@ BOOST_AUTO_TEST_CASE( theRaviartThomasTriangleIsMfems )
 		}
 		std::printf( "  RT k = %d: values %.1e, divergence %.1e; a field missed by %.1e, MFEM's by %.1e\n", k, value,
 		             slope, ownMiss, theirMiss );
-		BOOST_TEST( ownMiss <= 4.0*theirMiss + 20.0*eps );
+		BOOST_TEST( ownMiss <= theirMiss + 4.0*eps );
 		if ( k > 3 )
 			continue;
 		BOOST_TEST( value <= 200.0*eps );
