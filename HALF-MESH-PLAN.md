@@ -27,20 +27,21 @@ refused beside a box.
 
 ## 2. What it is worth
 
-**About 0.6 of the one-thread wall time on the thermal case, and no better on
-the closure.** Two measurements, in instructions, which a busy node does not
-move:
+**About 0.6 of the one-thread cost on the thermal case; on the closure
+between 0.55 and 0.9, not settled without a prototype.** In instructions,
+which a busy node does not move:
 
 * The thermal (skew) mirror at `k = 3` on two graded meshes, one Newton step
-  each: 6.38e9 on 992 elements and 9.07e9 on 1554, so 4.8e6 an element and
-  1.6e9 that does not follow the count. At half of 1554 elements that is
-  5.3e9, **0.59 of the whole**.
-* The closure's slope between two meshes, 4.4e6 an element at `k = 2` and
-  7.9e6 at `k = 3`, gives 0.81 and 0.74. That is an upper bound on the ratio:
-  the mesh with more elements has them outside the plasma, where one costs
-  less, and a half mesh halves the dear ones too. What does not halve there
-  is the midplane's own work, the panels, the crossing tables and the knots'
-  columns, 10 to 15% of the run, which puts the lower bound near 0.55.
+  each: 5.68e9 on 992 elements and 8.09e9 on 1554, so 4.3e6 an element and
+  1.4e9 that does not follow the count. At half of 1554 elements that is
+  4.8e9, **0.59 of the whole**.
+* The closure's slope between a graded and a uniform mesh, three steps each,
+  is 2.1e6 an element at `k = 2` (786 and 1178 elements) and 4.0e6 at `k = 3`
+  (872 and 1178), which would make the half 0.89 and 0.85. That overstates the
+  ratio: the uniform mesh's extra elements are outside the plasma, where one
+  costs least, and a half mesh halves the dear ones too. What does not halve
+  is the midplane's own work, its runs, panels, fields and crossing tables,
+  about 9% of the run, and the set-up, which puts the lower bound near 0.55.
 
 At 4 and 8 threads the saving is smaller, since the half mesh is half the
 parallel width and the serial legs stand. The same factor applies to memory
