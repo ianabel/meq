@@ -317,7 +317,8 @@ rather than a size:
 
 ``Target`` is the largest error of :math:`\psi`, relative to the flux between
 the two labels. The relation is calibrated with a margin of two on a family of
-mirrors at this machine's proportions; it is not a bound. Compare against a
+mirrors at one machine's proportions, for targets of 1e-5 and looser; it is not
+a bound, and below 1e-5 expect to miss it. Compare against a
 smaller ``Target`` on your own case.
 
 * **Choose the degree for the target**: 2 at 1e-3, 3 at 1e-4, 4 below. Elements
