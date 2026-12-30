@@ -57,8 +57,10 @@ OMP, MKL and OpenBLAS all set to it.
 
 ON A SHARED MACHINE the gates are the caller's to set: `--quiet` past any load
 and `--idle` at the cores that must be free, less than which it waits, with
-`--threads` no more than those. Every row carries the cores busy before it, and
-such times are the shared machine's, not an idle one's.
+`--threads` no more than those. Every row carries the cores busy before it and
+the cores others kept busy during it (`others`), and
+such times are the shared machine's, not an idle one's. `--retakes` takes a run
+again where others were busy, for idle times on a machine that is not always.
 
     cd /home/ian/projects/meq/source
     tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_geq.py --case double
@@ -462,6 +464,15 @@ def busy_cores(window=2.0):
     return cores*(1.0 - (idle1 - idle0)/(total1 - total0))
 
 
+def cpu_seconds():
+    """The machine's busy CPU seconds so far, and this process's children's."""
+    with open("/proc/stat") as handle:
+        fields = [float(x) for x in handle.readline().split()[1:9]]
+    own = os.times()
+    return ((sum(fields) - fields[3] - fields[4])/os.sysconf("SC_CLK_TCK"),
+            own.children_user + own.children_system + own.user + own.system)
+
+
 def wait_for_idle(threshold, timeout):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -597,6 +608,13 @@ def main(argv=None):
                     help="repeats for any run whose first take exceeds 120 s")
     ap.add_argument("--quiet", type=float, default=0.5,
                     help="load average to wait under ONCE, before anything runs")
+    ap.add_argument("--patience", type=float, default=600.0,
+                    help="how long, s, to wait for --idle before each run before "
+                         "running anyway")
+    ap.add_argument("--retakes", type=int, default=0,
+                    help="how often to take a run again whose clock overlapped "
+                         "another job: more than --idle cores busy, over the run, "
+                         "outside it. Each row carries them as `others`")
     ap.add_argument("--idle", type=float, default=0.5,
                     help="busy cores, from /proc/stat over 2 s, to wait under "
                          "before each run")
@@ -730,26 +748,34 @@ def main(argv=None):
             key = json.dumps([arm, cfg], sort_keys=True)
             if repeat >= args.repeats_slow and key in slow:
                 continue
-            if not wait_for_idle(args.idle, 600):
-                print("  (the machine never went idle; running anyway, and saying so)")
-            load = busy_cores()
-            if arm in GEQ_ARMS:
-                tag = f"{arm}-{cfg['n']}-{cfg['rtol']:g}-t{cfg['threads']}-r{repeat}"
-                r = run_geq(case, os.path.join(out, tag), cfg["n"], cfg["rtol"],
-                            cfg["threads"], tag, arm)
-            elif arm == "meq-sized":
-                tag = f"{arm}-k{cfg['order']}-{cfg['target']:g}-t{cfg['threads']}-r{repeat}"
-                path, mesh_seconds = sized_mesh[cfg["order"], cfg["target"]]
-                r = run_meq(case, os.path.join(out, tag), path, 0, cfg["order"], cfg["threads"], tag,
-                            build=args.meq_build, device=args.meq_device, target=cfg["target"])
-            else:
-                tag = (f"{arm}-ps{cfg['plasma_size']:g}-L{cfg['level']}-k{cfg['order']}"
-                       f"-t{cfg['threads']}-r{repeat}")
-                r = run_meq(case, os.path.join(out, tag), ladder, cfg["level"], cfg["order"],
-                            cfg["threads"], tag, cfg["plasma_size"],
-                            args.meq_build, args.meq_device,
-                            "python" if arm.endswith("-py") else "binary")
-            row = dict(arm=arm, repeat=repeat, load=load, **cfg)
+            for take in range(args.retakes + 1):
+                if not wait_for_idle(args.idle, args.patience):
+                    print("  (the machine never went idle; running anyway, and saying so)")
+                load = busy_cores()
+                busy0, own0 = cpu_seconds()
+                began = time.perf_counter()
+                if arm in GEQ_ARMS:
+                    tag = f"{arm}-{cfg['n']}-{cfg['rtol']:g}-t{cfg['threads']}-r{repeat}"
+                    r = run_geq(case, os.path.join(out, tag), cfg["n"], cfg["rtol"],
+                                cfg["threads"], tag, arm)
+                elif arm == "meq-sized":
+                    tag = f"{arm}-k{cfg['order']}-{cfg['target']:g}-t{cfg['threads']}-r{repeat}"
+                    path, mesh_seconds = sized_mesh[cfg["order"], cfg["target"]]
+                    r = run_meq(case, os.path.join(out, tag), path, 0, cfg["order"], cfg["threads"], tag,
+                                build=args.meq_build, device=args.meq_device, target=cfg["target"])
+                else:
+                    tag = (f"{arm}-ps{cfg['plasma_size']:g}-L{cfg['level']}-k{cfg['order']}"
+                           f"-t{cfg['threads']}-r{repeat}")
+                    r = run_meq(case, os.path.join(out, tag), ladder, cfg["level"], cfg["order"],
+                                cfg["threads"], tag, cfg["plasma_size"],
+                                args.meq_build, args.meq_device,
+                                "python" if arm.endswith("-py") else "binary")
+                busy1, own1 = cpu_seconds()
+                others = max(0.0, busy1 - busy0 - (own1 - own0))/(time.perf_counter() - began)
+                if others <= args.idle:
+                    break
+                print(f"  ({tag} overlapped another job, {others:.1f} cores)", flush=True)
+            row = dict(arm=arm, repeat=repeat, load=load, others=others, **cfg)
             if arm not in GEQ_ARMS:
                 row["front"] = "python" if arm.endswith("-py") else "binary"
             if arm == "meq-sized":
