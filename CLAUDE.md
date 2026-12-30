@@ -659,6 +659,11 @@ src/meq/     the library: Run (one run of meq, which every front end
              INVERSE-EQUILIBRIUM-PLAN.md);
              ConductorStore (psi_c on
              disk, MFEM-free, a CACHE at the solver's own points -- CS-C);
+             TriangleBasis (the solve's and the reconstruction's triangle
+             bases, MFEM's functions with T^-1 formed once; a stored
+             space is made by collectionNamed(), so the .nc is read on
+             the bases it was solved with), AffineMap (a straight
+             triangle's weight and point written out);
              DeviceBasis, AxisSearch, ResidentIterate, DeviceConductors
              (device routes);
              Crossings, StageChecksum (device instruments, not part of the

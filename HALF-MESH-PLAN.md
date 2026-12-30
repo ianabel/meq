@@ -27,7 +27,24 @@ refused beside a box.
 
 ## 2. What it is worth
 
-@GAIN@
+**About 0.6 of the one-thread wall time on the thermal case, and no better on
+the closure.** Two measurements, in instructions, which a busy node does not
+move:
+
+* The thermal (skew) mirror at `k = 3` on two graded meshes, one Newton step
+  each: 6.38e9 on 992 elements and 9.07e9 on 1554, so 4.8e6 an element and
+  1.6e9 that does not follow the count. At half of 1554 elements that is
+  5.3e9, **0.59 of the whole**.
+* The closure's slope between two meshes, 4.4e6 an element at `k = 2` and
+  7.9e6 at `k = 3`, gives 0.81 and 0.74. That is an upper bound on the ratio:
+  the mesh with more elements has them outside the plasma, where one costs
+  less, and a half mesh halves the dear ones too. What does not halve there
+  is the midplane's own work, the panels, the crossing tables and the knots'
+  columns, 10 to 15% of the run, which puts the lower bound near 0.55.
+
+At 4 and 8 threads the saving is smaller, since the half mesh is half the
+parallel width and the serial legs stand. The same factor applies to memory
+and to a session's every solve.
 
 ## 3. What it touches
 
@@ -41,6 +58,7 @@ refused beside a box.
 | conductors | `[conductors] UpDownSymmetric` states and checks the coils' symmetry; required. `ψ_c` stays the whole set's |
 | integrals | every one over the plasma or Γ is half the machine's: the prescribed current, content rows, `∫F/R`, the exterior-source fraction, stored energy, areas |
 | output | the grid is sampled at `|z|` with `B_R`'s sign turned. The mesh and coefficients in the `.nc` are the half's or are reflected; a restart, `meq-convert`, the VTK files and MaNTA's adapter read them. Reflecting on write keeps every reader and costs a copy |
+| transfer paths | a path from `Γ_h` to Γ beside the corner at `z = 0` must stay in the upper half, or its foot be reflected |
 | band | solved on the upper half under the same key already, from its own data |
 | adaptivity | none on the symmetric edge beyond its own face jump, twice `q · n` |
 
