@@ -191,6 +191,12 @@ namespace meq
 		double plasmaZMax = 0.0;
 		double plasmaSize = 0.0;
 
+		/// `SizeFromSource` -- size the box's elements from the configured
+		/// source on the vacuum's flux, to `[accuracy] Target`, in place of
+		/// one PlasmaSize (MESH-SIZING-PLAN.md, meq/MeshSizing.hpp). A box
+		/// mirror's.
+		bool sizeFromSource = false;
+
 		/// `LimiterR`, `LimiterZ`, `LimiterRadius` -- a circular limiter
 		/// FRAGMENTED IN rather than cut, so its edges are mesh faces, and
 		/// written as element attribute 20. That is what
@@ -1820,6 +1826,10 @@ namespace meq
 		int newtonMaxIterations = 20;
 		double newtonRelativeTolerance = 1.0e-8;
 		double newtonAbsoluteTolerance = 1.0e-12;
+		/// Whether the file gives either tolerance: beside `[mesh.generate]
+		/// SizeFromSource` a run that gives none stops by `[accuracy] Target`
+		/// (RunOptions::stopFollowsTarget).
+		bool newtonToleranceGiven = false;
 
 		// [solver] PlasmaSupportSweeps, PicardSweeps and PicardBlend are
 		// removed and refused by name (EDGE-NEWTON-PLAN.md, CE-5): the support

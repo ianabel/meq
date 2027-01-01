@@ -204,10 +204,16 @@ with every printed number looking exactly as it should.
    * - ``PlasmaRMin``, ``PlasmaRMax``, ``PlasmaZMin``, ``PlasmaZMax``
      - *none*
      - A box to refine inside, in the same four-bounds form ``[mesh]``'s own box
-       uses. All four go together with ``PlasmaSize``.
+       uses. All four go together with ``PlasmaSize`` or ``SizeFromSource``.
    * - ``PlasmaSize``
      - *none*
      - Element size in that box.
+   * - ``SizeFromSource``
+     - ``false``
+     - **A mirror's element sizes computed from its own source**, in
+       ``PlasmaSize``'s place, for the error ``[accuracy] Target`` asks of
+       :math:`\psi` over the flux between the labels:
+       :ref:`configuration-size-from-source`.
    * - ``LimiterR``, ``LimiterZ``, ``LimiterRadius``
      - *none*
      - A circular limiter **fragmented into** the geometry, so its edges are mesh
@@ -281,6 +287,63 @@ with every printed number looking exactly as it should.
        mirror and ``limited-tokamak-filament`` — measure it on your own
        machine. Refused under ``Model = "meshed"``, which already fragments
        every rectangle in.
+
+.. _configuration-size-from-source:
+
+.. rubric:: ``SizeFromSource``: a mirror's mesh sized from its own profiles
+
+``PlasmaSize`` is one number for the whole plasma box, and a mirror's source is
+nowhere near uniform in it. With ``SizeFromSource = true`` MEQ evaluates the
+file's own source on the coils' vacuum field, before any solve, and asks for
+small elements where the source changes quickly and large ones where it does
+not. The same accuracy then takes fewer elements, and a run asks for an accuracy
+rather than a size:
+
+.. code-block:: toml
+
+   [mesh.generate]
+   Tool = "halfdisc"
+   Radius = 3.4
+   Size = 0.4
+   PlasmaRMin = 0.0
+   PlasmaRMax = 0.75
+   PlasmaZMin = -1.5
+   PlasmaZMax = 1.5
+   SizeFromSource = true
+   AlignPlasma = true
+
+   [accuracy]
+   Target = 1.0e-3
+
+``Target`` is the largest error of :math:`\psi`, relative to the flux between
+the two labels. The relation is calibrated with a margin of two on a family of
+mirrors at one machine's proportions, for targets of 1e-5 and looser; it is not
+a bound, and below 1e-5 expect to miss it. Compare against a
+smaller ``Target`` on your own case.
+
+* **Choose the degree for the target**: 2 at 1e-3, 3 at 1e-4, 4 below. Elements
+  are never smaller than a twentieth of the labels' separation at
+  :math:`z = 0`, and where that is reached the generator prints that the mesh
+  may miss its target and that a higher ``PolynomialDegree`` is what reaches it.
+* **It sizes for** :math:`\psi`. The derivatives of what the field lines
+  deliver, :math:`\partial B/\partial\psi` above all, converge more slowly:
+  judge those on their own.
+* ``meq --mesh-command``, and so ``meq-run``, writes the sizes to
+  ``<File>.sizes`` beside the mesh and names them by a digest in the command, so
+  editing a profile in its own file makes ``meq-run`` make the mesh again.
+* **Newton stops at a hundredth of** ``Target``, relative, where the file gives
+  neither ``NewtonRelativeTolerance`` nor ``NewtonAbsoluteTolerance``, in
+  ``meq`` and ``meq.Equilibrium``. A ``meq.Session``, an adaptive loop, a
+  ``q``-driven or an inverse solve keep ``[solver]``'s.
+* A session whose contents are handed to it is sized by the profiles in its
+  file.
+
+It needs a normalised source with ``SupportShape = "box"``, ``[[coils]]``,
+``[boundary.electrode]`` and ``[boundary.limiter]`` as points,
+``AlignPlasma = true``, ``PolynomialDegree`` of at least 2 and an
+``[accuracy] Target``, and is refused without any of them, or beside
+``PlasmaSize``. A tokamak's normalised flux is not known before its solve, so it
+has no such mesh.
 
 .. note::
 
@@ -2964,7 +3027,9 @@ and the counts, is what the answer then is.
        working precision reaches.
 
 Each key beside ``Target`` replaces its derivation and leaves the others on
-the target. What does not follow it: ``[solver] NewtonRelativeTolerance`` and
+the target. A mirror's mesh follows it, and Newton's stop with it, where
+``[mesh.generate] SizeFromSource`` asks (:ref:`configuration-size-from-source`).
+What does not follow it otherwise: ``[solver] NewtonRelativeTolerance`` and
 ``NewtonAbsoluteTolerance``, requests in the residual's units with their own
 keys; ``[adaptivity] TargetError``, absolute in the estimator's norm; the
 resolution keys (``PolynomialDegree``, the mesh sizes, ``Modes``, the cut

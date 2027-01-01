@@ -16,6 +16,7 @@
 #include <memory>
 #include <string>
 
+#include "Anisotropy.hpp"
 #include "ClosureTable.hpp"
 #include "Coils.hpp"
 #include "ConductorField.hpp"
@@ -74,6 +75,15 @@ namespace meq
 	 * @throws ConfigError for a configuration without [[coils]].
 	 */
 	double innerExtensionRoom( Configuration const &config );
+
+	/// The [[coils]]' own field, the vacuum's flux: the filaments under
+	/// "filament", the rectangles otherwise. Never null, and empty where the
+	/// configuration has no coils.
+	std::shared_ptr<ConductorField const> vacuumField( Configuration const &config );
+
+	/// `[source.anisotropy]`'s Delta, its tables read, or null without one.
+	/// @throws ConfigError where a table cannot be read or reaches past the box.
+	std::unique_ptr<Anisotropy const> makeAnisotropy( SourceConfig const &config, std::string const &configFileName );
 
 	/// The configuration's options, as the extension takes them.
 	LabelExtensionOptions labelExtensionOptions( LabelExtensionConfig const &config );

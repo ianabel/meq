@@ -52,6 +52,7 @@ set(MEQ_UNIT_TESTS
 	InverseBandFieldTests
 	LabelExtensionTests
 	MaterialsTests
+	MeshSizingTests
 	NewtonTailTests
 	OutputTests
 	AxisSearchTests
@@ -1388,6 +1389,23 @@ if(TARGET meq_core AND TARGET meq AND TARGET meq-convert AND NOT _solver_index E
 	meq_add_split_test(ClosureMirror GROUPS ClosureMirrorLines ClosureMirrorPrescribed)
 endif()
 
+# SizedMirror: MESH-SIZING-PLAN.md, the mesh sized from the source meets its
+# target on two of geq's race cases, through meq-run and meq::Run.
+if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/SizedMirror.cpp")
+	add_executable(SizedMirror "convergence/SizedMirror.cpp")
+	target_include_directories(SizedMirror PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(SizedMirror PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(SizedMirror PRIVATE
+		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	add_dependencies(SizedMirror meq)
+	add_test(NAME SizedMirror COMMAND SizedMirror)
+	set_tests_properties(SizedMirror PROPERTIES ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
 # MirrorLabelExtension: SMOOTH-LABEL-EXTENSION-PLAN.md SL-1, gf1-jump's
 # inner label at the extension's rate through meq::Run, on meq-run's meshes.
 if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
@@ -1788,7 +1806,12 @@ if(TARGET _meq)
 	add_test(NAME PythonHeld
 		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
 			"${CMAKE_SOURCE_DIR}/tests/python/test_held.py")
-	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandTable PythonSession PythonHeld PROPERTIES
+	# PythonSizedMesh: [mesh.generate] SizeFromSource's mesh under the module
+	# (MESH-SIZING-PLAN.md), and the generator's refusals.
+	add_test(NAME PythonSizedMesh
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+			"${CMAKE_SOURCE_DIR}/tests/python/test_sized_mesh.py")
+	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandTable PythonSession PythonHeld PythonSizedMesh PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
 	# PythonMantaAdapter: meq.manta, MaNTA's EquilibriumModel over a
 	# content-driven session (MC-8, MEQ's half). Its registration case runs

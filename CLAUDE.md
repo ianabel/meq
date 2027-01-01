@@ -649,7 +649,9 @@ src/meq/     the library: Run (one run of meq, which every front end
              WarmStart, Output, StoredEquilibrium (the .nc read back as
              mesh and fields: the restart and meq-convert's input),
              Materials (the element material table and
-             its record, MFEM-free); CriticalPoints, FluxSurfaces, SurfaceAverage,
+             its record, MFEM-free); MeshSizing (MFEM-free: a mirror's
+             element sizes from its source on the vacuum field,
+             MESH-SIZING-PLAN.md); CriticalPoints, FluxSurfaces, SurfaceAverage,
              SurfaceFit, Zernike (the inversion); MirrorGeometry (MFEM-free)
              and MirrorExtraction (a box mirror's field lines traced, PY-5:
              the band's cross-check, and a session's until its swap);

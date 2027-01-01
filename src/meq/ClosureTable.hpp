@@ -95,6 +95,8 @@ namespace meq
 			AnisotropySlopes positionSlopes( double radius, double z, double psi ) const override;
 			Argument argument() const override;
 
+			ClosureTable const &table() const { return *data; }
+
 		private:
 			std::shared_ptr<ClosureTable const> data;
 			double share;

@@ -38,6 +38,7 @@
 #include "meq/BuildInfo.hpp"
 #include "meq/Coils.hpp"
 #include "meq/Config.hpp"
+#include "meq/MeshSizing.hpp"
 #include "meq/Run.hpp"
 #include "meq/SourceFactory.hpp"
 
@@ -45,8 +46,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -194,6 +198,28 @@ namespace
 		return quoted + "'";
 	}
 
+	/// [mesh.generate] SizeFromSource's table, beside the mesh it sizes.
+	std::string sizeTablePath( meq::Configuration const &config )
+	{
+		return config.getMesh().file + ".sizes";
+	}
+
+	/// Write it, and return its digest. The one thing --mesh-command writes:
+	/// every caller of the printed command then finds the table it names.
+	std::string writeSizeTable( meq::Configuration const &config )
+	{
+		meq::MeshSizeTable const table = meq::meshSizes( config );
+		std::filesystem::path const path( sizeTablePath( config ) );
+		if ( path.has_parent_path() )
+			std::filesystem::create_directories( path.parent_path() );
+		std::ofstream out( path );
+		table.write( out, meq::meshSizeNotes( config, table ) );
+		out.close();
+		if ( !out )
+			throw std::runtime_error( "[mesh.generate] SizeFromSource could not write its size table, " + path.string() );
+		return table.digest();
+	}
+
 	/**
 	 * THE GENERATOR'S ARGUMENT LIST, BUILT FROM THE CONFIGURATION.
 	 *
@@ -235,7 +261,9 @@ namespace
 	 * edited coil, and it is why the stamp holds the command rather than the
 	 * file's mtime.
 	 */
-	std::string meshCommand( meq::Configuration const &config )
+	///
+	/// @param sizes  the size table's digest under SizeFromSource, else empty.
+	std::string meshCommand( meq::Configuration const &config, std::string const &sizes )
 	{
 		meq::MeshGeneratorConfig const &g = config.getMesh().generate;
 
@@ -257,12 +285,23 @@ namespace
 		}
 		if ( g.plasmaGiven )
 		{
-			word( "--plasma" );
-			number( g.plasmaRMin );
-			number( g.plasmaZMin );
-			number( g.plasmaRMax - g.plasmaRMin );
-			number( g.plasmaZMax - g.plasmaZMin );
-			word( "--plasma-size" ); number( g.plasmaSize );
+			if ( sizes.empty() )
+			{
+				word( "--plasma" );
+				number( g.plasmaRMin );
+				number( g.plasmaZMin );
+				number( g.plasmaRMax - g.plasmaRMin );
+				number( g.plasmaZMax - g.plasmaZMin );
+				word( "--plasma-size" ); number( g.plasmaSize );
+			}
+			// THE SIZES THE SOURCE ASKS FOR, by file and by digest: the digest
+			// is what makes a profile edited in its own file a changed command,
+			// and so a stale stamp.
+			else
+			{
+				word( "--size-table" ); word( sizeTablePath( config ) );
+				word( "--size-digest" ); word( sizes );
+			}
 			// THE BOX AS GEOMETRY: its edges become element faces, which is
 			// what keeps a mirror's axial cutoff from capping the order.
 			// Beside a box support the ends are instead the planes, meshed
@@ -583,7 +622,10 @@ int main( int argc, char **argv )
 					"     box this driver builds itself.\n", argument.c_str() );
 				return Solved;
 			}
-			std::printf( "%s\n", meshCommand( query ).c_str() );
+			std::string sizes;
+			if ( query.getMesh().generate.sizeFromSource )
+				sizes = writeSizeTable( query );
+			std::printf( "%s\n", meshCommand( query, sizes ).c_str() );
 			return Solved;
 		}
 		catch ( meq::ConfigError const &error )
@@ -600,6 +642,7 @@ int main( int argc, char **argv )
 
 	meq::RunOptions options;
 	options.configPath = configPath;
+	options.stopFollowsTarget = true;
 	options.version = MEQ_VERSION;
 	options.deviceName = deviceName;
 	options.deviceGiven = deviceGiven;

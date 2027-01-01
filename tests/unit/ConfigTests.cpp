@@ -3407,6 +3407,55 @@ BOOST_AUTO_TEST_CASE( a_q_driven_run_names_exactly_one_scale_pin )
 }
 
 /*
+ * [mesh.generate] SizeFromSource (MESH-SIZING-PLAN.md): a box mirror's, off
+ * unless asked for, and refused wherever the rule has nothing to read -- psi_N
+ * is known before the solve only between two points of the coils' own field.
+ */
+BOOST_AUTO_TEST_CASE( the_sizes_from_the_source_are_a_box_mirrors_and_off_by_default )
+{
+	std::string const shipped = meq::test::shippedConfig( "tests/data/mirror-rotating.toml" );
+	auto const with = []( std::string text, std::vector<std::pair<std::string, std::string>> const & edits )
+	{
+		for ( auto const & [ from, to ] : edits )
+		{
+			std::size_t const at = text.find( from );
+			BOOST_TEST_REQUIRE( at != std::string::npos, "the file has no " << from );
+			text.replace( at, from.size(), to );
+		}
+		return text;
+	};
+	std::string const target = "\n[accuracy]\nTarget = 1.0e-3\n";
+	std::string const sized = with( shipped, { { "PlasmaSize = 0.1\n", "SizeFromSource = true\n" } } ) + target;
+
+	BOOST_TEST( !parse( shipped ).getMesh().generate.sizeFromSource );
+	BOOST_TEST( parse( shipped ).getMesh().generate.plasmaSize == 0.1 );
+	Configuration const asked = parse( sized );
+	BOOST_TEST( asked.getMesh().generate.sizeFromSource );
+	BOOST_TEST( asked.getMesh().generate.plasmaGiven );
+	BOOST_TEST( asked.getSolver().newtonToleranceGiven );
+	BOOST_TEST( !parse( with( sized, { { "NewtonRelativeTolerance = 1.0e-12\nNewtonAbsoluteTolerance = 1.0e-14\n", "" } } ) )
+	                 .getSolver().newtonToleranceGiven );
+
+	auto const refuses = []( std::string const & text, std::string const & why )
+	{
+		BOOST_CHECK_EXCEPTION( parse( text ), ConfigError, [ & ]( ConfigError const & e )
+		{
+			return e.getKey() == "mesh.generate.SizeFromSource" && std::string( e.what() ).find( why ) != std::string::npos;
+		} );
+	};
+	refuses( with( shipped, { { "PlasmaSize = 0.1\n", "PlasmaSize = 0.1\nSizeFromSource = true\n" } } ) + target, "PlasmaSize" );
+	refuses( with( shipped, { { "PlasmaSize = 0.1\n", "SizeFromSource = true\n" } } ), "Target" );
+	refuses( with( sized, { { "PolynomialDegree = 2", "PolynomialDegree = 1" } } ), "PolynomialDegree" );
+
+	// Not a mirror: the plasma's flux is the solve's.
+	refuses( "[mesh]\nFile = \"machine.msh\"\n[mesh.generate]\nTool = \"halfdisc\"\nRadius = 2.6\nSize = 0.18\n"
+	         "PlasmaRMin = 0.75\nPlasmaRMax = 1.95\nPlasmaZMin = -0.80\nPlasmaZMax = 0.80\nSizeFromSource = true\n"
+	         "[discretisation]\nPolynomialDegree = 2\n[source]\nType = \"mhd\"\nNormalised = true\nPsiAxis = 0.1\n"
+	         "PPrimeFile = \"" + exampleData( "fb-pprime.dat" ) + "\"\nGGPrimeFile = \"" + exampleData( "fb-ggprime.dat" )
+	         + "\"\n" + target, "SupportShape" );
+}
+
+/*
  * `[mesh.generate]` -- THE MESH AS A BUILD PRODUCT, AND WHAT THAT LETS THE
  * SCHEMA CHECK THAT IT OTHERWISE COULD NOT.
  *

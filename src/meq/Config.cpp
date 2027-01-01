@@ -1985,7 +1985,7 @@ namespace meq
 				Table generate( mesh, "generate", sourceName, false );
 				generate.rejectUnknownKeys( { "Tool", "Radius", "Size", "Order", "CoilSize",
 				                              "PlasmaRMin", "PlasmaRMax", "PlasmaZMin", "PlasmaZMax",
-				                              "PlasmaSize", "LimiterR", "LimiterZ", "LimiterRadius",
+				                              "PlasmaSize", "SizeFromSource", "LimiterR", "LimiterZ", "LimiterRadius",
 				                              "Vessel", "Transition", "Check",
 				                              "Symmetric", "AlignPlasma", "AlignConductors" } );
 
@@ -2065,7 +2065,10 @@ namespace meq
 					// so one file never carries two meanings of four numbers.
 					bool const boxGiven = generate.has( "PlasmaRMin" ) || generate.has( "PlasmaRMax" )
 					                      || generate.has( "PlasmaZMin" ) || generate.has( "PlasmaZMax" );
-					g.plasmaGiven = boxGiven || generate.has( "PlasmaSize" );
+					g.sizeFromSource = generate.getBooleanOr( "SizeFromSource", false );
+					if ( g.sizeFromSource && generate.has( "PlasmaSize" ) )
+						generate.fail( "SizeFromSource", "sizes the plasma's elements from the source, and PlasmaSize gives them one size: remove one of the two" );
+					g.plasmaGiven = boxGiven || g.sizeFromSource || generate.has( "PlasmaSize" );
 					if ( g.plasmaGiven )
 					{
 						// BOTH OR NEITHER, for halfdisc.py's own reason: a
@@ -2075,7 +2078,8 @@ namespace meq
 						g.plasmaRMax = generate.getFloat( "PlasmaRMax" );
 						g.plasmaZMin = generate.getFloat( "PlasmaZMin" );
 						g.plasmaZMax = generate.getFloat( "PlasmaZMax" );
-						g.plasmaSize = generate.getFloat( "PlasmaSize" );
+						if ( !g.sizeFromSource )
+							g.plasmaSize = generate.getFloat( "PlasmaSize" );
 
 						if ( g.plasmaRMin < 0.0 )
 							generate.fail( "PlasmaRMin", "must not be negative: R is a cylindrical radius" );
@@ -2083,7 +2087,7 @@ namespace meq
 							generate.fail( "PlasmaRMax", "must be greater than PlasmaRMin" );
 						if ( g.plasmaZMax <= g.plasmaZMin )
 							generate.fail( "PlasmaZMax", "must be greater than PlasmaZMin" );
-						if ( !( g.plasmaSize > 0.0 ) )
+						if ( !g.sizeFromSource && !( g.plasmaSize > 0.0 ) )
 							generate.fail( "PlasmaSize", "the element size in the refined box must be positive" );
 					}
 
@@ -3021,6 +3025,7 @@ namespace meq
 			solverOptions.newtonMaxIterations = solver.getIntegerOr( "NewtonMaxIterations", solverOptions.newtonMaxIterations );
 			solverOptions.newtonRelativeTolerance = solver.getFloatOr( "NewtonRelativeTolerance", solverOptions.newtonRelativeTolerance );
 			solverOptions.newtonAbsoluteTolerance = solver.getFloatOr( "NewtonAbsoluteTolerance", solverOptions.newtonAbsoluteTolerance );
+			solverOptions.newtonToleranceGiven = solver.has( "NewtonRelativeTolerance" ) || solver.has( "NewtonAbsoluteTolerance" );
 			if ( solver.has( "CompensatedResidual" ) )
 				solverOptions.compensatedResidual = solver.getBooleanOr( "CompensatedResidual", false );
 			if ( solver.has( "CompensatedAssembly" ) )
@@ -3723,6 +3728,31 @@ namespace meq
 					               "derived from Target" );
 				accuracyOptions.*( entry.member ) = value;
 			}
+		}
+
+		/*
+		 * [mesh.generate] SizeFromSource, where every table it reads is known.
+		 * psi_N is known before the solve only where both labels are points of
+		 * the coils' own field, a box mirror's.
+		 */
+		if ( meshOptions.generate.sizeFromSource )
+		{
+			auto const refuse = [ this ]( std::string const &why )
+			{
+				throw ConfigError( sourceName, "mesh.generate.SizeFromSource", why );
+			};
+			if ( !sourceOptions.isNormalised() || !sourceOptions.supportIsBox() )
+				refuse( "reads the source on the vacuum's normalised flux, which is known before the solve only beside [source] Normalised = true and SupportShape = \"box\", a mirror's. Give PlasmaSize" );
+			if ( coilOptions.coils.empty() )
+				refuse( "reads the source on the [[coils]]' vacuum field, and there are none" );
+			if ( !sourceOptions.axisPoint.given || !boundaryOptions.limiter.given || boundaryOptions.limiter.surfaceAttribute > 0 )
+				refuse( "takes the labels' vacuum flux at two points, and needs [boundary.electrode] R, Z and [boundary.limiter] R, Z" );
+			if ( !meshOptions.generate.alignPlasma )
+				refuse( "sees no jump at the box's ends, which have to be element faces: set AlignPlasma = true" );
+			if ( discretisationOptions.polynomialDegree < 2 )
+				refuse( "is calibrated at [discretisation] PolynomialDegree of 2 and above; give PlasmaSize at degree 1 and below" );
+			if ( !accuracyOptions.targetGiven )
+				refuse( "sizes the mesh for [accuracy] Target, so the file has to give one, the error of psi over the flux between the labels: 1e-3 or 1e-4, say" );
 		}
 
 		// [source.extension]'s threshold follows the target, and its curve
