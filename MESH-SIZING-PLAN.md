@@ -116,36 +116,10 @@ one error; 0.6 saves 15%, its errors inside the scatter.
 closure is at 3.6 of its `Target`, GF1 at 2.8 and `double` at 1.4, the last with
 no warning; `skew` and `flattop` meet it. `C_4` serves degree 5 unmeasured there.
 
-**The race with geq** (`race_geq.py --sized`, median of three, idle node, a take
-again wherever another job overlapped it). For each geq grid, its fastest
-tolerance's wall time and error in `ψ` (Wb; the span is 0.0605), and the fastest
-sized run with no more error, at 1 / 4 / 8 threads. geq is one thread at every
-count. The mesh, 0.22 to 0.27 s, is made before MEQ's clock starts:
-
-| case | geq | s | error | MEQ sized | s at 1 / 4 / 8 | error | geq/MEQ |
-|---|---|---|---|---|---|---|---|
-| closure | 65² | 0.68 | 5.4e-5 | k 2, 1e-3 | 0.92 / 0.34 / 0.24 | 2.9e-5 | **0.7** / 2.0 / 2.8 |
-| closure | 129² | 1.05 | 1.8e-5 | k 2, 3e-4 | 1.36 / 0.47 / 0.32 | 5.9e-6 | **0.8** / 2.2 / 3.3 |
-| closure | 257² | 2.83 | 4.5e-6 | k 3, 1e-4 | 1.66 / 0.57 / 0.38 | 2.4e-6 | 1.7 / 5.0 / 7.5 |
-| closure | 513² | 12.76 | 1.3e-6 | k 3, 1e-5 | 3.03 / 0.98 / 0.62 | 2.1e-7 | 4.2 / 13 / 21 |
-| gf1 | 65² | fails | | k 2, 3e-3 | 0.47 / 0.22 / 0.18 | 3.7e-5 | |
-| gf1 | 129² | 1.23 | 2.4e-5 | k 2, 1e-3 | 0.54 / 0.24 / 0.19 | 8.9e-6 | 2.3 / 5.0 / 6.4 |
-| gf1 | 257² | 3.57 | 3.0e-6 | k 3, 1e-4 | 1.14 / 0.44 / 0.31 | 2.4e-6 | 3.1 / 8.1 / 12 |
-| flattop | 65² | fails | | k 2, 3e-3 | 0.24 / 0.12 / 0.10 | 1.7e-5 | |
-| flattop | 129² | 0.82 | 1.4e-5 | k 2, 1e-3 | 0.24 / 0.12 / 0.11 | 1.0e-5 | 3.4 / 6.6 / 7.7 |
-| flattop | 257² | 1.97 | 2.7e-7 | k 3, 1e-5 | 0.88 / 0.34 / 0.24 | 1.3e-7 | 2.2 / 5.8 / 8.2 |
-| skew | 65² | 0.60 | 1.5e-7 | k 3, 1e-5 | 0.88 / 0.34 / 0.24 | 1.2e-7 | **0.7** / 1.8 / 2.5 |
-| skew | 129² | 0.82 | 4.8e-8 | k 4, 3e-6 | 1.66 / 0.58 / 0.39 | 3.3e-8 | **0.5** / 1.4 / 2.1 |
-| skew | 257² | 1.96 | 1.0e-8 | k 5, 1e-6 | 5.36 / 1.76 / 1.18 | 3.1e-9 | **0.4** / 1.1 / 1.7 |
-| double | 65² | 0.60 | 3.1e-6 | k 3, 1e-4 | 0.44 / 0.19 / 0.15 | 1.3e-6 | 1.4 / 3.2 / 4.1 |
-| double | 129² | 0.82 | 7.8e-8 | k 4, 3e-6 | 1.97 / 0.69 / 0.46 | 6.2e-8 | **0.4** / 1.2 / 1.8 |
-| double | 257² | 1.96 | 1.7e-8 | not reached | | | |
-
-Uniform `PlasmaSize = 0.1` at degrees 2 and 3 reaches geq's error in two of
-these rows: `flattop` 129² (0.67 s at one thread) and `double` 65² (1.11 s).
-At one thread geq is still ahead on the closure to 129², and wherever a smooth
-case is asked for 1e-7 Wb or less. The reference on the closure and GF1 is known
-to about 1e-7, so nothing below that is resolved there.
+**The race with geq** (`race_geq.py --sized`) is **[M-831](MEASUREMENTS.md#m-831)**.
+Uniform `PlasmaSize = 0.1` at degrees 2 and 3 reaches geq's error in two of its
+rows, `flattop` 129² and `double` 65². The reference on the closure and GF1 is
+known to about 1e-7 Wb, so nothing below that is resolved there.
 
 **GF1 as MaNTA poses it**: `mirror-physics`'s configuration, the contents of a
 converged coupled run on 11 cells, the band on elements of 9 by `σ` 49, a mesh

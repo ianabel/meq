@@ -33638,7 +33638,7 @@ k = 4, against 40 and 66. Each case alone at `ctest -j2`, s:
 | `aThroatBeyondThePeakSetsTheMaximumBit` | 70.5 | 29.5 |
 | `aBumpAtTheMidplaneSetsTheMinimumBit` | 49.2 | 25.0 |
 
-With the driver suite in a ctest of its own (`MirrorGeometryDriver`, red,
+With the driver suite in a ctest of its own (`MirrorGeometryDriver`,
 240 s), `MirrorGeometry` takes 576 s alone against 1,961 s. `AdaptiveTarget`,
 its session case in `AdaptiveTargetSession` and the warm judge run by name
 (`theWarmJudgeSaysWhich`; it read the session's worst slot at 2.44e-4, as
@@ -35759,3 +35759,83 @@ With the edges given `ψ` closes (9 to 17 moves the closure 3.8e-5, then nothing
 **The storage.** 16 elements of 17 by `σ` 65 peak at 6.4 GB, of 33 by 65 at 25 GB; one domain of
 65 by 65 at 2.6 GB. So with elements no rung is taken whose LUs are over twice one domain's
 at the cap in both directions.
+
+**The differences above are the band's alone; the mesh adds its own.** GF1's production mesh
+(`k = 3`, `PlasmaSize` 0.05) against `k = 4` at 0.03, relative to each slot's largest, over every
+surface / over `0.02 < ψ_N < 0.98`:
+
+| band | `V′` | `dV′/dψ` | `dR/dψ` | `dB/dψ` |
+|---|---|---|---|---|
+| one domain, 25 | 2e-4 / 1e-4 | 1e-1 / 4e-2 | 8e-4 / 5e-4 | 3e-1 / 1e-1 |
+| elements, 7 | 2e-5 / 2e-5 | 4e-2 / 2e-3 | 2e-4 / 2e-4 | 3e-1 / 1e-1 |
+| elements, 9 by `σ` 49 | 2e-5 / 2e-5 | 4e-2 / 2e-3 | 4e-4 / 2e-4 | 3e-1 / 1e-1 |
+
+So on that mesh elements gain a factor of about 20 in `dV′/dψ` away from the walls and 2 to 3
+over every surface, and `dB/dψ` is the mesh's whichever band reads it. At the throat `dB/dψ`
+is off by 9e-2 of its own value at worst and 8e-3 at the median. The two finest meshes (`k = 5`
+at 0.03, `k = 4` at 0.02) agree to 2e-3 in `dV′/dψ` and only 8e-2 in `dB/dψ`, whose largest
+difference is within 0.01 of the inner label.
+
+### M-830
+
+**THE ONE-THREAD SOLVE: THE SAME ANSWER IN 0.47 TO 0.65 OF THE TIME.** geq's race cases on
+meshes graded by hand, Newton's stop 1e-6, the whole process, median of five, idle EC2 node.
+"Before" is `b1bc938c`, "after" `df503005`:
+
+| case | error, Wb | 1 thread, s | 4 | 8 |
+|---|---|---|---|---|
+| closure, `k = 2` | 3.8e-5 | 1.290 → 0.604 | 0.450 → 0.269 | 0.300 → 0.199 |
+| closure, `k = 3` | 1.8e-5 | 1.568 → 0.752 | 0.542 → 0.318 | 0.363 → 0.235 |
+| closure, `k = 3`, finer | 5.8e-6 | 1.872 → 0.936 | 0.634 → 0.383 | 0.415 → 0.277 |
+| `skew`, `k = 3` | 1.3e-7 | 0.979 → 0.630 | 0.376 → 0.274 | 0.271 → 0.205 |
+
+`ψ` agrees to 8.5e-15. What each part is:
+
+* the triangle bases by a product, the inverse Vandermonde formed once, where MFEM's elements
+  solve an LU at every point (`TriangleBasis.hpp`);
+* one evaluation of the source at a cut rule's inside points an iterate, which the gradient,
+  the rule's motion and both label columns read;
+* a closure's crossing derivatives in closed form, in place of a forward-mode pass;
+* the conductors' flux and gradient from one Gauss mean, eight filaments at a time;
+* the midplane read off each run's own series, with no inverse map at a point.
+
+### M-831
+
+**THE RACE WITH geq ON MESHES SIZED FROM THE SOURCE** (`race_geq.py --sized`,
+`[mesh.generate] SizeFromSource`, MESH-SIZING-PLAN.md): geq's five cases, M-830's
+"after" with the sizing, fresh processes, interleaved, the median of three, idle EC2 node, a
+take again wherever another job overlapped it. For each geq grid, at `--rtol` 1e-6, MEQ's
+fastest sized run at one thread with no more error, given as `k`, `Target`, and that run at 1 / 4 / 8
+threads. Errors are `ψ`'s largest, Wb, and the labels are 0.0605 Wb apart. geq is one thread at every
+count. The last column is geq's time over MEQ's for the whole process at 1 / 4 / 8 threads, then
+for each code's own solve at one:
+
+| case | geq | wall, s | solve, s | error | MEQ | wall, s | solve, s | error | geq/MEQ |
+|---|---|---|---|---|---|---|---|---|---|
+| closure | 65² | 0.68 | 0.13 | 5.4e-5 | 2, 0.001 | 0.43 / 0.22 / 0.17 | 0.32 | 2.9e-5 | 1.57 / 3.17 / 3.98; 0.4 |
+| closure | 129² | 1.04 | 0.39 | 1.8e-5 | 2, 0.0003 | 0.64 / 0.29 / 0.21 | 0.51 | 5.9e-6 | 1.62 / 3.65 / 4.90; 0.8 |
+| closure | 257² | 2.83 | 1.54 | 4.5e-6 | 3, 0.0001 | 0.79 / 0.33 / 0.25 | 0.64 | 2.4e-6 | 3.56 / 8.44 / 11.4; 2.4 |
+| closure | 513² | 12.7 | 6.35 | 1.3e-6 | 3, 3e-05 | 1.10 / 0.44 / 0.31 | 0.91 | 6.3e-7 | 11.6 / 28.9 / 41.0; 7.0 |
+| gf1 | 65² | does not converge | | | | | | | |
+| gf1 | 129² | 1.22 | 0.56 | 2.4e-5 | 2, 0.001 | 0.35 / 0.19 / 0.16 | 0.27 | 8.9e-6 | 3.51 / 6.42 / 7.78; 2.1 |
+| gf1 | 257² | 3.55 | 2.27 | 3.0e-6 | 3, 0.0001 | 0.70 / 0.32 / 0.24 | 0.59 | 2.4e-6 | 5.09 / 11.3 / 15.0; 3.8 |
+| flattop | 65² | does not converge | | | | | | | |
+| flattop | 129² | 0.82 | 0.17 | 1.4e-5 | 2, 0.001 | 0.14 / 0.10 / 0.09 | 0.08 | 1.0e-5 | 5.78 / 8.55 / 9.17; 2.2 |
+| flattop | 257² | 1.96 | 0.67 | 2.7e-7 | 3, 1e-05 | 0.56 / 0.25 / 0.19 | 0.43 | 1.3e-7 | 3.49 / 7.77 / 10.1; 1.6 |
+| skew | 65² | 0.60 | 0.05 | 1.5e-7 | 3, 1e-05 | 0.53 / 0.24 / 0.18 | 0.41 | 1.2e-7 | 1.14 / 2.50 / 3.24; 0.1 |
+| skew | 129² | 0.82 | 0.17 | 4.8e-8 | 4, 3e-06 | 1.09 / 0.43 / 0.30 | 0.87 | 3.3e-8 | 0.75 / 1.91 / 2.70; 0.2 |
+| skew | 257² | 1.95 | 0.67 | 1.0e-8 | 5, 1e-06 | 3.65 / 1.28 / 0.83 | 2.95 | 3.1e-9 | 0.54 / 1.53 / 2.36; 0.2 |
+| double | 65² | 0.60 | 0.05 | 3.1e-6 | 3, 0.0001 | 0.25 / 0.14 / 0.12 | 0.16 | 1.3e-6 | 2.37 / 4.39 / 5.05; 0.3 |
+| double | 129² | 0.82 | 0.17 | 7.8e-8 | 4, 3e-06 | 1.31 / 0.51 / 0.36 | 1.04 | 6.2e-8 | 0.63 / 1.62 / 2.31; 0.2 |
+| double | 257² | 1.96 | 0.67 | 1.7e-8 | not reached | | | | |
+
+* **Of 13 geq rungs MEQ's whole run reaches, it is first at 10 on one thread** and at all 13 on
+  four and eight. `double` at 257² it does not reach.
+* **In the solve alone at one thread it is first at 6**: `gf1`, `flattop` and the closure from 257².
+  On `skew` and `double`, whose profiles are smooth, geq's solve is 3 to 8 times faster.
+  About 0.55 s of each geq run is outside its solve, start-up that a caller solving
+  repeatedly in one process does not pay.
+* **MEQ's mesh, 0.22 to 0.27 s, is made before its clock starts.** Counted, MEQ's whole run is first at 9
+  of 13 on one thread, the closure's 65² a tie.
+* **Every run is under its `Target` but those at `k = 5`, 1e-6**, where the closure, `gf1` and
+  `double` miss it by 1.4 to 3.6 times.

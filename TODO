@@ -410,7 +410,7 @@ section, non-blocking in CI.
   the fold's, so the case is green there without testing its claim.
 
 ================================================================================
-A mirror's band from label to label: a red (MIRROR-BAND-PLAN.md MB-3a)
+A mirror's band from label to label (MIRROR-BAND-PLAN.md MB-3a)
 Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
 ================================================================================
 
@@ -420,15 +420,10 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   mirror with no status bit set; GF1's lines at psi_N >= 1/2 carry
   MirrorMinimumOffMidplane with or without the jump, its own field), and
   the label lines pass through the label points to the solve's error.
-  IE-1's acceptance holds on the whole band at 21 nodes in psi (M-820). One
-  acceptance measured on the old band (0.05) is red on the whole one, on the
-  shipped mirror (F continuous at its labels):
-    * MirrorGeometry/theShippedMirrorsFamilyConvergesUnderHAndK: lines at
-      psi_N 0.05 to 0.95. On the plane ends (M-691) B_throats passes and
-      R_max at k = 2 is red: 8.3e-8 from the finest at level 1 and 6.5e-8 at
-      level 2, so its rate reads 0.34, and k = 3 at level 1 (1.7e-7) is no
-      closer. Level 1 is a near-cancellation, 43 times under the fitted
-      ends', and two levels cannot tell it from an order: it needs a third.
+  IE-1's acceptance holds on the whole band at 21 nodes in psi (M-820), and
+  the shipped mirror's family converges under h and k on lines at psi_N 0.05
+  to 0.95, every slot (MirrorGeometry/
+  theShippedMirrorsFamilyConvergesUnderHAndK).
   MB-3a's SEPARATION, ON GF1 WITH F JUMPING AT ITS LABELS (MEASUREMENTS.md
   M-636): the label lines' slow B is the solved field's own. psi_h at the
   labels converges as inside (k = 3: 14 to 25 a halving); B read straight
@@ -441,9 +436,7 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   The adaptive loop refines the labels' cut elements, inside a MaNTA
   session (the user's decision; MIRROR-BAND-PLAN.md MB-2,
   ADAPTIVE-SESSION-PLAN.md): F's jump puts an O(h) gradient error there
-  that no k removes. WHAT IS OPEN: the shipped mirror's R_max
-  red above, where F is continuous at the labels and M-636 did not look.
-  The bounds stay.
+  that no k removes.
   THE BAND'S COUNTS IN ψ ARE NOT CONVERGED AT 1e-4 (MEASUREMENTS.md M-663,
   M-666). The run's band stops on what its lines deliver
   ([accuracy] BandDeliveredShare); on M-661's proxy at 1e-4 the stop ends
@@ -2483,11 +2476,14 @@ Raised 2026-08-25.
   AN-6d, M-800) and MEQ agrees with it to geq's own resolution (AN-6e,
   M-801), from a file as well as through the library (AN-6f, M-803). The race
   is run (AN-6g, M-817): from four threads MEQ is first to 5e-6 and below, geq
-  to 1e-4; at 2e-5 geq is first at four and MEQ at eight.
+  to 1e-4; at 2e-5 geq is first at four and MEQ at eight. On a mesh sized from
+  its source ([mesh.generate] SizeFromSource) MEQ's whole run is first on all
+  four of the closure's rungs at every thread count (M-831).
   mirrorfp's distribution itself solves through the held mode up to the mirror
   limit, a fifth of the race's density (AN-6h, M-818). OPEN FROM AN-6:
-    - speed at one thread. What a profile of the graded meshes reads now, the
-      closure at k = 2 and the thermal case at k = 3: postProcess() 10% and
+    - speed at one thread. geq's solve alone is first on the smooth cases, by
+      3 to 8 times, and on the closure to 2e-5 (M-831). What a profile of the
+      graded meshes reads, the closure at k = 2 and the thermal case at k = 3: postProcess() 10% and
       27% of the instructions, MFEM's element-local reconstruction (dgetrf and
       dgemm on small blocks); NPC's reduce, trace solve and recover for the
       border's 67 columns 15% and 13%; the residuals 14% and 11%; the label

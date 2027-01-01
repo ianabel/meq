@@ -47,7 +47,7 @@ use**, so it is removed whole.
 | MB-0 | the extension removed; band tables on `[0, 1]`; a density never negative or zero, at a table and at every content iterate | **built** |
 | MB-1 | what the jump costs: error against elements, dofs and wall time at `k = 2, 3`, in `ψ`, the labels and the served slots | **measured** (below) |
 | MB-2 | the label lines' accuracy, by the adaptive loop | **the loop is built** (ADAPTIVE-SESSION-PLAN.md) and meets its target in every served slot on `gf1-jump` at `k = 3` (M-683, M-685), judged against its own finest run: AS-0's graded reference does not reach 1e-5 (M-682). Open: the `jump` case, and a judge independent of the loop |
-| MB-3 | MEQ's geometry on the whole band: the family, its slots and the vacuum table's tool, at the labels | **built**, with a red: `MirrorGeometry` (`R_max` at `k = 2`), `TODO`, *A mirror's band from label to label* |
+| MB-3 | MEQ's geometry on the whole band: the family, its slots and the vacuum table's tool, at the labels | **built** (`MirrorGeometry`); what is open, `TODO`, *A mirror's band from label to label* |
 
 ### MB-0: built
 

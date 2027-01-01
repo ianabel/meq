@@ -433,7 +433,8 @@ stand-in for GFFP (→ **[M-799](MEASUREMENTS.md#m-799)**), and waits for GFFP's
    **[M-803](MEASUREMENTS.md#m-803)**): MEQ solves the closure, agrees with geq to
    geq's own resolution, and does so from a file. **AN-6g**, the race, is run
    (→ **[M-817](MEASUREMENTS.md#m-817)**): from four threads MEQ is first to 5e-6 and
-   below, geq to 1e-4, and only MEQ is under 1e-6.
+   below, geq to 1e-4, and only MEQ is under 1e-6. On sized meshes its whole run is
+   first at every rung of this case (→ **[M-831](MEASUREMENTS.md#m-831)**).
 3. **AN-6h is done** (→ **[M-818](MEASUREMENTS.md#m-818)**): mirrorfp's distribution
    itself through AN-7's mode, up to the mirror limit, which `f` meets at a fifth of
    the race's density.
