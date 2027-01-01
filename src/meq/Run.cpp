@@ -35,6 +35,7 @@
 #include "meq/InverseBandFamily.hpp"
 #include "meq/InverseBandField.hpp"
 #include "meq/PointLocator.hpp"
+#include "meq/PassedDensity.hpp"
 #include "meq/PressureSource.hpp"
 #include "meq/LevelSet.hpp"
 #include "meq/MirrorExtraction.hpp"
@@ -1359,9 +1360,13 @@ struct meq::Run::Impl
 	{
 		return heldInForce && normalised ? normalised->pressureSource() : nullptr;
 	}
-	/// EquilibriumSnapshot::heldLines, on the band's lines at the transport
-	/// cells' nodes.
-	std::vector<meq::EquilibriumSnapshot::HeldLine> readHeldLines();
+	/// The answer's lines at a held plasma's transport nodes, off its band.
+	meq::MirrorGeometry heldFamily();
+	/// Those lines' densities of what has got there from the midplane.
+	std::shared_ptr<meq::PassedDensity const> passedOn( meq::MirrorGeometry const &family ) const;
+	/// EquilibriumSnapshot::heldLines, on heldFamily()'s lines.
+	std::vector<meq::EquilibriumSnapshot::HeldLine> readHeldLines( meq::MirrorGeometry const &family,
+	                                                               meq::PassedDensity const &passed ) const;
 	/// What a held plasma delivers on one line: each species' content, by its
 	/// index, the angular momentum, and the largest residual charge.
 	struct HeldDelivery
@@ -1371,13 +1376,13 @@ struct meq::Run::Impl
 		double residualCharge = 0.0;
 		double residualChargeZ = 0.0;
 	};
-	HeldDelivery heldDelivery( meq::MirrorFieldLine const &line, double psiN ) const;
+	HeldDelivery heldDelivery( meq::MirrorFieldLine const &line, double psiN, meq::PassedDensity const &passed ) const;
 	/// deliverContents() of a held plasma, its contentLines and the crossings
 	/// among them.
 	void deliverHeldContents( meq::EquilibriumSnapshot &snapshot ) const;
 	/// Those lines into the .nc, on a dimension of their own, and each limit's
 	/// least margin with where it is as attributes.
-	void writeHeldLines( meq::NetCDFWriter &writer );
+	void writeHeldLines( meq::NetCDFWriter &writer, std::vector<meq::EquilibriumSnapshot::HeldLine> const &lines );
 	/// Route A's content source beside [source.extension], acting at the
 	/// labels @a acts, where the tables' F jumps (definition's comment).
 	std::shared_ptr<meq::ContentSource> extendContentSource( std::vector<meq::ContentSpecies> content,
@@ -2871,10 +2876,9 @@ std::shared_ptr<meq::PressureSource> meq::Run::Impl::buildHeldSource( meq::Rotat
 	return std::make_shared<meq::PressureSource>( heldPressure, psiAxisGuess, psiAxisGuess - 1.0, tables.mu0() );
 }
 
-void meq::Run::Impl::writeHeldLines( meq::NetCDFWriter &writer )
+void meq::Run::Impl::writeHeldLines( meq::NetCDFWriter &writer, std::vector<meq::EquilibriumSnapshot::HeldLine> const &lines )
 {
 	using Line = meq::EquilibriumSnapshot::HeldLine;
-	std::vector<Line> const lines = currentSnapshot ? currentSnapshot->heldLines : readHeldLines();
 	char const *const dimension = "held_line";
 	auto const column = [ & ]( std::string const &name, auto const &of, std::string const &what, char const *units )
 	{
@@ -2916,7 +2920,8 @@ void meq::Run::Impl::writeHeldLines( meq::NetCDFWriter &writer )
 	writer.attribute( "least_mirror_margin_z", mirror->mirrorMarginZ );
 }
 
-meq::Run::Impl::HeldDelivery meq::Run::Impl::heldDelivery( meq::MirrorFieldLine const &line, double psiN ) const
+meq::Run::Impl::HeldDelivery meq::Run::Impl::heldDelivery( meq::MirrorFieldLine const &line, double psiN,
+                                                         meq::PassedDensity const &passed ) const
 {
 	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
 	meq::DistributionPressure const &pressure = *heldPressure;
@@ -2935,7 +2940,7 @@ meq::Run::Impl::HeldDelivery meq::Run::Impl::heldDelivery( meq::MirrorFieldLine 
 		double net = 0.0, total = 0.0;
 		for ( std::size_t s = 0; s < named.size(); ++s )
 		{
-			double const density = pressure.species( s, psiN, radius, z, field ).density;
+			double const density = passed.density( s, psiN, radius, z, field ).value;
 			out.content[ s ] += weight*density;
 			inertia += weight*named[ s ].mass*density*radius*radius;
 			net += named[ s ].charge*density;
@@ -2962,6 +2967,7 @@ void meq::Run::Impl::deliverHeldContents( meq::EquilibriumSnapshot &snapshot ) c
 {
 	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
 	meq::DistributionPressure const &pressure = *heldPressure;
+	meq::PassedDensity const &passed = *snapshot.heldPassed;
 	double const dpsiDx = snapshot.psiBoundary - snapshot.psiInner;
 	auto const along = [ & ]( std::vector<meq::MirrorFieldLine> const &lines,
 	                          std::vector<meq::EquilibriumSnapshot::ContentLine> &out, std::vector<double> &crossing,
@@ -2987,7 +2993,7 @@ void meq::Run::Impl::deliverHeldContents( meq::EquilibriumSnapshot &snapshot ) c
 				here.phi.push_back( phi.value );
 				here.phiX.push_back( phi.byPsi + phi.byZ*line.zPrime[ j ]*dpsiDx );
 			}
-			HeldDelivery const delivered = heldDelivery( line, x );
+			HeldDelivery const delivered = heldDelivery( line, x, passed );
 			here.angularMomentum = delivered.angularMomentum;
 			here.residualCharge = delivered.residualCharge;
 			for ( std::size_t s = 0; s < named.size(); ++s )
@@ -3000,7 +3006,7 @@ void meq::Run::Impl::deliverHeldContents( meq::EquilibriumSnapshot &snapshot ) c
 				std::vector<double> &density = here.density[ name ], &densityX = here.densityX[ name ];
 				for ( std::size_t j = 0; j < nodes; ++j )
 				{
-					meq::DensityReading const n = pressure.density( s, x, line.radius[ j ], line.z[ j ], line.field[ j ] );
+					meq::DensityReading const n = passed.density( s, x, line.radius[ j ], line.z[ j ], line.field[ j ] );
 					density.push_back( n.value );
 					densityX.push_back( n.byPsi + dpsiDx*( n.byRadius*line.radiusPrime[ j ] + n.byZ*line.zPrime[ j ]
 					                                       + n.byField*line.fieldPrime[ j ] ) );
@@ -3020,7 +3026,7 @@ void meq::Run::Impl::deliverHeldContents( meq::EquilibriumSnapshot &snapshot ) c
 	}
 }
 
-std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines()
+meq::MirrorGeometry meq::Run::Impl::heldFamily()
 {
 	std::vector<double> const labels = meq::TransportCells( heldInForce->held.faces, heldInForce->held.degree ).nodes();
 	// Off the band the answer's own lines are read off, at its counts, which
@@ -3028,8 +3034,21 @@ std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines()
 	if ( !mirrorDecisions.complete() )
 		static_cast<void>( bandMirror() );
 	meq::MirrorDecisions const &d = mirrorDecisions;
-	meq::MirrorGeometry const family = bandFamily( labels, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes,
-	                                               &d.bandPsiEdges );
+	return bandFamily( labels, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes, &d.bandPsiEdges );
+}
+
+std::shared_ptr<meq::PassedDensity const> meq::Run::Impl::passedOn( meq::MirrorGeometry const &family ) const
+{
+	std::vector<meq::PassedLine> lines;
+	for ( meq::MirrorFieldLine const &line : family.lines )
+		lines.push_back( { line.radius, line.z, line.field } );
+	return std::make_shared<meq::PassedDensity const>( heldPressure, lines );
+}
+
+std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines( meq::MirrorGeometry const &family,
+                                                                              meq::PassedDensity const &passed ) const
+{
+	std::vector<double> const labels = meq::TransportCells( heldInForce->held.faces, heldInForce->held.degree ).nodes();
 	std::size_t const nodes = family.s.size();
 	double const mu0 = config->getSource().permeability();
 	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
@@ -3065,7 +3084,7 @@ std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines()
 				here.mirrorMarginZ = z;
 			}
 		}
-		HeldDelivery const delivered = heldDelivery( line, labels[ l ] );
+		HeldDelivery const delivered = heldDelivery( line, labels[ l ], passed );
 		here.angularMomentum = delivered.angularMomentum;
 		here.residualCharge = delivered.residualCharge;
 		here.residualChargeZ = delivered.residualChargeZ;
@@ -3715,10 +3734,14 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 					d.outputLines, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes,
 					&d.bandPsiEdges ) );
 			}
+			if ( impl->heldInForce )
+			{
+				meq::MirrorGeometry const family = impl->heldFamily();
+				taken->heldPassed = impl->passedOn( family );
+				taken->heldLines = impl->readHeldLines( family, *taken->heldPassed );
+			}
 			impl->deliverContents( *taken );
 			impl->deliverGaugeCrossings( *taken );
-			if ( impl->heldInForce )
-				taken->heldLines = impl->readHeldLines();
 		}
 		else
 		{
@@ -13359,8 +13382,21 @@ int meq::Run::Impl::write()
 		std::vector<double> parallelGrid, perpendicularGrid, marginGrid;
 		std::vector<std::vector<double>> densities;
 		std::vector<double> ePhi;
+		std::shared_ptr<meq::PassedDensity const> passed;
+		std::vector<meq::EquilibriumSnapshot::HeldLine> heldLines;
 		if ( held != nullptr )
 		{
+			if ( currentSnapshot )
+			{
+				passed = currentSnapshot->heldPassed;
+				heldLines = currentSnapshot->heldLines;
+			}
+			else
+			{
+				meq::MirrorGeometry const family = heldFamily();
+				passed = passedOn( family );
+				heldLines = readHeldLines( family, *passed );
+			}
 			std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
 			deltaGrid.assign( psi.size(), outside );
 			marginGrid = parallelGrid = perpendicularGrid = ePhi = deltaGrid;
@@ -13387,7 +13423,7 @@ int meq::Run::Impl::write()
 				marginGrid[ node ] = 1.0 - held->mu0()*p.fieldField;
 				ePhi[ node ] = meq::elementaryCharge*heldPressure->potential( psiN, z );
 				for ( std::size_t s = 0; s < named.size(); ++s )
-					densities[ s ][ node ] = heldPressure->species( s, psiN, radius, z, strength ).density;
+					densities[ s ][ node ] = passed->density( s, psiN, radius, z, strength ).value;
 			} );
 		}
 
@@ -14205,7 +14241,7 @@ int meq::Run::Impl::write()
 			              "mirror limit; the firehose limit's is 1 - delta", "1" );
 			writer.field( "p_par", parallelGrid, "sum_s p_par,s of the held plasma", "Pa" );
 			writer.field( "p_perp", perpendicularGrid, "sum_s p_perp,s of the held plasma", "Pa" );
-			writeHeldLines( writer );
+			writeHeldLines( writer, heldLines );
 		}
 
 		if ( !ePhi.empty() )

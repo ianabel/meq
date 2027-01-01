@@ -46,6 +46,10 @@
  * and no more. Beyond its range the table goes on linearly, one C^1 function
  * still, and says so.
  *
+ * WHERE U_s + mu B PEAKS SHORT OF THE THROAT, f_s, which carries no place, is
+ * read beyond the peak as well, where what it holds cannot be: P and n_s there
+ * are too large. meq::PassedDensity is the density without it.
+ *
  * THE FIELD STRENGTH at a given |q| is a root in B, and dP/dB is a quadratic
  * in B between two of the table's nodes, all species sharing them: so the
  * root is found in closed form, walking from B = |q| to the side the
@@ -218,6 +222,12 @@ namespace meq
 
 			DensityReading density( std::size_t index, double psiN, double radius, double z, double field ) const;
 
+			/// density(), of the species' Maxwellians alone.
+			DensityReading maxwellianDensity( std::size_t index, double psiN, double radius, double z ) const;
+
+			/// What was handed over.
+			HeldPlasma const &held() const { return plasma; }
+
 			/// The density where the potential energy is zero, on phi = 0 at
 			/// R_0: for a Maxwellian its N, whatever B.
 			DensityReading densityAtRest( std::size_t index, double psiN, double field ) const;
@@ -286,9 +296,10 @@ namespace meq
 			Local tabulated( Table const &table, Point const &at, double potential, double field ) const;
 			Local direct( HeldSpecies const &one, Point const &at, double potential, double field ) const;
 			/// Species @a index's density where its potential energy is
-			/// @a potentialHere, of slopes @a byR and @a byZ in the place.
+			/// @a potentialHere, of slopes @a byR and @a byZ in the place; of its
+			/// Maxwellians alone without @a cells.
 			DensityReading densityWhere( std::size_t index, Point const &at, CellwiseValue const &potentialHere, double byR,
-			                             double byZ, double field ) const;
+			                             double byZ, double field, bool cells = true ) const;
 			/// @a slopes: filled where not null.
 			PressureValue sum( Point const &at, double field, bool offTheCells, PressureSlopes *slopes = nullptr ) const;
 

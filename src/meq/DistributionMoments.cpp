@@ -145,6 +145,11 @@ namespace meq
 				Linear lower;
 				bool fromTurning = true;
 				bool continued = false;
+				/// Under a barrier: W on it, zero elsewhere; and where E's lower
+				/// limit is the barrier, the stretch from it to the upper edge.
+				Linear floor;
+				Linear gap;
+				bool fromBarrier = false;
 
 				Panel part( double from, double to ) const
 				{
@@ -152,7 +157,8 @@ namespace meq
 					{
 						return Linear{ from == 0.0 ? g.low : g.at( from ), to == 1.0 ? g.high : g.at( to ) };
 					};
-					return Panel{ cut( eta ), cut( moment ), cut( energy ), cut( height ), cut( upper ), cut( lower ), fromTurning, continued };
+					return Panel{ cut( eta ), cut( moment ), cut( energy ), cut( height ), cut( upper ), cut( lower ), fromTurning, continued,
+					              cut( floor ), cut( gap ), fromBarrier };
 				}
 
 				/// The most either limit in E moves across the panel.
@@ -160,6 +166,8 @@ namespace meq
 				{
 					double const top = energy.high - energy.low + height.high - height.low;
 					double const turning = top - ( upper.high - upper.low ), edge = energy.high - energy.low;
+					if ( fromBarrier )
+						return std::max( std::abs( top ), std::abs( top - ( gap.high - gap.low ) ) );
 					return std::max( { std::abs( top ), fromTurning || continued ? std::abs( turning ) : 0.0,
 					                   fromTurning ? 0.0 : std::abs( edge ) } );
 				}
@@ -189,7 +197,8 @@ namespace meq
 				double const energy = panel.energy.at( x );
 				double const height = panel.height.at( x );
 				double const upper = std::sqrt( panel.upper.at( x ) );
-				double const lower = panel.fromTurning ? 0.0 : std::sqrt( panel.lower.at( x ) );
+				double const floor = std::sqrt( std::max( 0.0, panel.floor.at( x ) ) );
+				double const lower = panel.fromTurning ? 0.0 : panel.fromBarrier ? floor : std::sqrt( panel.lower.at( x ) );
 
 				std::array<double, maxCount> row, polynomial, polynomialSlope;
 				legendre( 2.0*panel.eta.at( x ) - 1.0, count, row.data(), nullptr );
@@ -208,14 +217,16 @@ namespace meq
 				// xi and dt/height are written without the height, which may
 				// vanish at a triangle's apex.
 				double const span = upper + lower;
-				double const range = panel.fromTurning ? upper : height/span;
-				double const rangeOverHeight = panel.fromTurning ? upper/height : 1.0/span;
+				double const gap = panel.fromBarrier ? panel.gap.at( x ) : 0.0;
+				double const range = panel.fromTurning ? upper : panel.fromBarrier ? gap/span : height/span;
+				double const rangeOverHeight = panel.fromTurning ? upper/height : panel.fromBarrier ? gap/height/span : 1.0/span;
 				std::array<double, 2> zeroth{}, first{}, slope{};
 				along( range, [ & ]( double y, double share )
 				{
 					double const t = lower + range*y;
 					double const xi = panel.fromTurning ? 1.0 - panel.upper.at( x )*( 1.0 - y )*( 1.0 + y )/height
-					                                    : y*( t + lower )/span;
+					                  : panel.fromBarrier ? 1.0 - gap/height*( 1.0 - y )*( upper + t )/span
+					                                      : y*( t + lower )/span;
 					double const part = share*std::exp( -rate*( energy + height*xi ) );
 					legendre( 2.0*xi - 1.0, count, polynomial.data(), polynomialSlope.data() );
 					for ( std::size_t s = 0; s < sets; ++s )
@@ -234,14 +245,29 @@ namespace meq
 				// Under the edge the polynomial is one number, and only the
 				// factor turns.
 				double underZeroth = 0.0, underFirst = 0.0;
-				if ( panel.continued )
+				bool const floored = panel.continued && floor > 0.0;
+				double const under = floored ? lower - floor : lower;
+				if ( floored )
+					along( under, [ & ]( double y, double share )
+					{
+						double const t = floor + under*y;
+						double const part = share*std::exp( -rate*( energy - ( lower - t )*( lower + t ) ) );
+						underZeroth += part;
+						underFirst += part*t*t;
+					} );
+				else if ( panel.continued )
 					along( lower, [ & ]( double y, double share )
 					{
 						double const part = share*std::exp( -rate*( energy - panel.lower.at( x )*( 1.0 - y )*( 1.0 + y ) ) );
 						underZeroth += part;
 						underFirst += part*panel.lower.at( x )*y*y;
 					} );
-				double const atTop = std::exp( -rate*( energy + height ) ), atBottom = std::exp( -rate*energy );
+				double const atTop = std::exp( -rate*( energy + height ) );
+				double const atBottom = std::exp( -rate*( panel.fromBarrier ? energy + height - gap : energy ) );
+				// f on the barrier.
+				double const onBarrier = panel.fromBarrier ? std::clamp( 1.0 - gap/height, 0.0, 1.0 ) : 0.0;
+				if ( panel.fromBarrier )
+					legendre( 2.0*onBarrier - 1.0, count, polynomial.data(), nullptr );
 				for ( std::size_t s = 0; s < sets; ++s )
 				{
 					// f on the two edges, xi = 1 and 0.
@@ -249,16 +275,17 @@ namespace meq
 					for ( std::size_t j = 0; j < count; ++j )
 					{
 						top += line[ s ][ j ];
-						bottom += j%2 == 0 ? line[ s ][ j ] : -line[ s ][ j ];
+						bottom += panel.fromBarrier ? line[ s ][ j ]*polynomial[ j ] : j%2 == 0 ? line[ s ][ j ] : -line[ s ][ j ];
 					}
 					// f is continuous across a continued edge, which then adds
 					// nothing to the derivative.
-					double const integral = 2.0*range*zeroth[ s ] + 2.0*lower*bottom*underZeroth;
+					double const integral = 2.0*range*zeroth[ s ] + 2.0*under*bottom*underZeroth;
 					double const change = 2.0*rangeOverHeight*slope[ s ] - rate*integral - atTop*top/upper
-					                      + ( panel.fromTurning || panel.continued ? 0.0 : atBottom*bottom/lower );
+					                      + ( floored ? std::exp( -rate*( energy - ( lower - floor )*( lower + floor ) ) )*bottom/floor
+					                          : panel.fromTurning || panel.continued ? 0.0 : atBottom*bottom/lower );
 					Sums &sum = sums[ s ];
 					sum.zeroth += weight*integral;
-					sum.first += weight*2.0*( range*first[ s ] + lower*bottom*underFirst );
+					sum.first += weight*2.0*( range*first[ s ] + under*bottom*underFirst );
 					sum.momentZeroth += weight*moment*integral;
 					sum.slope += weight*change;
 					sum.momentSlope += weight*moment*change;
@@ -272,7 +299,10 @@ namespace meq
 			/// over.
 			void integrate( Panel const &panel ) const
 			{
-				std::array<Linear, 2> const watched = { panel.upper, panel.fromTurning ? panel.height : panel.lower };
+				// Under a barrier, W on it and, from it, the height too.
+				bool const floored = panel.fromBarrier || ( panel.continued && ( panel.floor.low > 0.0 || panel.floor.high > 0.0 ) );
+				std::array<Linear, 3> const three = { panel.upper, panel.fromTurning || panel.fromBarrier ? panel.height : panel.lower, panel.floor };
+				std::span<Linear const> const watched( three.data(), floored ? 3 : 2 );
 				bool within = true, fromLow = false, fromHigh = false;
 				for ( Linear const &g : watched )
 				{
@@ -314,6 +344,58 @@ namespace meq
 		[[noreturn]] void refuse( std::string const &what )
 		{
 			throw std::invalid_argument( "meq::DistributionSurface: " + what );
+		}
+
+		/// From @a from in mu up to the next one's: E's least is the place's,
+		/// or, where that is no barrier, the turning surface's.
+		struct Stretch
+		{
+			double from = 0.0;
+			bool barrier = false;
+			PassedPlace place;
+		};
+
+		/// The upper envelope over mu >= 0 of the turning surface and the
+		/// places passed: one stretch, the turning surface's, where none rises
+		/// over it.
+		std::vector<Stretch> envelope( double field, double potentialEnergy, std::span<PassedPlace const> passed )
+		{
+			std::vector<Stretch> out = { { 0.0, false, { potentialEnergy, field } } };
+			for ( PassedPlace const &place : passed )
+			{
+				if ( !std::isfinite( place.potentialEnergy ) || !std::isfinite( place.field ) )
+					refuse( "a place passed is not finite" );
+				PassedPlace const &best = out.front().place;
+				if ( place.potentialEnergy > best.potentialEnergy
+				     || ( place.potentialEnergy == best.potentialEnergy && place.field > best.field ) )
+					out.front() = { 0.0, true, place };
+			}
+			// Each corner is the nearest crossing with a steeper line; the
+			// turning surface wins a tie.
+			while ( true )
+			{
+				Stretch const last = out.back();
+				Stretch next;
+				next.from = std::numeric_limits<double>::infinity();
+				auto const consider = [ & ]( PassedPlace const &place, bool barrier )
+				{
+					if ( !( place.field > last.place.field ) )
+						return;
+					double const at = std::max( last.from, ( last.place.potentialEnergy - place.potentialEnergy )/( place.field - last.place.field ) );
+					if ( at < next.from || ( at == next.from && place.field > next.place.field ) )
+						next = { at, barrier, place };
+				};
+				if ( last.barrier )
+					consider( { potentialEnergy, field }, false );
+				for ( PassedPlace const &place : passed )
+					consider( place, true );
+				if ( !std::isfinite( next.from ) )
+					return out;
+				if ( next.from == last.from )
+					out.back() = next;
+				else
+					out.push_back( next );
+			}
 		}
 	}
 
@@ -408,10 +490,11 @@ namespace meq
 	}
 
 	void DistributionSurface::moments( double field, double potentialEnergy, DistributionMoments &value,
-	                                   DistributionMoments &slope ) const
+	                                   DistributionMoments &slope, std::span<PassedPlace const> passed ) const
 	{
 		if ( !( field > 0.0 ) || !std::isfinite( field ) || !std::isfinite( potentialEnergy ) )
 			refuse( "the field must be positive and the potential energy finite" );
+		std::vector<Stretch> const floor = envelope( field, potentialEnergy, passed );
 
 		std::size_t const count = static_cast<std::size_t>( degreeValue ) + 1;
 		std::size_t const perSet = cellList.size()*count*count;
@@ -431,40 +514,112 @@ namespace meq
 			whole.lower = { cell.lowerAtLow - turningLow, cell.lowerAtHigh - turningHigh };
 			if ( whole.upper.low <= 0.0 && whole.upper.high <= 0.0 )
 				continue;
+			CellIntegral::Panel const cellPanel = whole;
 			integral.coefficients = { coefficients.data() + c*count*count,
 			                          withSlopes ? coefficients.data() + perSet + c*count*count : nullptr };
 
-			// The part above the turning surface: up to the upper edge's zero.
-			if ( whole.upper.low < 0.0 )
+			// Above the turning surface alone.
+			auto const open = [ & ]( CellIntegral::Panel whole )
 			{
-				whole = whole.part( whole.upper.low/( whole.upper.low - whole.upper.high ), 1.0 );
-				whole.upper.low = 0.0;
-			}
-			else if ( whole.upper.high < 0.0 )
-			{
-				whole = whole.part( 0.0, whole.upper.low/( whole.upper.low - whole.upper.high ) );
-				whole.upper.high = 0.0;
-			}
+				if ( whole.upper.low <= 0.0 && whole.upper.high <= 0.0 )
+					return;
+				// The part above the turning surface: up to the upper edge's zero.
+				if ( whole.upper.low < 0.0 )
+				{
+					whole = whole.part( whole.upper.low/( whole.upper.low - whole.upper.high ), 1.0 );
+					whole.upper.low = 0.0;
+				}
+				else if ( whole.upper.high < 0.0 )
+				{
+					whole = whole.part( 0.0, whole.upper.low/( whole.upper.low - whole.upper.high ) );
+					whole.upper.high = 0.0;
+				}
 
-			auto const take = [ & ]( CellIntegral::Panel part, bool fromTurning )
-			{
-				part.fromTurning = fromTurning;
-				part.continued = cell.openBelow && !fromTurning;
-				if ( part.moment.high > part.moment.low )
-					integral.integrate( part );
+				auto const take = [ & ]( CellIntegral::Panel part, bool fromTurning )
+				{
+					part.fromTurning = fromTurning;
+					part.continued = cell.openBelow && !fromTurning;
+					if ( part.moment.high > part.moment.low )
+						integral.integrate( part );
+				};
+				Linear const lower = whole.lower;
+				if ( lower.low <= 0.0 && lower.high <= 0.0 )
+					take( whole, true );
+				else if ( lower.low >= 0.0 && lower.high >= 0.0 )
+					take( whole, false );
+				else
+				{
+					double const zero = lower.low/( lower.low - lower.high );
+					CellIntegral::Panel below = whole.part( 0.0, zero ), above = whole.part( zero, 1.0 );
+					below.lower.high = above.lower.low = 0.0;
+					take( below, lower.low < 0.0 );
+					take( above, lower.high < 0.0 );
+				}
 			};
-			Linear const lower = whole.lower;
-			if ( lower.low <= 0.0 && lower.high <= 0.0 )
-				take( whole, true );
-			else if ( lower.low >= 0.0 && lower.high >= 0.0 )
-				take( whole, false );
-			else
+			// Above a barrier, which is over the turning surface.
+			auto const behind = [ & ]( CellIntegral::Panel part, PassedPlace const &place )
 			{
-				double const zero = lower.low/( lower.low - lower.high );
-				CellIntegral::Panel below = whole.part( 0.0, zero ), above = whole.part( zero, 1.0 );
-				below.lower.high = above.lower.low = 0.0;
-				take( below, lower.low < 0.0 );
-				take( above, lower.high < 0.0 );
+				// Where the barrier meets the turning surface W is zero, and
+				// not the round-off of two energies.
+				auto const above = [ & ]( double moment )
+				{
+					double const size = std::abs( place.potentialEnergy ) + std::abs( potentialEnergy ) + ( place.field + field )*moment;
+					double const w = place.potentialEnergy - potentialEnergy + ( place.field - field )*moment;
+					return w > 4.0*std::numeric_limits<double>::epsilon()*size ? w : 0.0;
+				};
+				part.floor = { above( part.moment.low ), above( part.moment.high ) };
+				part.gap = { part.upper.low - part.floor.low, part.upper.high - part.floor.high };
+				part.fromTurning = false;
+				if ( part.gap.low <= 0.0 && part.gap.high <= 0.0 )
+					return;
+				if ( part.gap.low < 0.0 )
+				{
+					part = part.part( part.gap.low/( part.gap.low - part.gap.high ), 1.0 );
+					part.gap.low = 0.0;
+				}
+				else if ( part.gap.high < 0.0 )
+				{
+					part = part.part( 0.0, part.gap.low/( part.gap.low - part.gap.high ) );
+					part.gap.high = 0.0;
+				}
+				auto const take = [ & ]( CellIntegral::Panel piece, bool fromBarrier )
+				{
+					piece.fromBarrier = fromBarrier;
+					piece.continued = cell.openBelow && !fromBarrier;
+					if ( piece.moment.high > piece.moment.low )
+						integral.integrate( piece );
+				};
+				// The cell's lower edge over the barrier.
+				Linear const over = { part.lower.low - part.floor.low, part.lower.high - part.floor.high };
+				if ( over.low <= 0.0 && over.high <= 0.0 )
+					take( part, true );
+				else if ( over.low >= 0.0 && over.high >= 0.0 )
+					take( part, false );
+				else
+				{
+					double const zero = over.low/( over.low - over.high );
+					take( part.part( 0.0, zero ), over.low < 0.0 );
+					take( part.part( zero, 1.0 ), over.high < 0.0 );
+				}
+			};
+			if ( floor.size() == 1 && !floor.front().barrier )
+			{
+				open( cellPanel );
+				continue;
+			}
+			double const width = cell.momentHigh - cell.momentLow;
+			for ( std::size_t i = 0; i < floor.size(); ++i )
+			{
+				double const from = std::max( floor[ i ].from, cell.momentLow );
+				double const to = i + 1 < floor.size() ? std::min( floor[ i + 1 ].from, cell.momentHigh ) : cell.momentHigh;
+				if ( !( to > from ) )
+					continue;
+				CellIntegral::Panel const part = cellPanel.part( ( from - cell.momentLow )/width,
+				                                                 to == cell.momentHigh ? 1.0 : ( to - cell.momentLow )/width );
+				if ( floor[ i ].barrier )
+					behind( part, floor[ i ].place );
+				else
+					open( part );
 			}
 		}
 

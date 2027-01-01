@@ -35839,3 +35839,52 @@ for each code's own solve at one:
   of 13 on one thread, the closure's 65² a tie.
 * **Every run is under its `Target` but those at `k = 5`, 1e-6**, where the closure, `gf1` and
   `double` miss it by 1.4 to 3.6 times.
+
+### M-832
+
+**WHAT A GIVEN PLASMA COUNTS BEYOND AN INTERIOR PEAK** (`DistributionSurface::moments()`'s
+passed places, `meq::PassedDensity`). gffp's own distributions on four of GF1's lines,
+`gffp-batch --distribution on` at 40 cells, read at gffp's own `φ`, `ω`, `R` and `B`. The
+deuterons' `U` peaks at 0.60 to 0.62 of the line and falls by 0.19 to 0.21 `T` to the throat; the electrons'
+rises all the way. `n/n_0` at `ψ_N` = 0.267:
+
+| `l/L` | gffp | no places passed | places passed |
+|---|---|---|---|
+| 0.694 | 9.68e-3 | 9.76e-3 | 9.64e-3 |
+| 0.781 | 2.75e-3 | 4.35e-3 | 2.74e-3 |
+| 0.857 | 6.61e-4 | 5.50e-3 | 6.40e-4 |
+| 0.919 | 1.39e-4 | 7.98e-3 | 1.08e-4 |
+
+What the solve's pressure still counts, over the four lines:
+
+| `ψ_N` | content | largest `p_∥`, of the midplane's | `∫( p_∥ + p_⊥ ) dl/B` | largest `∂P/∂ψ`, of its largest | its integral along the line |
+|---|---|---|---|---|---|
+| 0.156 | 1.5e-3 | 7.1e-4 | 1.6e-4 | 8.4e-4 | 1.2e-4 |
+| 0.267 | 1.8e-3 | 8.6e-4 | 1.8e-4 | 7.6e-4 | 1.1e-4 |
+| 0.733 | 1.5e-3 | 8.2e-4 | 1.7e-4 | 2.3e-4 | 2.7e-5 |
+| 0.844 | 1.6e-3 | 8.9e-4 | 1.8e-4 | 1.9e-4 | 2.7e-5 |
+
+A read costs 2.1 ms with the places or without. No full solve has been run with the peak in
+the pressure.
+
+### M-833
+
+**THE FORCE ON THE CHARGE GFFP'S STATE LEAVES**, on M-832's lines with the places passed: `ρ` is
+`Σ_s Z_s e n_s` of gffp's `f_s` at its own `φ`, on the field it was solved on, so nothing here is the
+equilibrium's. The worst over each line, `E_∥ = −∂φ/∂l`:
+
+| `ψ_N` | `ρE_∥` of the largest `∂p_∥/∂l` | of `∂( B²/2μ₀ )/∂l` | `ρ ∂φ/∂ψ` of the largest `∂P/∂ψ` |
+|---|---|---|---|
+| 0.156 | 2.2e-4 | 4.1e-6 | 6.8e-5 |
+| 0.267 | 1.4e-4 | 4.8e-6 | 8.2e-5 |
+| 0.733 | 2.8e-4 | 5.3e-6 | 7.9e-5 |
+| 0.844 | 3.5e-4 | 1.6e-6 | 1.2e-4 |
+
+* **Of the force at the same place it is not small near the throat.** Against the electrons' own
+  pressure gradient it is the charge's share of their density, since that gradient is what `E_∥` holds:
+  1e-3 or less to 0.5 of the line, 2e-3 at 0.69, 4e-2 at 0.92. Against the local `∂P/∂ψ`, 1e-2 at 0.69
+  and 7e-2 at 0.92 (`ψ_N` = 0.267).
+* **It does not fall with gffp's cells.** At 20, 40 and 80 cells the first column is 1.9e-4, 1.4e-4,
+  2.0e-4 at `ψ_N` = 0.267 and 5.7e-4, 2.8e-4, 1.8e-4 at 0.733. gffp's own two densities are as
+  far from neutral: up to 0.9% where they are over a hundredth of the midplane's at 0.267, at 40 cells
+  and at 80.

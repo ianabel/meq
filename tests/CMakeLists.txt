@@ -62,6 +62,7 @@ set(MEQ_UNIT_TESTS
 	DeviceRowsTests
 	DistributionMomentsTests
 	DistributionPressureTests
+	PassedDensityTests
 	HeldInputTests
 	DualTests
 	PlasmaComponentTests

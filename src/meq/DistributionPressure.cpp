@@ -736,12 +736,12 @@ namespace meq
 	}
 
 	DensityReading DistributionPressure::densityWhere( std::size_t index, Point const &at, CellwiseValue const &potentialHere,
-	                                                   double byR, double byZ, double field ) const
+	                                                   double byR, double byZ, double field, bool cells ) const
 	{
 		HeldSpecies const &one = plasma.species.at( index );
 		DensityReading out;
 		double byPotential = 0.0;
-		if ( !one.surfaces.empty() )
+		if ( cells && !one.surfaces.empty() )
 		{
 			Local const m = tabulated( tables[ at.cell*plasma.species.size() + index ], at, potentialHere.value, field );
 			out.value = -m.byU;
@@ -770,6 +770,14 @@ namespace meq
 		Point const at = point( psiN, radius, z );
 		double const w = at.rotation.value;
 		return densityWhere( index, at, energy( one, at ), -one.mass*w*w*radius, one.charge*at.potentialByZ, field );
+	}
+
+	DensityReading DistributionPressure::maxwellianDensity( std::size_t index, double psiN, double radius, double z ) const
+	{
+		HeldSpecies const &one = plasma.species.at( index );
+		Point const at = point( psiN, radius, z );
+		double const w = at.rotation.value;
+		return densityWhere( index, at, energy( one, at ), -one.mass*w*w*radius, one.charge*at.potentialByZ, 0.0, false );
 	}
 
 	DensityReading DistributionPressure::densityAtRest( std::size_t index, double psiN, double field ) const

@@ -23,6 +23,9 @@
  *     is refused;
  *   * a bi-Maxwellian's answer: the .nc's Delta, pressures and margins are its
  *     closed form at the file's own B, and the lines' are the field's;
+ *   * where the ions' potential energy peaks inside the line, the densities it
+ *     reports, on its lines and in the .nc, and the contents are of what got
+ *     there from the midplane, by a Maxwellian's own integral;
  *   * its open field lines, off a band whose equation carries 1 - Delta, are
  *     the solved field's own contours, and B along them the solve's;
  *   * what the mode does not do is refused by name, the run untouched.
@@ -285,6 +288,9 @@ namespace
 	}
 
 	double constexpr electronMass = 9.1093837139e-31, deuteronMass = 3.3435837768e-27;
+
+	/// Short of where geq's mirror's B peaks, 1.4936 m, the box ending at 1.5.
+	double constexpr fieldPeak = 1.49;
 
 	/// geq's mirror, electrons and deuterons, in the midplane gauge at a fixed
 	/// tau, with values-only lines at the nodes of @a cells transport cells of
@@ -742,8 +748,18 @@ BOOST_AUTO_TEST_CASE( aHeldPlasmasLinesCarryWhatWasHanded )
 				{
 					compare( "n-hat", { one.prefactor.at( name ) }, { other.prefactor.at( name ) } );
 					compare( "dn-hat/dx", { one.prefactorX.at( name ) }, { other.prefactorX.at( name ) } );
-					compare( "n", one.density.at( name ), other.density.at( name ) );
-					compare( "dn/dx", one.densityX.at( name ), other.densityX.at( name ) );
+					// B peaks 6 mm short of the box's ends, and f_s on cells
+					// does not fill what is past it.
+					auto const shortOfPeak = [ & ]( std::vector<double> const &along )
+					{
+						std::vector<double> out;
+						for ( std::size_t j = 0; j < along.size(); ++j )
+							if ( std::abs( answer->mirror->lines[ l ].z[ j ] ) < fieldPeak )
+								out.push_back( along[ j ] );
+						return out;
+					};
+					compare( "n", shortOfPeak( one.density.at( name ) ), shortOfPeak( other.density.at( name ) ) );
+					compare( "dn/dx", shortOfPeak( one.densityX.at( name ) ), shortOfPeak( other.densityX.at( name ) ) );
 					compare( "content", { one.content.at( name ) }, { routeA->deliveredContents.at( name )[ l ] } );
 				}
 				compare( "momentum", { one.angularMomentum }, { routeA->deliveredAngularMomentum[ l ] } );
@@ -777,6 +793,117 @@ BOOST_AUTO_TEST_CASE( aHeldPlasmasLinesCarryWhatWasHanded )
 			BOOST_TEST( gap < ( slope ? 5.0e-4 : 1.0e-5 ), what << " is " << gap << " from route A's" );
 			BOOST_TEST( gap < 0.25*gaps[ i ].at( what ), what << " does not close with the cells" );
 		}
+}
+
+/*
+ * WHAT IS REPORTED BEYOND AN INTERIOR PEAK IS WHAT GOT THERE. The deuterons of
+ * geq's mirror as f_s on cells, and phi raised by a bump at 0.9 m of a
+ * temperature, so that their U peaks there. At a place with U and B, the
+ * Maxwellian above the places passed is, x = mu B/T,
+ *
+ *     n/( N exp( -U/T ) ) = int_0^inf exp( -x ) erfc( sqrt( y( x ) ) ) dx,
+ *     y = the largest of zero and ( U_j - U )/T + x ( B_j/B - 1 ) over them.
+ */
+BOOST_AUTO_TEST_CASE( whatIsReportedBeyondAPeakIsWhatGotThere )
+{
+	int const cells = 8;
+	auto run = solvedMirror( mirrorAtNodes( cells ) );
+	SessionInput const asked = routeAInput();
+	BOOST_TEST_REQUIRE( run->resolve( asked ) == meq::Solved );
+	Snapshot const routeA = run->snapshot();
+	SessionInput held = handedBack( *routeA, asked, uniformFaces( cells ), 3, 1.5, 129 );
+	meq::AnalyticMaxwellian const ions = held.species.at( "deuterium" ).maxwellians.front();
+	std::size_t const heights = held.held.potential.width, nodes = ions.density.x.size();
+	double const bump = ions.temperature.value[ nodes/2 ]/charge;
+	for ( std::size_t i = 0; i < nodes; ++i )
+		for ( std::size_t j = 0; j < heights; ++j )
+		{
+			double const z = -1.5 + 3.0*static_cast<double>( j )/static_cast<double>( heights - 1 ), y = z*z/0.81;
+			held.held.potential.value[ i*heights + j ] += bump*y*y*std::exp( 2.0*( 1.0 - y ) );
+		}
+	SessionInput stated = asCells( held, 0.0, leastField( *routeA ) );
+	stated.species.at( "electron" ) = held.species.at( "electron" );
+	BOOST_TEST_REQUIRE( run->resolve( stated, routeA ) == meq::Solved );
+	Snapshot const answer = run->snapshot();
+
+	auto const reached = []( double T, std::vector<double> const &potential, std::vector<double> const &field, std::size_t here )
+	{
+		// x = s^2, so that the integrand has its slope at zero.
+		int const steps = 400;
+		double const far = 6.0;
+		double sum = 0.0;
+		for ( int i = 0; i < steps; ++i )
+		{
+			double const s = far*( i + 0.5 )/steps, x = s*s;
+			double y = 0.0;
+			for ( std::size_t j = 0; j < here; ++j )
+				y = std::max( y, ( potential[ j ] - potential[ here ] )/T + x*( field[ j ]/field[ here ] - 1.0 ) );
+			sum += 2.0*s*std::exp( -x )*std::erfc( std::sqrt( y ) )*far/steps;
+		}
+		return sum;
+	};
+	double worst = 0.0, excess = 0.0;
+	std::size_t beyond = 0;
+	for ( std::size_t l = 0; l < nodes; ++l )
+	{
+		std::size_t const which = lineAt( *answer, ions.density.x[ l ] );
+		meq::MirrorFieldLine const &line = answer->outputMirror->lines[ which ];
+		EquilibriumSnapshot::ContentLine const &said = answer->outputContentLines[ which ];
+		std::size_t const middle = line.z.size()/2;
+		double const T = ions.temperature.value[ l ];
+		std::vector<double> potential, field, whole;
+		for ( std::size_t j = middle; j < line.z.size(); ++j )
+		{
+			double const R = line.radius[ j ], R0 = held.held.midplaneRadius.value[ l ], omega = held.held.rotation.value[ l ];
+			potential.push_back( charge*said.phi[ j ] - 0.5*deuteronMass*omega*omega*( R*R - R0*R0 ) );
+			field.push_back( line.field[ j ] );
+			whole.push_back( ions.density.value[ l ]*std::exp( -potential.back()/T ) );
+		}
+		for ( std::size_t j = 0; j < whole.size(); ++j )
+		{
+			double const share = reached( T, potential, field, j ), found = said.density.at( "deuterium" )[ middle + j ];
+			worst = std::max( worst, std::abs( found - share*whole[ j ] )/whole[ 0 ] );
+			excess = std::max( excess, ( whole[ j ] - share*whole[ j ] )/whole[ 0 ] );
+			beyond += share < 0.9 ? 1 : 0;
+		}
+	}
+	std::printf( "\n  an interior peak: %zu places past it, where the whole Maxwellian is up to %.3e of the midplane's too many; "
+	             "what is reported is within %.3e\n", beyond, excess, worst );
+	BOOST_TEST( beyond > 100u );
+	BOOST_TEST( excess > 0.05 );
+	BOOST_TEST( worst < 0.05*excess );
+
+	// The .nc's density is the lines': at a grid node past the peak it is under
+	// the whole Maxwellian's.
+	BOOST_TEST_REQUIRE( run->write() == meq::Solved );
+	std::shared_ptr<meq::Dataset const> const file = run->dataset();
+	auto const grid = [ & ]( std::string const &name ) -> std::vector<double> const &
+	{
+		return std::get<std::vector<double>>( file->variable( name )->values );
+	};
+	std::vector<double> const &R = grid( "R" ), &Z = grid( "Z" ), &psi = grid( "psi" ), &n = grid( "n_deuterium" ), &potential = grid( "e_phi_0" );
+	meq::TransportCells const across( uniformFaces( cells ), 3 );
+	auto const at = [ & ]( BandProfile const &one, double x ) { return across.evaluate( { one.value, one.derivative }, x ).value; };
+	std::size_t past = 0;
+	double least = std::numeric_limits<double>::infinity(), most = 0.0;
+	for ( std::size_t j = 0; j < Z.size(); ++j )
+		for ( std::size_t i = 0; i < R.size(); ++i )
+		{
+			std::size_t const node = j*R.size() + i;
+			if ( !std::isfinite( n[ node ] ) || std::abs( Z[ j ] ) < 1.3 || std::abs( Z[ j ] ) > fieldPeak )
+				continue;
+			double const x = ( psi[ node ] - answer->psiInner )/( answer->psiBoundary - answer->psiInner );
+			double const omega = at( held.held.rotation, x ), middle = at( held.held.midplaneRadius, x );
+			double const U = potential[ node ] - 0.5*deuteronMass*omega*omega*( R[ i ]*R[ i ] - middle*middle );
+			double const share = n[ node ]/( at( ions.density, x )*std::exp( -U/at( ions.temperature, x ) ) );
+			least = std::min( least, share );
+			most = std::max( most, share );
+			++past;
+		}
+	std::printf( "    in the .nc, %zu nodes from 1.3 m: %.3f to %.3f of the whole Maxwellian\n", past, least, most );
+	BOOST_TEST( past > 20u );
+	BOOST_TEST( most < 0.9 );
+	BOOST_TEST( least > 0.0 );
 }
 
 /*
@@ -1078,7 +1205,8 @@ BOOST_AUTO_TEST_CASE( aBiMaxwellianIsItsClosedFormInTheFileAndOnTheLines )
 					double const U = ( electron ? -1.0 : 1.0 )*potentialEnergy[ node ]
 						- 0.5*( electron ? electronMass : deuteronMass )*omega*omega*( R[ i ]*R[ i ] - middle*middle );
 					double const maxwellian = at( entry.second.maxwellians.front().density, x )*std::exp( -U/T );
-					compare( "n_" + entry.first, grid( "n_" + entry.first )[ node ], maxwellian*( 1.0 + tilt/B ) );
+					if ( std::abs( Z[ j ] ) < fieldPeak )
+						compare( "n_" + entry.first, grid( "n_" + entry.first )[ node ], maxwellian*( 1.0 + tilt/B ) );
 					parallel += maxwellian*T;
 				}
 				compare( "p_par", along[ node ], parallel*( 1.0 + tilt/B ) );
