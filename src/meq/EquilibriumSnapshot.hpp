@@ -38,6 +38,7 @@
 namespace meq
 {
 	class DistributionPressure;
+	class PassedDensity;
 
 	struct EquilibriumSnapshot
 	{
@@ -250,6 +251,9 @@ namespace meq
 		 */
 		std::shared_ptr<DistributionPressure const> heldPressure;
 		std::uint64_t heldDigest = 0;
+		/// Its densities on this state's lines, of what has got to a place from
+		/// the midplane (meq::PassedDensity): heldLines' and contentLines'.
+		std::shared_ptr<PassedDensity const> heldPassed;
 
 		/// WHAT THE ANSWER SAYS OF A HELD PLASMA ON ONE FIELD LINE of
 		/// the band, between the box's ends: nothing here was asked for, all of it is

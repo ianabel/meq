@@ -361,6 +361,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/Digest.cpp
 	src/meq/DistributionMoments.cpp
 	src/meq/DistributionPressure.cpp
+	src/meq/PassedDensity.cpp
 	src/meq/HeldInput.cpp
 	src/meq/PressureIntegrator.cpp
 	src/meq/PressureSource.cpp

@@ -18,6 +18,10 @@
 //   * f_s below an open edge is its cell's polynomial on that edge, times the
 //     factor, how far is reported, and below any other edge it is zero; and at
 //     a triangle's apex that magnifies no error in the coefficients;
+//   * behind places a particle has to have passed, f_s counts above all of
+//     them alone: the moments of the same polynomial on cells that end on
+//     their envelope; the derivatives hold them still, and the two relations
+//     above hold; places that never rise over the point change no bit;
 //   * the slope set is the value set's arithmetic;
 //   * a cell, a coefficient list, a mass or a field it cannot read is refused.
 
@@ -444,6 +448,102 @@ BOOST_AUTO_TEST_CASE( aTrianglesOpenEdgeDoesNotMagnifyItsCoefficients )
 			for ( std::size_t i = 0; i < 3; ++i )
 				BOOST_TEST( std::abs( q[ i ]/p[ i ] - 1.0 ) < 1.0e-4 );
 		}
+}
+
+namespace
+{
+	/// Places between the point at ( B, U ) = ( 1.8, 0.1 ) and the midplane:
+	/// the first is the highest to mu = 1/3, the second to 5/6, and the third
+	/// nowhere.
+	std::array<meq::PassedPlace, 3> const passed = { { { 0.55, 0.9 }, { 0.35, 1.5 }, { 0.2, 1.1 } } };
+	constexpr double pointField = 1.8, pointPotential = 0.1;
+
+	double envelope( double moment )
+	{
+		double out = 0.0;
+		for ( meq::PassedPlace const &place : passed )
+			out = std::max( out, place.potentialEnergy + place.field*moment );
+		return out;
+	}
+}
+
+BOOST_AUTO_TEST_CASE( behindABarrierOnlyWhatPassedItCounts )
+{
+	// One polynomial on the wedge, and on cells whose lower edges are the
+	// envelope of the places and the turning surface, which need no places.
+	Shape const shape = []( double E, double mu ) { return 1.0 + 0.7*E - 0.4*mu + 0.3*E*mu + 0.2*E*E; };
+	double const top = 3.0;
+	auto const floor = [ & ]( double mu ) { return std::max( envelope( mu ), pointPotential + pointField*mu ); };
+	std::vector<DistributionCell> above;
+	// The envelope's corners, and its end on the top.
+	std::vector<double> const corners = { 0.0, 1.0/3.0, 5.0/6.0, ( top - pointPotential )/pointField };
+	for ( std::size_t i = 0; i + 1 < corners.size(); ++i )
+		above.push_back( { corners[ i ], corners[ i + 1 ], floor( corners[ i ] ), i + 2 == corners.size() ? top : floor( corners[ i + 1 ] ), top, top, false } );
+	for ( double const T : factors )
+		for ( bool const open : { false, true } )
+		{
+			std::vector<DistributionCell> const cells = wedge( 1.0, top, 5, 4, open );
+			DistributionSurface const whole( 1.3, 2, cells, sample( cells, 2, shape ), {}, T );
+			DistributionSurface const cut( 1.3, 2, above, sample( above, 2, shape ), {}, T );
+			DistributionMoments value, slope;
+			whole.moments( pointField, pointPotential, value, slope, passed );
+			auto const have = list( value ), want = list( at( cut, pointField, pointPotential ) ), free = list( at( whole, pointField, pointPotential ) );
+			// The cut cells' own derivatives carry their lower edges, which
+			// stand still too.
+			for ( std::size_t i = 0; i < 7; ++i )
+				BOOST_TEST_CONTEXT( "moment " << i << ", T " << T << ", open " << open )
+				{
+					BOOST_TEST( std::abs( have[ i ] - want[ i ] ) < 1.0e-12*std::abs( want[ i ] ) );
+					BOOST_TEST( std::abs( have[ i ] - free[ i ] ) > 5.0e-3*std::abs( free[ i ] ) );
+				}
+		}
+}
+
+BOOST_AUTO_TEST_CASE( behindABarrierTheDerivativesAreTheIntegralsOwn )
+{
+	// A jumping f_s, on a mesh made at a field above the point's in its open
+	// part, so that the stretch under an open edge ends on the barrier too.
+	for ( double const T : factors )
+		for ( double const made : { 1.0, 2.1 } )
+		{
+			std::vector<DistributionCell> const cells = wedge( made, 3.0, 5, 4, true );
+			DistributionSurface surface( 1.3, 2, cells, randomValues( countOf( cells, 2 ), 11 ), {}, T );
+			DistributionMoments unused;
+			auto const moments = [ & ]( double B, double U )
+			{
+				DistributionMoments out;
+				surface.moments( B, U, out, unused, passed );
+				return out;
+			};
+			double const B = pointField, U = pointPotential, h = 1.0e-5;
+			DistributionMoments const m = moments( B, U );
+			auto const byB = [ & ]( double DistributionMoments::*of ) { return ( moments( B + h, U ).*of - moments( B - h, U ).*of )/( 2.0*h ); };
+			auto const byU = [ & ]( double DistributionMoments::*of ) { return ( moments( B, U + h ).*of - moments( B, U - h ).*of )/( 2.0*h ); };
+			BOOST_TEST_CONTEXT( "T " << T << ", made at " << made )
+			{
+				double const n = m.density, p = m.pressureParallel;
+				BOOST_TEST( std::abs( byU( &DistributionMoments::pressureParallel ) + n ) < 1.0e-6*n );
+				BOOST_TEST( std::abs( byB( &DistributionMoments::pressureParallel ) - ( p - m.pressurePerpendicular )/B ) < 1.0e-6*p );
+				BOOST_TEST( std::abs( byU( &DistributionMoments::density ) - m.densityByPotential ) < 1.0e-5*n );
+				BOOST_TEST( std::abs( byB( &DistributionMoments::density ) - m.densityByField ) < 1.0e-5*n );
+				BOOST_TEST( std::abs( byU( &DistributionMoments::pressurePerpendicular ) - m.perpendicularByPotential ) < 1.0e-5*n );
+				BOOST_TEST( std::abs( byB( &DistributionMoments::pressurePerpendicular ) - m.perpendicularByField ) < 1.0e-5*p );
+				surface.setExtraPoints( 6 );
+				auto const more = list( moments( B, U ) ), few = list( m );
+				for ( std::size_t i = 0; i < 7; ++i )
+					BOOST_TEST( std::abs( more[ i ] - few[ i ] ) < 1.0e-12*std::max( n, p ) );
+			}
+		}
+}
+
+BOOST_AUTO_TEST_CASE( placesUnderThePointChangeNoBit )
+{
+	std::vector<DistributionCell> const cells = wedge( 1.0, 3.0, 5, 4, true );
+	DistributionSurface const surface( 1.3, 2, cells, randomValues( countOf( cells, 2 ), 5 ), {}, 0.6 );
+	std::array<meq::PassedPlace, 3> const under = { { { 0.0, 1.0 }, { 0.1, 1.8 }, { 0.05, 1.7 } } };
+	DistributionMoments value, slope;
+	surface.moments( pointField, pointPotential, value, slope, under );
+	BOOST_TEST( list( value ) == list( at( surface, pointField, pointPotential ) ), boost::test_tools::per_element() );
 }
 
 BOOST_AUTO_TEST_CASE( theSlopeSetIsTheValueSetsArithmetic )

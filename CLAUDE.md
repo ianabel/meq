@@ -677,6 +677,9 @@ src/meq/     the library: Run (one run of meq, which every front end
              ClosureTable (MFEM-free: a kinetic closure's two tables in
              ( Psi, |z| ), one a FieldAnisotropy, the other the bracket
              RotatingSource::setSpeciesClosure() reads).
+             PassedDensity (MFEM-free: a held plasma's densities beyond an
+             interior peak of U + mu B, of what got there; the pressure
+             solved with does not know the peak, TODO).
              DistributionMoments, TransportCells, DistributionPressure
              (MFEM-free: the pressure of a distribution function handed
              over at MaNTA's nodes, a PressureFunction), HeldInput

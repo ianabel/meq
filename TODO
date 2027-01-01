@@ -2464,6 +2464,29 @@ Raised 2026-11-09.
   * Not shipped as a test: the forward run alone is minutes.
 
 ================================================================================
+The pressure beyond an interior peak: a given plasma's solve does not know it
+Raised 2027-01-01, from GFFP's distributions on GF1 (MEASUREMENTS.md M-832); open.
+================================================================================
+
+  f_s( E, mu ) carries no place along the line. Where U_s + mu B peaks short of
+  the throat, the integral at a place beyond the peak also counts what is held
+  inside it. The densities MEQ reports leave that out (meq::PassedDensity); the
+  P( psi, R, z, B ) the equation is solved with does not.
+
+  * Size on GF1: p_par at most 9e-4 of the midplane's too large, dP/dpsi at
+    most 8e-4 of its largest and 1e-4 along a line. No full solve has been
+    compared.
+  * So beyond the peak the .nc's p_par and n_s are not one function's: -dP/dU is
+    larger than the n_s beside it.
+  * The fix: p_s beyond the peak tabulated in the place as well as in ( B, U ),
+    the barrier held through a solve and taken again between solves. Held, the
+    identities n = -dp/dU and dp_par/dB = ( p_par - p_perp )/B still hold.
+  * Worth doing where a case puts more beyond the peak than GF1 does.
+  * Beside it: the charge GFFP's own state leaves, 1e-3 to 1e-2 of the density
+    over most of the line and more near the throat (M-833), does not fall with
+    its velocity cells. What sets it is not known.
+
+================================================================================
 Anisotropic pressure
 Raised 2026-08-25.
 ================================================================================

@@ -812,7 +812,17 @@ quasineutrality and no unknown `ω` or `n̂_s` here. Route A
   contents held a falling field widens the tube and the pressure falls, and
   with `f_s` held it does not.
 * **The residual charge is reported, not removed.** `φ` is neutral on the
-  geometry GFFP computed it on and not quite on the answer's.
+  geometry GFFP computed it on and not quite on the answer's. What GFFP's own
+  state leaves is its force's, small beside the pressure's and the field's
+  (**[M-833](MEASUREMENTS.md#m-833)**).
+* **Beyond an interior peak of `U_s + μB` the densities are of what got there,
+  and the pressure is not.** `f_s( E, μ )` carries no place, so read beyond the
+  peak it counts what is held inside it. `meq::PassedDensity` gives the
+  densities, the contents, the angular momentum and the residual charge
+  without it, off the answer's lines. The solve's `P` keeps it: on GF1 that is
+  1e-4 of the source along a line
+  (**[M-832](MEASUREMENTS.md#m-832)**, `TODO`, *The pressure beyond an interior
+  peak*).
 * **The first version is on the host, in double, with no response**: AN-7a to
   AN-7f. The linearised response and the device route come after it, and both
   are refused by name until then.

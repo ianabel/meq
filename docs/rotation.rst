@@ -906,6 +906,18 @@ largest residual charge, since the potential was neutral on the geometry it was
 found on; :math:`\Delta`'s range and both limits' margins; and how far an
 :math:`f_s` was read below an edge it is open at.
 
+**Beyond an interior peak the density is of what got there.** An
+:math:`f_s(E, \mu)` is one function for a whole line and says nothing of where on
+it a particle is. Where :math:`U_s + \mu B` peaks short of the throat, as an
+ion's does when the potential peaks inside the line, a particle held inside the
+peak has an energy that is allowed again beyond it. The densities, contents,
+angular momentum and residual charge MEQ reports leave it out: at each place
+they count only energies above every place between it and the midplane. The
+pressure the equation is solved with does not, so beyond the peak
+``p_par`` is a little above what the reported densities carry. It matters
+where the density is already small. A species stated as Maxwellians fills the
+line and is not cut.
+
 The open field lines, ``Snapshot.lines()`` and ``[output] FluxSurfaces``, are
 the answer's as any mirror's are: their equation carries :math:`1 - \Delta`, and
 :math:`B` along them is the field itself, :math:`|\nabla\psi|/R`.

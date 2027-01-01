@@ -469,7 +469,11 @@ A held plasma's own variables
 
 A session whose plasma was given whole (:ref:`rotation-held`) writes the
 attribute ``anisotropy = "held"``, and beside ``n_<species>`` and ``e_phi_0``,
-which here are what was given, at the answer's own field:
+which here are what was given, at the answer's own field. ``n_<species>``, the
+contents and the residual charge count, of a species' :math:`f_s`, what can have
+got to a place from the midplane (:ref:`rotation-held`); ``p_par``, ``p_perp``
+and what is made of them are the pressure the equation was solved with, which
+beyond an interior peak of a species' energy counts a little more:
 
 .. list-table::
    :header-rows: 1

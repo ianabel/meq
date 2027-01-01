@@ -35,6 +35,14 @@
  *    points a panel needs are a number (setExtraPoints() is the test of it)
  *    and not a function of B and U.
  *
+ * WHERE A BARRIER LIES BETWEEN THE POINT AND WHERE f_s IS STATED, its midplane,
+ * a particle is at the point only if it passed every place on the way:
+ * E above U_i + mu B_i at each of them, and not at the point alone. The lower
+ * limit is then the upper envelope of those lines in mu, straight between its
+ * corners, and each piece is taken as an edge is. It stands still as the
+ * point's own B and U move, so dp_par/dU = -n and dp_par/dB =
+ * ( p_par - p_perp )/B hold with it.
+ *
  * THE DERIVATIVES IN B AND U are the integrals' own: f's slope in E and its
  * jumps across the cells' edges, and never a difference. They are the second
  * derivatives of p_par. WHERE f JUMPS ACROSS AN EDGE they move, as the turning
@@ -51,6 +59,7 @@
 
 #include <cstddef>
 #include <limits>
+#include <span>
 #include <vector>
 
 namespace meq
@@ -77,6 +86,14 @@ namespace meq
 		/// is many heights, and its coefficients' errors would come out
 		/// multiplied by a power of that.
 		bool openBelow = false;
+	};
+
+	/// A place a particle has to have passed: it did if E is above
+	/// potentialEnergy + field mu there, J and T.
+	struct PassedPlace
+	{
+		double potentialEnergy = 0.0;
+		double field = 0.0;
 	};
 
 	/// The moments at one ( B, U ), and their derivatives there.
@@ -141,10 +158,14 @@ namespace meq
 			                     double temperature = std::numeric_limits<double>::infinity() );
 
 			/// The moments of the values and of the slopes, zero without any.
+			/// @param passed the places between the point and the midplane, in
+			///        any order, the point itself not needed among them: only
+			///        the f_s above all of them counts. The derivatives hold
+			///        them still.
 			/// @throws std::invalid_argument for a field that is not positive
 			///         or an argument that is not finite.
 			void moments( double field, double potentialEnergy, DistributionMoments &value,
-			              DistributionMoments &slope ) const;
+			              DistributionMoments &slope, std::span<PassedPlace const> passed = {} ) const;
 
 			/// How far below an open edge moments() reads at ( B, U ): the
 			/// largest gap in E from an open edge down to the turning surface,
