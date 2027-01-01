@@ -50,6 +50,7 @@
 #include "meq/ThroatPolygon.hpp"
 #include "meq/Threading.hpp"
 #include "meq/StoredEquilibrium.hpp"
+#include "meq/TriangleBasis.hpp"
 #include "meq/WarmStart.hpp"
 
 #include <algorithm>
@@ -7607,8 +7608,8 @@ void meq::Run::Impl::keepPreviousAnswer( meq::GradShafranovSolver const &solved,
 	previousPotential.reset();
 	previousSpace.reset();
 	previousMesh.reset();
-	previousCollection.reset( mfem::FiniteElementCollection::New(
-		solved.potential().FESpace()->FEColl()->Name() ) );
+	previousCollection = collectionNamed(
+		solved.potential().FESpace()->FEColl()->Name() );
 	previousMesh = std::make_unique<mfem::Mesh>( mesh );
 	previousSpace = std::make_unique<mfem::FiniteElementSpace>(
 		previousMesh.get(), previousCollection.get() );
@@ -7620,8 +7621,8 @@ void meq::Run::Impl::keepPreviousAnswer( meq::GradShafranovSolver const &solved,
 	if ( withFlux )
 	{
 		mfem::GridFunction const &flux = solved.flux();
-		previousFluxCollection.reset( mfem::FiniteElementCollection::New(
-			flux.FESpace()->FEColl()->Name() ) );
+		previousFluxCollection = collectionNamed(
+			flux.FESpace()->FEColl()->Name() );
 		previousFluxSpace = std::make_unique<mfem::FiniteElementSpace>(
 			previousMesh.get(), previousFluxCollection.get(), flux.FESpace()->GetVDim(),
 			flux.FESpace()->GetOrdering() );
@@ -8876,8 +8877,8 @@ int meq::Run::Impl::solve()
 					origins.swap( traced );
 				}
 				if ( !origins.empty() )
-					originCollection.reset( mfem::FiniteElementCollection::New(
-						solver->potentialSpace().FEColl()->Name() ) );
+					originCollection = collectionNamed(
+						solver->potentialSpace().FEColl()->Name() );
 			}
 
 			record.marked = marked.Size();
@@ -10408,10 +10409,11 @@ int meq::Run::Impl::sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction 
 				return;
 			double const radius = sampler.nodeR( i, j );
 			double const z = sampler.nodeZ( i, j );
-			psi[ node ] += conductorField->psi( radius, z );
+			double own = 0.0;
 			double dbR = 0.0;
 			double dbZ = 0.0;
-			conductorField->poloidalField( radius, z, dbR, dbZ );
+			conductorField->psiAndPoloidalField( radius, z, own, dbR, dbZ );
+			psi[ node ] += own;
 			bR[ node ] += dbR;
 			bZ[ node ] += dbZ;
 		} );
@@ -10491,8 +10493,9 @@ void meq::Run::Impl::divideAnisotropyOut( mfem::GridFunction &field ) const
 			double psi = shape*local, conductorR = 0.0, conductorZ = 0.0;
 			if ( conductorField )
 			{
-				psi += conductorField->psi( point( 0 ), point( 1 ) );
-				conductorField->poloidalField( point( 0 ), point( 1 ), conductorR, conductorZ );
+				double own = 0.0;
+				conductorField->psiAndPoloidalField( point( 0 ), point( 1 ), own, conductorR, conductorZ );
+				psi += own;
 			}
 			double &r = values[ space.DofToVDof( dofs[ i ], 0 ) ];
 			double &z = values[ space.DofToVDof( dofs[ i ], 1 ) ];

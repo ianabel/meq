@@ -408,6 +408,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/SurfaceFit.cpp
 	src/meq/ThroatPolygon.cpp
 	src/meq/TransportCells.cpp
+	src/meq/TriangleBasis.cpp
 	src/meq/WarmStart.cpp
 	src/meq/Zernike.cpp)
 
@@ -465,6 +466,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/StageChecksumMfem.cpp
 	src/meq/StoredEquilibrium.cpp
 	src/meq/SurfaceAverage.cpp
+	src/meq/TriangleBasis.cpp
 	src/meq/WarmStart.cpp)
 
 # src/meq/FluxFamily.cpp is DELIBERATELY ABSENT from that list, and it is the
@@ -642,7 +644,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:GNU,Clang>>:-fno-semantic-interposition>)
 	target_link_libraries(meq_core_objects PUBLIC Boost::headers)
 
-	# PRIVATE: only src/meq/SurfaceFit.cpp and src/meq/InverseBand.cpp include it and no meq header does,
+	# PRIVATE: only .cpp files include it (SurfaceFit, InverseBand, Coils, TriangleBasis) and no meq header does,
 	# so a consumer of meq_core takes on nothing.
 	target_link_libraries(meq_core_objects PRIVATE Eigen3::Eigen)
 

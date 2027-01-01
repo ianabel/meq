@@ -1,4 +1,5 @@
 #include "PressureIntegrator.hpp"
+#include "AffineMap.hpp"
 
 #include <cmath>
 #include <stdexcept>
@@ -57,7 +58,7 @@ namespace meq
 		mfem::real_t coordinates[ 3 ];
 		mfem::Vector x( coordinates, 3 );
 		mfem::IntegrationPoint const &point = transformation.GetIntPoint();
-		transformation.Transform( point, x );
+		mapPoint( transformation, point, x );
 		double const radius = x( 0 );
 		double const z = x( 1 );
 		Frozen out;
@@ -167,7 +168,7 @@ namespace meq
 			mfem::Vector x;
 			for ( int i = 0; i < rule.GetNPoints(); ++i )
 			{
-				transformation.Transform( rule.IntPoint( i ), x );
+				mapPoint( transformation, rule.IntPoint( i ), x );
 				conductors->gradPsi( x( 0 ), x( 1 ), values[ 2*i ], values[ 2*i + 1 ] );
 			}
 			mfem::IntegrationRule const &nodes = space.GetFE( e )->GetNodes();
@@ -175,7 +176,7 @@ namespace meq
 			double *const nodal = conductorNodes.data() + nodeOffset[ static_cast<std::size_t>( e ) ];
 			for ( int i = 0; i < dof; ++i )
 			{
-				transformation.Transform( nodes.IntPoint( i ), x );
+				mapPoint( transformation, nodes.IntPoint( i ), x );
 				conductors->gradPsi( x( 0 ), x( 1 ), nodal[ i ], nodal[ dof + i ] );
 			}
 		}
@@ -232,10 +233,10 @@ namespace meq
 		transformation.SetIntPoint( &ip );
 		mfem::real_t coordinates[ 3 ];
 		mfem::Vector where( coordinates, 3 );
-		transformation.Transform( ip, where );
+		mapPoint( transformation, ip, where );
 		fluxElement.CalcShape( ip, fluxShape );
 		potentialElement.CalcShape( ip, potentialShape );
-		at.weight = weight*transformation.Weight();
+		at.weight = weight*mapWeight( transformation );
 		at.radius = where( 0 );
 		at.z = where( 1 );
 		at.fluxShape = fluxShape.GetData();
@@ -310,9 +311,9 @@ namespace meq
 			else
 			{
 				transformation.SetIntPoint( &ip );
-				transformation.Transform( ip, x );
+				mapPoint( transformation, ip, x );
 				potentialElement.CalcShape( ip, potentialShape );
-				at.weight = ip.weight*transformation.Weight();
+				at.weight = ip.weight*mapWeight( transformation );
 				at.radius = x( 0 );
 				at.z = x( 1 );
 				at.potentialShape = potentialShape.GetData();

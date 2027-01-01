@@ -1,4 +1,5 @@
 #include "StoredEquilibrium.hpp"
+#include "TriangleBasis.hpp"
 
 #include <sstream>
 #include <stdexcept>
@@ -116,16 +117,16 @@ namespace meq
 		total = contentText.rfind( "total", 0 ) == 0;
 		anisotropicRun = !file.getAtt( "anisotropy" ).isNull();
 
-		potentialCollection.reset( mfem::FiniteElementCollection::New(
-			textAttribute( file, "fe_collection", path ).c_str() ) );
+		potentialCollection = collectionNamed(
+			textAttribute( file, "fe_collection", path ) );
 		potentialSpace = std::make_unique<mfem::FiniteElementSpace>(
 			meshPointer.get(), potentialCollection.get(),
 			integerAttribute( file, "fe_vdim", path ) );
 		potentialField = field( *potentialSpace, column( file, "psi_coefficients" ),
 		                        "psi_coefficients", path );
 
-		fluxCollection.reset( mfem::FiniteElementCollection::New(
-			textAttribute( file, "flux_collection", path ).c_str() ) );
+		fluxCollection = collectionNamed(
+			textAttribute( file, "flux_collection", path ) );
 		fluxSpace = std::make_unique<mfem::FiniteElementSpace>(
 			meshPointer.get(), fluxCollection.get(),
 			integerAttribute( file, "flux_vdim", path ),
@@ -136,8 +137,8 @@ namespace meq
 		if ( !file.getVar( "field_coefficients" ).isNull() )
 			drawnField = field( *fluxSpace, column( file, "field_coefficients" ), "field_coefficients", path );
 
-		postCollection.reset( mfem::FiniteElementCollection::New(
-			textAttribute( file, "psistar_collection", path ).c_str() ) );
+		postCollection = collectionNamed(
+			textAttribute( file, "psistar_collection", path ) );
 		postSpace = std::make_unique<mfem::FiniteElementSpace>(
 			meshPointer.get(), postCollection.get() );
 		postField = field( *postSpace, column( file, "psistar_coefficients" ),

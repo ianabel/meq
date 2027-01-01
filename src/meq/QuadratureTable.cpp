@@ -1,4 +1,5 @@
 #include "QuadratureTable.hpp"
+#include "AffineMap.hpp"
 
 #include "Threading.hpp"
 
@@ -87,9 +88,9 @@ namespace meq
 			{
 				mfem::IntegrationPoint const &ip = ir.IntPoint( i );
 				transformation.SetIntPoint( &ip );
-				transformation.Transform( ip, point );
+				mapPoint( transformation, ip, point );
 				Point &out = pointData[ base + static_cast< std::size_t >( i ) ];
-				out.weight = ip.weight*transformation.Weight();
+				out.weight = ip.weight*mapWeight( transformation );
 				out.radius = point( 0 );
 				out.z = point( 1 );
 			}

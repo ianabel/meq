@@ -873,6 +873,24 @@ namespace meq
 	                      double &dPsiDr, double &dPsiDz,
 	                      double mu0 = vacuumPermeability );
 
+	/**
+	 * psi and grad_bar( psi ) of a SET of filaments at one point, together.
+	 *
+	 * The sums filamentPsi() and filamentGradPsi() make, to round-off and not
+	 * to the bit: both need the same two elliptic integrals, which one
+	 * arithmetic-geometric mean gives, and the filaments are independent, so
+	 * they are taken eight at a time in vector registers. The bits do not
+	 * depend on how the set falls into eights: each filament's iteration stops
+	 * on its own convergence. Zero for an empty set, and bit-exactly zero on
+	 * the axis.
+	 *
+	 * @throws std::invalid_argument on filamentGradPsi()'s conditions, for any
+	 *         filament of the set.
+	 */
+	void filamentsPsiAndGradPsi( std::vector<CurrentFilament> const &filaments, double radius, double z,
+	                             double &psi, double &dPsiDr, double &dPsiDz,
+	                             double mu0 = vacuumPermeability );
+
 	/// The second derivatives of a filament's psi. See the free function.
 	void filamentHessianPsi( CurrentFilament const &filament, double radius, double z,
 	                         double &psiRR, double &psiRZ, double &psiZZ,

@@ -32,9 +32,13 @@
 #define BOOST_TEST_MODULE ConductorFieldTests
 #include <boost/test/unit_test.hpp>
 
+#include <boost/math/special_functions/ellint_rd.hpp>
+#include <boost/math/special_functions/ellint_rf.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -97,6 +101,130 @@ BOOST_AUTO_TEST_CASE( the_field_of_a_set_is_the_sum_of_its_filaments )
 		BOOST_TEST( gr == handR, boost::test_tools::tolerance( 0.0 ) );
 		BOOST_TEST( gz == handZ, boost::test_tools::tolerance( 0.0 ) );
 	}
+}
+
+// THE JOINT CALL IS THE FLUX AND ITS GRADIENT, TO ROUND-OFF, held to Carlson's
+// forms in long double and not to psi() and gradPsi(): it takes another route to
+// the same elliptic integrals, and the flux bracket ~ k^4 is a difference in
+// Carlson's, so psi() itself is off by 1/k^2 round-offs near the axis and in the
+// far field, which the joint form is not. The scale is the sum of the terms'
+// magnitudes, since currents of both signs cancel in the total and round-off
+// does not. Eleven filaments, so a whole block and a partial one are both read.
+BOOST_AUTO_TEST_CASE( the_joint_flux_and_gradient_are_the_filaments_sums )
+{
+	meq::ConductorField field = threeFilaments();
+	field.add( meq::CurrentFilament( 0.31, -2.40, +7.0e6 ) );
+	field.add( meq::CurrentFilament( 0.31, +2.40, +7.0e6 ) );
+	field.add( meq::CurrentFilament( 3.10, 0.00, -2.0e4 ) );
+	field.add( meq::CurrentFilament( 1.60, -0.20, +5.0e5 ) );
+	for ( int i = 0; i < 4; ++i )
+		field.add( meq::CurrentFilament( 0.9 + 0.1*i, 1.7, -3.0e5 ) );
+
+	using Long = long double;
+	Long const twoPi = 2.0L*3.141592653589793238462643383279502884L;
+	double worst = 0.0, worstSeparate = 0.0;
+	double const heights[] = { -3.0, -0.8, 0.0, 0.35, 1.1 + 1.0e-6, 40.0 };
+	double const radii[] = { 0.0, 1.0e-3, 0.05, 0.31, 0.75, 1.2000001, 2.6, 50.0 };
+	for ( double const z : heights )
+		for ( double const radius : radii )
+		{
+			double psi = 0.0, dR = 0.0, dZ = 0.0;
+			field.psiAndGradPsi( radius, z, psi, dR, dZ );
+			if ( radius == 0.0 )
+			{
+				BOOST_TEST( psi == 0.0, boost::test_tools::tolerance( 0.0 ) );
+				BOOST_TEST( dR == 0.0, boost::test_tools::tolerance( 0.0 ) );
+				BOOST_TEST( dZ == 0.0, boost::test_tools::tolerance( 0.0 ) );
+				continue;
+			}
+			Long reference = 0, flux = 0, slopeR = 0, slopeZ = 0, sizeFlux = 0, sizeSlope = 0;
+			for ( std::size_t i = 0; i < field.filamentCount(); ++i )
+			{
+				Long const a = field.filament( i ).radius(), R = radius;
+				Long const dz = Long( z ) - Long( field.filament( i ).height() );
+				Long const d2 = ( a + R )*( a + R ) + dz*dz, d = std::sqrt( d2 );
+				Long const m = 4*a*R/d2, mc = ( ( a - R )*( a - R ) + dz*dz )/d2;
+				reference = std::max( reference, std::numeric_limits<Long>::epsilon()/m );
+				Long const rf = boost::math::ellint_rf( Long( 0 ), mc, Long( 1 ) );
+				Long const rd = boost::math::ellint_rd( Long( 0 ), mc, Long( 1 ) );
+				Long const A = m*( rd/3 - rf/2 ), B = m*( rf - rd/3 )/mc;
+				Long const scale = Long( field.mu0() )*Long( field.filament( i ).current() )/twoPi;
+				Long const p = scale*d*A;
+				Long const r = scale*( ( a + R )/d*A + a*( a*a - R*R + dz*dz )/( d2*d )*B );
+				Long const h = scale*( dz/d*A - 2*a*R*dz/( d2*d )*B );
+				flux += p;
+				slopeR += r;
+				slopeZ += h;
+				sizeFlux += std::abs( p );
+				// Each bracket's own size: the two cancel in the far field.
+				sizeSlope += std::abs( scale )*( std::abs( A ) + a/d*std::abs( B ) );
+			}
+			double const offPsi = static_cast<double>( std::abs( psi - flux )/sizeFlux );
+			double const offGrad = static_cast<double>( std::hypot( dR - slopeR, dZ - slopeZ )/sizeSlope );
+			worst = std::max( { worst, offPsi, offGrad } );
+			worstSeparate = std::max( worstSeparate,
+				static_cast<double>( std::abs( field.psi( radius, z ) - flux )/sizeFlux ) );
+			// The second term is the reference's own 1/k^2 loss.
+			double const bound = 4.0e-15 + 2.0*static_cast<double>( reference );
+			BOOST_TEST( offPsi < bound, "psi at ( " << radius << ", " << z << " ): " << offPsi );
+			BOOST_TEST( offGrad < bound, "grad psi at ( " << radius << ", " << z << " ): " << offGrad );
+		}
+	std::printf( "\n  the conductors' flux against long double, at worst: joint %.2e, psi() %.2e\n",
+	             worst, worstSeparate );
+}
+
+// The rectangles are the set's own, added after the filaments.
+BOOST_AUTO_TEST_CASE( the_joint_flux_and_gradient_carry_the_rectangles )
+{
+	meq::ConductorField field;
+	field.add( meq::Coil( 1.9, -1.1, 0.05, 0.08, 2.0e5 ) );
+	double psi = 0.0, dR = 0.0, dZ = 0.0, gradR = 0.0, gradZ = 0.0;
+	field.psiAndGradPsi( 1.3, 0.2, psi, dR, dZ );
+	field.gradPsi( 1.3, 0.2, gradR, gradZ );
+	BOOST_TEST( psi == field.psi( 1.3, 0.2 ), boost::test_tools::tolerance( 0.0 ) );
+	BOOST_TEST( dR == gradR, boost::test_tools::tolerance( 0.0 ) );
+	BOOST_TEST( dZ == gradZ, boost::test_tools::tolerance( 0.0 ) );
+	BOOST_TEST( psi != 0.0 );
+}
+
+// And it refuses what gradPsi() refuses: a point on a filament, wherever in
+// the block that filament stands, a negative radius and a non-finite point.
+BOOST_AUTO_TEST_CASE( the_mean_carries_psi_past_the_axis_and_b_onto_it )
+{
+	meq::ConductorField field;
+	field.add( meq::CurrentFilament( 1.1, 0.4, 2.0e5 ) );
+	field.add( meq::CurrentFilament( 0.7, -0.9, -5.0e4 ) );
+	field.add( meq::Coil( 2.0, 0.5, 0.1, 0.2, 1.0e5 ) );
+
+	BOOST_TEST( std::abs( field.psiByMean( 1.3, 0.2 )/field.psi( 1.3, 0.2 ) - 1.0 ) < 1.0e-12 );
+	BOOST_TEST( field.psiByMean( -0.3, 0.2 ) == field.psiByMean( 0.3, 0.2 ) );
+	BOOST_TEST( field.psiByMean( 0.0, 0.2 ) == 0.0 );
+
+	double psi = 0.0, bR = 0.0, bZ = 0.0, wantR = 0.0, wantZ = 0.0;
+	for ( double const radius : { 0.0, 0.05, 1.3 } )
+	{
+		field.psiAndPoloidalField( radius, 0.2, psi, bR, bZ );
+		field.poloidalField( radius, 0.2, wantR, wantZ );
+		double const size = std::hypot( wantR, wantZ );
+		BOOST_TEST( std::abs( psi - field.psi( radius, 0.2 ) ) <= 1.0e-11*std::abs( field.psi( radius, 0.2 ) ) );
+		BOOST_TEST( std::hypot( bR - wantR, bZ - wantZ ) < 1.0e-10*size );
+	}
+	BOOST_CHECK_THROW( field.psiAndPoloidalField( -0.1, 0.0, psi, bR, bZ ), std::invalid_argument );
+}
+
+BOOST_AUTO_TEST_CASE( the_joint_flux_and_gradient_refuse_what_the_gradient_refuses )
+{
+	meq::ConductorField field = threeFilaments();
+	field.add( meq::CurrentFilament( 0.31, -2.40, +7.0e6 ) );
+	field.add( meq::CurrentFilament( 0.41, -2.40, +7.0e6 ) );
+	double psi = 0.0, dR = 0.0, dZ = 0.0;
+	for ( std::size_t i = 0; i < field.filamentCount(); ++i )
+		BOOST_CHECK_THROW( field.psiAndGradPsi( field.filament( i ).radius(), field.filament( i ).height(), psi, dR, dZ ),
+		                   std::invalid_argument );
+	BOOST_CHECK_THROW( field.psiAndGradPsi( -0.1, 0.0, psi, dR, dZ ), std::invalid_argument );
+	BOOST_CHECK_THROW( field.psiAndGradPsi( std::nan( "" ), 0.0, psi, dR, dZ ), std::invalid_argument );
+	BOOST_CHECK_THROW( field.psiAndGradPsi( 1.0, std::numeric_limits<double>::infinity(), psi, dR, dZ ),
+	                   std::invalid_argument );
 }
 
 // THE AXIS IS EXACTLY ZERO, AND "EXACTLY" IS THE ASSERTION.

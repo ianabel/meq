@@ -1261,20 +1261,6 @@ namespace meq
 		if ( !omegaProfile )
 			return;
 
-		if ( closureSpecies.bracket && closureSpecies.fraction != 0.0 )
-		{
-			// The bracket reads h and h' through its density, its potential and
-			// R_*: one forward-mode pass, crossingDerivativesOfDFdPsi()'s. It
-			// rounds otherwise than the sums below, so none of a closure takes
-			// them, and solves to the bit as no closure does.
-			using D = Eigen::AutoDiffScalar<Eigen::Matrix<double, 3, 1>>;
-			D slope;
-			crossingPass( radius, psi, &slope );
-			dFdW = -slope.derivatives()( 0 );
-			dFdWPrime = -slope.derivatives()( 1 );
-			return;
-		}
-
 		/*
 		 * dp'/dh AND dp'/dh' AT FIXED ( R, psi ), h = R^2/2 - W.
 		 *
@@ -1288,11 +1274,13 @@ namespace meq
 		 *
 		 * and the closures differ only in alpha_s, dA_s'/dh and dA_s'/dh'.
 		 * W = R_0^2/2 enters as -h, so both derivatives change sign at the end.
+		 * dy'/dh and dy'/dh' are the potential's, which a closure's bracket reads.
 		 */
 		Samples<double> const x = sampleAt( psi );
 		State const state = stateFrom( x, radius, psi );
 		std::size_t const n = speciesData.size();
 		std::array<double, maxSpecies> alpha{}, lH{}, lHPrime{};
+		double yPrimeH = 0.0, yPrimeHPrime = 0.0;
 
 		double const w0 = x.w0;
 		double const wPrime0 = x.wPrime0;
@@ -1316,6 +1304,9 @@ namespace meq
 				lH[ s ] = cPrime;
 				lHPrime[ s ] = c;
 			}
+			// A_1 = ( m_1 omega^2 h - Z_1 y )/T_1, solved for y.
+			yPrimeH = ( one.mass*wPrime - x.tPrime[ 0 ]*c - x.t[ 0 ]*cPrime )/one.charge;
+			yPrimeHPrime = ( one.mass*w - x.t[ 0 ]*c )/one.charge;
 		}
 		else
 		{
@@ -1385,8 +1376,8 @@ namespace meq
 				dDdH += z*z*nRef[ s ]*e[ s ]*alpha[ s ]/t[ s ];
 				dNdHPrime += z*nRef[ s ]*e[ s ]*m*w/t[ s ];
 			}
-			double const yPrimeH = ( dNdH - state.potentialPrime*dDdH )/denom;
-			double const yPrimeHPrime = dNdHPrime/denom;
+			yPrimeH = ( dNdH - state.potentialPrime*dDdH )/denom;
+			yPrimeHPrime = dNdHPrime/denom;
 			for ( std::size_t s = 0; s < n; ++s )
 			{
 				double const z = speciesData[ s ].charge;
@@ -1408,6 +1399,35 @@ namespace meq
 
 			pH += e*( alpha[ s ]*( ( nRefPrime + nRef*l )*t + nRef*tPrime ) + nRef*t*lH[ s ] );
 			pHPrime += e*nRef*t*lHPrime[ s ];
+		}
+
+		if ( closureSpecies.bracket )
+		{
+			/*
+			 * LESS w TIMES THE BRACKET'S, removeBracket()'s
+			 *
+			 *     b = n' T + n T' + Z n Y' - m n R^2 omega omega',
+			 *     Y' = y' + ( m_p/Z_p )( W_omega' ( R^2/2 - h ) - W_omega h' ),
+			 *
+			 * W_omega = omega^2, with dn/dh = alpha n, dn/dh' = 0 and n' =
+			 * ( n_s0' + n_s0 A_s' ) e^A_s as above. The table's part reads no h.
+			 */
+			std::size_t const s = closureSpecies.species;
+			double const m = speciesData[ s ].mass;
+			double const z = speciesData[ s ].charge;
+			double const pin = speciesData[ closureSpecies.pinned ].mass/speciesData[ closureSpecies.pinned ].charge;
+			double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
+			halfDelta( radius, psi, h, hPrime, hDoublePrime );
+			double const e = std::exp( state.exponent[ s ] );
+			double const ns = x.n[ s ]*e;
+			double const nsPrime = ( x.nPrime[ s ] + x.n[ s ]*state.exponentPrime[ s ] )*e;
+			double const yPrime = state.potentialPrime + pin*( wPrime*( 0.5*radius*radius - h ) - w*hPrime );
+			double const over = x.tPrime[ s ] + z*yPrime - 0.5*m*radius*radius*wPrime;
+			double const bH = ( nsPrime*alpha[ s ] + ns*lH[ s ] )*x.t[ s ] + ns*alpha[ s ]*over
+			                  + z*ns*( yPrimeH - pin*wPrime );
+			double const bHPrime = ns*lHPrime[ s ]*x.t[ s ] + z*ns*( yPrimeHPrime - pin*w );
+			pH -= closureSpecies.fraction*bH;
+			pHPrime -= closureSpecies.fraction*bHPrime;
 		}
 
 		dFdW = -permeability*radius*radius*pH;
@@ -1805,8 +1825,7 @@ namespace meq
 
 	template <typename D>
 	D RotatingSource::dFdPsiDual( double radius, double psi, Samples<D> const & x, Samples<double> const & base,
-	                              D const & h, D const & hPrime, D const & hDoublePrime, double hValue,
-	                              D * slope ) const
+	                              D const & h, D const & hPrime, D const & hDoublePrime, double hValue ) const
 	{
 		/*
 		 * dFdPsi()'S CLOSURE IN THE DUAL TYPE, profileDerivatives()'s pass
@@ -1881,8 +1900,6 @@ namespace meq
 		D p = constant( 0.0 ), pPrime = constant( 0.0 ), pDoublePrime = constant( 0.0 );
 		pressureFromSamples( state, x, p, pPrime, pDoublePrime );
 		removeBracket( state, x, radius, h, hPrime, hDoublePrime, pPrime, pDoublePrime );
-		if ( slope )
-			*slope = permeability*radius*radius*pPrime;
 		return permeability*radius*radius*pDoublePrime;
 	}
 
@@ -2035,7 +2052,7 @@ namespace meq
 	}
 
 	template <typename D>
-	D RotatingSource::crossingPass( double radius, double psi, D * slope ) const
+	D RotatingSource::crossingPass( double radius, double psi ) const
 	{
 		Samples<double> const base = sampleAt( psi );
 		Samples<D> x;
@@ -2053,7 +2070,7 @@ namespace meq
 		x.wDoublePrime0 = D( base.wDoublePrime0 );
 		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 		halfDelta( radius, psi, h, hPrime, hDoublePrime );
-		return dFdPsiDual( radius, psi, x, base, D( h, 3, 0 ), D( hPrime, 3, 1 ), D( hDoublePrime, 3, 2 ), h, slope );
+		return dFdPsiDual( radius, psi, x, base, D( h, 3, 0 ), D( hPrime, 3, 1 ), D( hDoublePrime, 3, 2 ), h );
 	}
 
 	void RotatingSource::crossingDerivativesOfDFdPsi( double radius, double psi, double &dW, double &dWPrime,

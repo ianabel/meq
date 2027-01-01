@@ -373,8 +373,18 @@ namespace meq
 				 * something is found, capped, costs nothing for the common
 				 * case where the first ring answers and keeps the snap
 				 * meaningful for the rest.
+				 *
+				 * AND ON A STRAIGHT MESH NO FURTHER THAN THE SNAP CAN REACH:
+				 * a bin holds every element whose box meets it, so an element
+				 * first met on ring n stands at least n - 1 bins off, and past
+				 * setSnapReach()'s distance its candidate is refused below. A
+				 * point outside the mesh would otherwise walk every bin.
 				 */
-				int const maxRing = std::max( binsR, binsZ );
+				mfem::real_t const reach = static_cast<mfem::real_t>( snapFraction )*std::max( dR, dZ );
+				int const every = std::max( binsR, binsZ );
+				mfem::real_t const reachBins = reach/std::min( dR, dZ );
+				int const maxRing = !anyCurved && reachBins < static_cast<mfem::real_t>( every )
+				                    ? std::min( every, 2 + static_cast<int>( std::ceil( reachBins ) ) ) : every;
 				for ( int ring = 0; ring <= maxRing && bestElement < 0; ++ring )
 				{
 					int const i0 = std::max( 0, i - ring ), i1 = std::min( binsR - 1, i + ring );
@@ -620,8 +630,6 @@ namespace meq
 					 * a cold start, so the snap is allowed a bin and no more --
 					 * or less, where the caller says (setSnapReach()).
 					 */
-					mfem::real_t const reach =
-						static_cast<mfem::real_t>( snapFraction )*( dR > dZ ? dR : dZ );
 					if ( moved <= reach )
 					{
 						bestElement = bestCandidate;

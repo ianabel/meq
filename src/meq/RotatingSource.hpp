@@ -890,8 +890,7 @@ namespace meq
 			double halfDeltaThird( double radius, double psi ) const;
 
 			// mu0 R^2 d2p/dpsi2 -- dFdPsi() less g g'' and a closure's table --
-			// in the dual type D, @a slope if given mu0 R^2 dp/dpsi,
-			// from samples @a x and a half-delta @a h, @a hPrime,
+			// in the dual type D, from samples @a x and a half-delta @a h, @a hPrime,
 			// @a hDoublePrime seeded as the caller chooses, @a base and
 			// @a hValue their values: dFdPsi()'s closure, the root find's
 			// potential by its implicit step. What d2FdPsi2(),
@@ -899,13 +898,12 @@ namespace meq
 			// crossingDerivativesOfDFdPsi() each seed differently.
 			template <typename D>
 			D dFdPsiDual( double radius, double psi, Samples<D> const & x, Samples<double> const & base,
-			              D const & h, D const & hPrime, D const & hDoublePrime, double hValue,
-			              D * slope = nullptr ) const;
+			              D const & h, D const & hPrime, D const & hDoublePrime, double hValue ) const;
 
 			// dFdPsiDual() with three tangents, in h, h' and h'', the profiles
-			// held: what the crossing's derivatives read.
+			// held: what crossingDerivativesOfDFdPsi() reads.
 			template <typename D>
-			D crossingPass( double radius, double psi, D * slope = nullptr ) const;
+			D crossingPass( double radius, double psi ) const;
 
 			// p, dp/dpsi and d2p/dpsi2 at fixed R, from a State.
 			void pressureFrom( State const & state, double psi,

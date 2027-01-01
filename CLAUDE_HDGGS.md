@@ -153,6 +153,13 @@ W_h = P_k(K)       potential       L2_FECollection
 M_h = P_k(e)       hybrid trace    DG_Interface_FECollection
 ```
 
+The two volume collections are `meq::L2Collection` and the total flux's
+`meq::RTCollection` (`TriangleBasis.hpp`): MFEM's nodes, functions and names,
+evaluated by a product where MFEM's triangle elements solve an LU at every
+point. A space made from a stored collection's name goes through
+`meq::collectionNamed()`, never `FiniteElementCollection::New()`, or
+`meq-convert`'s files differ from the run's in the last bits.
+
 **The volume spaces are on the closed Gauss-Lobatto basis, and that is a
 convention rather than a requirement** — `convdiff.cpp`'s "as it is customary for
 HDG to match trace DOFs". A nodal
